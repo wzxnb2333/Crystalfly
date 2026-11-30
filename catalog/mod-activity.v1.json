@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-22T17:58:18.0000000+00:00",
-  "sourceRevision": "14f6a9eb71bf283e36fb89c28d60b36e30b1a746",
+  "generatedAt": "2026-11-29T11:29:56.0000000+00:00",
+  "sourceRevision": "029baedec3612ec674c5b77c8ed2b1d9414d7245",
   "entries": [
     {
       "id": "hkmod:AbsRad Configurable Attacks",
@@ -136,7 +136,7 @@
     {
       "id": "hkmod:Architect",
       "addedAt": "2025-06-17T15:45:52.0000000+00:00",
-      "updatedAt": "2026-11-15T11:32:50.0000000+00:00"
+      "updatedAt": "2026-11-28T02:37:20.0000000+00:00"
     },
     {
       "id": "hkmod:ArchitectLegacy",
@@ -181,7 +181,7 @@
     {
       "id": "hkmod:Back Dash",
       "addedAt": "2026-11-21T18:28:02.0000000+00:00",
-      "updatedAt": "2026-11-21T18:28:02.0000000+00:00"
+      "updatedAt": "2026-11-28T02:40:15.0000000+00:00"
     },
     {
       "id": "hkmod:Backdash",
@@ -1486,12 +1486,12 @@
     {
       "id": "hkmod:HKMP.MoreTeams",
       "addedAt": "2026-11-10T16:31:03.0000000+00:00",
-      "updatedAt": "2026-11-10T16:31:03.0000000+00:00"
+      "updatedAt": "2026-11-28T02:33:55.0000000+00:00"
     },
     {
       "id": "hkmod:HKMP.Rounds",
       "addedAt": "2026-10-06T19:03:11.0000000+00:00",
-      "updatedAt": "2026-10-21T15:30:57.0000000+00:00"
+      "updatedAt": "2026-11-28T02:34:42.0000000+00:00"
     },
     {
       "id": "hkmod:HKMP.Spectator",
@@ -1501,7 +1501,7 @@
     {
       "id": "hkmod:HKMP.Timer",
       "addedAt": "2026-09-15T20:34:33.0000000+00:00",
-      "updatedAt": "2026-10-06T18:36:15.0000000+00:00"
+      "updatedAt": "2026-11-28T02:36:13.0000000+00:00"
     },
     {
       "id": "hkmod:HKMP.VoiceChat",
@@ -1796,7 +1796,7 @@
     {
       "id": "hkmod:Isma's Embrace",
       "addedAt": "2026-10-31T22:11:53.0000000+00:00",
-      "updatedAt": "2026-11-01T10:48:29.0000000+00:00"
+      "updatedAt": "2026-11-28T02:38:57.0000000+00:00"
     },
     {
       "id": "hkmod:ItemChanger",
@@ -2191,7 +2191,7 @@
     {
       "id": "hkmod:MoreStags",
       "addedAt": "2026-02-22T00:17:04.0000000+00:00",
-      "updatedAt": "2026-11-22T10:43:17.0000000+00:00"
+      "updatedAt": "2026-11-28T14:24:02.0000000+00:00"
     },
     {
       "id": "hkmod:MossBeast",
@@ -2379,11 +2379,6 @@
       "updatedAt": "2024-07-11T14:44:06.0000000+00:00"
     },
     {
-      "id": "hkmod:OneShot PvP",
-      "addedAt": "2026-09-15T20:22:32.0000000+00:00",
-      "updatedAt": "2026-09-15T20:22:32.0000000+00:00"
-    },
-    {
       "id": "hkmod:OnlyBosses",
       "addedAt": "2025-08-03T18:26:49.0000000+00:00",
       "updatedAt": "2026-09-06T20:56:24.0000000+00:00"
@@ -2456,7 +2451,7 @@
     {
       "id": "hkmod:ParryMod",
       "addedAt": "2026-11-21T18:28:02.0000000+00:00",
-      "updatedAt": "2026-11-21T18:28:02.0000000+00:00"
+      "updatedAt": "2026-11-28T02:40:15.0000000+00:00"
     },
     {
       "id": "hkmod:PathOfPureVessel",
@@ -3306,7 +3301,7 @@
     {
       "id": "hkmod:UltimateChickenKnight",
       "addedAt": "2026-05-21T16:31:44.0000000+00:00",
-      "updatedAt": "2026-06-09T13:11:09.0000000+00:00"
+      "updatedAt": "2026-11-29T11:29:56.0000000+00:00"
     },
     {
       "id": "hkmod:UnRando",
@@ -3476,7 +3471,7 @@
     {
       "id": "hkmod:Wrong Gravity",
       "addedAt": "2025-07-05T07:36:38.0000000+00:00",
-      "updatedAt": "2026-10-24T21:40:13.0000000+00:00"
+      "updatedAt": "2026-11-28T02:41:34.0000000+00:00"
     },
     {
       "id": "hkmod:YetAnotherRandoConnection",
