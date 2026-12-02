@@ -26,22 +26,24 @@ internal static class AccentThemeResources
     private const double LightAccentTextContrast = 4.5;
     private const double DarkAccentTextContrast = 6.0;
 
-    public static AccentThemePalette Build(string accentColor, bool dark)
+    public static AccentThemePalette Build(string accentColor, bool dark) =>
+        Build(accentColor, dark, dark ? DarkSurface : LightSurface, dark ? DarkBase : Colors.White);
+
+    internal static AccentThemePalette Build(string accentColor, bool dark, Color surface, Color baseColor)
     {
         var accent = Color.Parse(AccentColorPalette.Normalize(accentColor));
-        var surface = dark ? DarkSurface : LightSurface;
         var direction = dark ? Colors.White : Colors.Black;
         return new AccentThemePalette(
             surface,
             accent,
             Blend(accent, direction, 0.12),
-            Blend(accent, dark ? DarkBase : Colors.White, dark ? 0.76 : 0.88),
+            Blend(accent, baseColor, dark ? 0.76 : 0.88),
             EnsureContrast(accent, surface, direction, dark ? DarkAccentTextContrast : LightAccentTextContrast),
             ContrastRatio(Colors.Black, accent) >= ContrastRatio(Colors.White, accent)
                 ? Colors.Black
                 : Colors.White,
-            Blend(accent, dark ? DarkBase : Colors.White, dark ? 0.76 : 0.88),
-            Blend(accent, dark ? DarkBase : Colors.White, dark ? 0.66 : 0.82));
+            Blend(accent, baseColor, dark ? 0.76 : 0.88),
+            Blend(accent, baseColor, dark ? 0.66 : 0.82));
     }
 
     public static void Apply(string accentColor)

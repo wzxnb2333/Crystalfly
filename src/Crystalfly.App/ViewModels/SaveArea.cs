@@ -55,7 +55,7 @@ internal sealed record SaveArea(string Key, string English, string Chinese, stri
         new("GLADE", "Spirits' Glade", "灵魂沼地", null),
         new("BLUE_LAKE", "Blue Lake", "蓝湖", null),
         new("PEAK", "Hallownest's Crown", "圣巢之冠", null),
-        new("JONI_GRAVE", "Joni's Repose", "乔尼的 长眠处", null),
+        new("JONI_GRAVE", "Joni's Repose", "乔尼的长眠处", null),
         new("OVERGROWN_MOUND", "Overgrown Mound", "长满植物的山丘", null),
         new("CRYSTAL_MOUND", "Crystallised Mound", "结晶山丘", null),
         new("BEASTS_DEN", "Beast's Den", "野兽巢穴", "Area_Garz_Den"),
@@ -73,7 +73,7 @@ internal sealed record SaveArea(string Key, string English, string Chinese, stri
         new("RED_CORAL_GORGE", "Sands of Karak", "卡拉卡沙川", "Area_Art__0005_Coral-Gorge_old"),
         new("CITY_OF_SONG", "The Citadel", "圣堡", "Area_Art__0004_City-of-Song", "Area_Art__0004_City-of-Song_act_3"),
         new("THE_SLAB", "The Slab", "罪石牢狱", "Area_Art__0003_The-Slab"),
-        new("GLOOM", "", "", null),
+        new("GLOOM", "", "幽暗区", null),
         new("DUSTPENS", "Sinner’s Road", "罪途", "Area_Art_Dustpens"),
         new("BELLTOWN", "Bellhart", "钟心镇", "Area_Art__0014_Bellhart", "Area_Art__0014_Bellhart_broken"),
         new("HUNTERS_NEST", "Hunter’s March", "猎者小径", "Area_Art__0002_Hunters_Nest"),
@@ -104,16 +104,16 @@ internal sealed record SaveArea(string Key, string English, string Chinese, stri
         new("SWAMP", "Bilewater", "腐汁泽", "Area_Art__0001_Swamp"),
         new("ABYSS", "The Abyss", "深渊", "Area_Art__0001_Abyss"),
         new("AQUEDUCT", "Putrified Ducts", "腐殖渠", "Area_Art__0001_Aqueduct"),
-        new("SURFACE", "", "", null),
+        new("SURFACE", "", "地表", null),
         new("FRONT_GATE", "Grand Gate", "巨扉圣门", null),
-        new("CORAL_CAVERNS", "", "", null),
+        new("CORAL_CAVERNS", "", "珊瑚洞窟", null),
     ];
 
     private static readonly SaveArea[] ExtraRestZones =
     [
         new("None", "", "", null),
-        new("PinstressHut", "", "", "Area_Art__0003_Pinstress"),
-        new("SeamstressHut", "", "", "Area_Art__0003_Seamstress"),
+        new("PinstressHut", "", "针姬的小屋", "Area_Art__0003_Pinstress"),
+        new("SeamstressHut", "", "裁缝的小屋", "Area_Art__0003_Seamstress"),
         new("Bonegrave", "Bonegrave", "骸冢", "Area_Art__0003__Bonegrave"),
         new("GrandGate", "Grand Gate", "巨扉圣门", "Area_Art__GrandGate"),
         new("TubeHub", "Terminus", "终界站", "Area_Art_Tube_Hub", "Area_Art_Tube_Hub_act3"),
@@ -121,11 +121,11 @@ internal sealed record SaveArea(string Key, string English, string Chinese, stri
         new("Fleatopia", "Fleatopia", "蚤托邦", "Area_Art__0001_Fleatopia"),
         new("FleaFestival", "Festival of the Flea", "跳蚤节", "Area_Art__0001_Flea_Festival"),
         new("Bellvein", "Bellvein", "钟脉", "Area_Art_Bellvein"),
-        new("SlabCell", "", "", "Area_Art_Slab_Cell"),
+        new("SlabCell", "", "罪石牢狱牢房", "Area_Art_Slab_Cell"),
         new("Enclave", "Songclave", "圣歌盟地", "Area_Art__0001_Enclave", "Area_Art__0001_Enclave_Act_3"),
         new("CitadelShrine", "First Shrine", "始源钟殿", "Area_Art__0008_Enclave_Bellshrine"),
         new("CoralTower", "Coral Tower", "珊瑚尖塔", "Area_Art__0001_Coral_Tower"),
-        new("BonetownBroken", "", "", "Area_Art__0013_Bonebottom_Broken"),
+        new("BonetownBroken", "", "被毁的骸底镇", "Area_Art__0013_Bonebottom_Broken"),
         new("CoralBellshrine", "Sands of Karak", "卡拉卡沙川", "Area_Art__0001_Coral_Caverns"),
         new("Bellhome", "Bellhome", "钟居", "Area_Art__0014_Bellhome"),
         new("Citadelstation", "Grand Bellway", "圣堡钟道", "Area_Art__0001_Citadel_station", "Area_Art__0001_Citadel_station_act_3"),
@@ -145,8 +145,12 @@ internal sealed record SaveArea(string Key, string English, string Chinese, stri
         if (game == GameId.HollowKnight && scene == "Town" && string.IsNullOrEmpty(area?.English))
             area = Hallownest[4];
         var fallback = scene.Length > 0 ? scene : area?.Key ?? zone;
-        area ??= new(zone, fallback, fallback, null);
-        if (area.English.Length == 0) area = area with { English = fallback, Chinese = fallback };
+        area ??= new(zone, "", "", null);
+        if (area.English.Length == 0)
+        {
+            var chineseFallback = scene.Length > 0 ? SaveFieldCatalog.ValueName(game, "scene", scene) : ZoneName(game, zone, false);
+            area = area with { English = fallback, Chinese = area.Chinese.Length > 0 ? area.Chinese : chineseFallback ?? fallback };
+        }
         if (game != GameId.Silksong) return area;
         var extra = Find(ExtraRestZones, Text(player, "extraRestZone"));
         if (extra is { Key: not "None" })
@@ -154,6 +158,17 @@ internal sealed record SaveArea(string Key, string English, string Chinese, stri
                 extra.Chinese.Length > 0 ? extra.Chinese : area.Chinese, extra.Sprite ?? area.Sprite, extra.ActThreeSprite);
         var actThree = player.TryGetProperty("blackThreadWorld", out var flag) && flag.ValueKind == JsonValueKind.True;
         return actThree && area.ActThreeSprite is not null ? area with { Sprite = area.ActThreeSprite } : area;
+    }
+
+    internal static string? ZoneName(GameId game, string value, bool extra)
+    {
+        var area = Find(extra ? ExtraRestZones : game == GameId.HollowKnight ? Hallownest : Pharloom, value);
+        return area?.Key switch
+        {
+            "None" or "NONE" => "未指定区域",
+            "TEST_AREA" => "测试区域",
+            _ => area?.Chinese
+        };
     }
 
     private static SaveArea? Find(SaveArea[] areas, string zone) =>

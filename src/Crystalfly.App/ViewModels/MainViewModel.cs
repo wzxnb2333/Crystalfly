@@ -10,7 +10,6 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
-using Avalonia.Styling;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Crystalfly.App.Downloads;
@@ -255,7 +254,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Instances = new InstancesViewModel(new InstancesDependencies(
             Loc: () => Loc,
             GetSettings: () => settings,
-            SetSettings: value => settings = value,
+            SetSettings: SetInstanceSettings,
             QueueSettingsSave: () => _ = QueueSettingsSave(),
             RefreshInstances: () => RefreshAsync(),
             RefreshInstancesQuietly: () => RefreshInstancesAsync(showBusy: false),
@@ -1265,7 +1264,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Settings.InitializeBackgroundState(settings.BackgroundImage);
         IsOfflineMode = settings.OfflineMode;
         ApplyLanguage(settings.Language);
-        ApplyTheme(settings.Theme, settings.AccentColor);
+        ApplyTheme(settings.Theme, Settings.AccentColor);
         Settings.RebuildBackgroundScopeOptions();
         await Settings.RefreshBackgroundAppearanceAsync(lifetimeCancellation.Token);
         // The download queue restore and the remote catalog load only depend on
@@ -1937,6 +1936,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         if (!Directory.Exists(scanRoot))
         {
             ClearInstanceProjection();
+            Settings.RefreshGameMenu();
             if (!string.IsNullOrWhiteSpace(VersionRoot))
             {
                 ErrorMessage = $"{Loc["ScanFailed"]}: {VersionRoot}";
@@ -2057,6 +2057,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 discovered.Sort((left, right) => StringComparer.OrdinalIgnoreCase.Compare(left.Record.Name, right.Record.Name));
             }
             ApplyInstanceProjection(discovered, scanInspections);
+            Settings.RefreshGameMenu();
             StatusMessage = Loc["StatusReady"];
             if (discoveryIssues.Count > 0)
             {
@@ -4456,13 +4457,16 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         {
             return;
         }
-        Application.Current.RequestedThemeVariant = theme switch
-        {
-            UiTheme.Light => ThemeVariant.Light,
-            UiTheme.Dark => ThemeVariant.Dark,
-            _ => ThemeVariant.Default
-        };
-        AccentThemeResources.Apply(accentColor);
+        GameThemeResources.Apply(theme, accentColor);
+        Application.Current.RequestedThemeVariant = GameThemeResources.ResolveVariant(theme);
+    }
+
+    private void SetInstanceSettings(CrystalflySettings value)
+    {
+        var rootsChanged = !ReferenceEquals(settings.GameDirectories, value.GameDirectories)
+            || settings.VersionRoot != value.VersionRoot;
+        settings = value;
+        if (rootsChanged) Settings.RefreshGameMenu();
     }
 
     private async Task SaveSettingsWithLockAsync(

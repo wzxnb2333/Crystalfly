@@ -62,6 +62,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     public bool HasActiveBackgroundImage => ActiveBackgroundImage is not null;
 
+    public bool ShowAmethystBackground => SelectedTheme?.Value == UiTheme.Amethyst && !HasActiveBackgroundImage;
+
     public bool HasBackgroundPreviewImage => BackgroundPreviewImage is not null;
 
     public bool CanEditInstanceBackground => dependencies.GetSelectedInstance() is not null;
@@ -142,6 +144,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     partial void OnActiveBackgroundImageChanged(Bitmap? value)
     {
         OnPropertyChanged(nameof(HasActiveBackgroundImage));
+        OnPropertyChanged(nameof(ShowAmethystBackground));
+        OnPropertyChanged(nameof(HasWindowBackground));
     }
 
     partial void OnBackgroundPreviewImageChanged(Bitmap? value)
@@ -288,12 +292,15 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
     }
 
-    internal Task WaitForBackgroundAppearanceRefreshAsync()
+    internal async Task WaitForBackgroundAppearanceRefreshAsync()
     {
+        Task pending;
         lock (backgroundRefreshLock)
         {
-            return backgroundRefreshTask;
+            pending = backgroundRefreshTask;
         }
+        await pending;
+        await gameMenuLoad;
     }
 
     internal async Task RefreshBackgroundAppearanceAsync(CancellationToken cancellationToken = default)
@@ -370,6 +377,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             ? 0
             : (activeSettings?.OpacityPercent ?? BackgroundImageSettings.DefaultOpacityPercent) / 100d;
         RefreshBackgroundPreview();
+        RefreshGameMenu();
     }
 
     private void RefreshBackgroundPreview()
@@ -603,6 +611,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
             pending = backgroundOpacitySaveQueue;
         }
         await pendingRefresh;
+        gameMenuCancellation?.Cancel();
+        await gameMenuLoad;
+        ReplaceGameMenu(null);
         await pending;
         refreshCancellation?.Dispose();
         backgroundOpacitySaveDelay?.Dispose();
@@ -678,10 +689,45 @@ public sealed partial class SettingsViewModel : ViewModelBase
     public partial SettingOption<UiLanguage>? SelectedLanguage { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAmethystBackground))]
+    [NotifyPropertyChangedFor(nameof(HasWindowBackground))]
     public partial SettingOption<UiTheme>? SelectedTheme { get; set; }
 
     [ObservableProperty]
     public partial SettingOption<UiMotionPreference>? SelectedMotionPreference { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowLaunchCheckCard { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ShowLaunchCommunityCard { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool IsLaunchCommunityExpanded { get; set; }
+
+    partial void OnShowLaunchCheckCardChanged(bool value)
+    {
+        var settings = dependencies.GetSettings();
+        if (settings.ShowLaunchCheckCard == value) return;
+        dependencies.SetSettings(settings with { ShowLaunchCheckCard = value });
+        dependencies.QueueSettingsSave();
+    }
+
+    partial void OnShowLaunchCommunityCardChanged(bool value)
+    {
+        var settings = dependencies.GetSettings();
+        if (settings.ShowLaunchCommunityCard == value) return;
+        dependencies.SetSettings(settings with { ShowLaunchCommunityCard = value });
+        dependencies.QueueSettingsSave();
+    }
+
+    partial void OnIsLaunchCommunityExpandedChanged(bool value)
+    {
+        var settings = dependencies.GetSettings();
+        if (settings.IsLaunchCommunityExpanded == value) return;
+        dependencies.SetSettings(settings with { IsLaunchCommunityExpanded = value });
+        dependencies.QueueSettingsSave();
+    }
 
     [ObservableProperty]
     public partial SettingOption<GitHubDownloadRoute>? SelectedGitHubRoute { get; set; }
@@ -718,7 +764,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     public UiMotionPreference EffectiveMotionPreference => dependencies.GetSettings().MotionPreference;
 
-    public string AccentColor => dependencies.GetSettings().AccentColor;
+    public string AccentColor => GameThemeResources.ResolveAccent(dependencies.GetSettings());
+
+    public bool HasCustomAccent => GameThemeResources.UsesCustomAccent(dependencies.GetSettings());
 
     [RelayCommand]
     private void SelectSettingsSection(string? section)
@@ -862,6 +910,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
     internal void RebuildSettingOptions()
     {
         var settings = dependencies.GetSettings();
+        ShowLaunchCheckCard = settings.ShowLaunchCheckCard;
+        ShowLaunchCommunityCard = settings.ShowLaunchCommunityCard;
+        IsLaunchCommunityExpanded = settings.IsLaunchCommunityExpanded;
         SelectedLanguage = null;
         LanguageOptions.Clear();
         LanguageOptions.Add(new(UiLanguage.FollowSystem, dependencies.Loc()["FollowSystem"]));
@@ -871,6 +922,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
         ThemeOptions.Add(new(UiTheme.System, dependencies.Loc()["System"]));
         ThemeOptions.Add(new(UiTheme.Light, dependencies.Loc()["Light"]));
         ThemeOptions.Add(new(UiTheme.Dark, dependencies.Loc()["Dark"]));
+        ThemeOptions.Add(new(UiTheme.Amethyst, dependencies.Loc()["ThemeAmethyst"]));
+        ThemeOptions.Add(new(UiTheme.HollowKnight, dependencies.Loc()["ThemeHollowKnight"]));
+        ThemeOptions.Add(new(UiTheme.Silksong, dependencies.Loc()["ThemeSilksong"]));
         MotionOptions.Clear();
         MotionOptions.Add(new(UiMotionPreference.FollowSystem, dependencies.Loc()["MotionFollowSystem"]));
         MotionOptions.Add(new(UiMotionPreference.Reduced, dependencies.Loc()["MotionReduced"]));
@@ -879,6 +933,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         SelectedTheme = ThemeOptions.First(option => option.Value == settings.Theme);
         SelectedMotionPreference = MotionOptions.First(option => option.Value == settings.MotionPreference);
         RebuildAccentColorOptions();
+        OnPropertyChanged(nameof(AccentColor));
+        OnPropertyChanged(nameof(HasCustomAccent));
         RebuildBackgroundScopeOptions();
         GitHubRouteOptions.Clear();
         GitHubRouteOptions.Add(new(GitHubDownloadRoute.Auto, dependencies.Loc()["GitHubAuto"]));
@@ -927,7 +983,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             dependencies.Loc()["AccentGreen"],
             dependencies.Loc()["AccentCyan"]
         };
-        var selected = AccentColorPalette.Normalize(dependencies.GetSettings().AccentColor);
+        var selected = AccentColor;
         AccentColorOptions.Clear();
         for (var index = 0; index < AccentColorPalette.Presets.Count; index++)
         {
@@ -943,17 +999,17 @@ public sealed partial class SettingsViewModel : ViewModelBase
             dependencies.Loc()["AccentCustom"],
             selected,
             isCustom: true,
-            !AccentColorPalette.Presets.Contains(selected, StringComparer.Ordinal)));
+            HasCustomAccent && !AccentColorPalette.Presets.Contains(selected, StringComparer.Ordinal)));
     }
 
-    private void UpdateAccentColorSelection(string accentColor)
+    private void UpdateAccentColorSelection(string accentColor, bool selectCustom = true)
     {
         var isPreset = AccentColorPalette.Presets.Contains(accentColor, StringComparer.Ordinal);
         foreach (var option in AccentColorOptions)
         {
             option.UpdateCustomColor(accentColor);
             option.IsSelected = option.IsCustom
-                ? !isPreset
+                ? selectCustom && !isPreset
                 : string.Equals(option.Hex, accentColor, StringComparison.Ordinal);
         }
     }
@@ -961,7 +1017,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     internal void PreviewAccentColor(string accentColor)
     {
         var normalized = AccentColorPalette.Normalize(accentColor);
-        AccentThemeResources.Apply(normalized);
+        GameThemeResources.Apply(dependencies.GetSettings().Theme, normalized);
         UpdateAccentColorSelection(normalized);
     }
 
@@ -969,17 +1025,32 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         var normalized = AccentColorPalette.Normalize(accentColor);
         PreviewAccentColor(normalized);
-        if (string.Equals(dependencies.GetSettings().AccentColor, normalized, StringComparison.Ordinal))
+        if (HasCustomAccent && string.Equals(dependencies.GetSettings().AccentColor, normalized, StringComparison.Ordinal))
         {
             return;
         }
 
-        dependencies.SetSettings(dependencies.GetSettings() with { AccentColor = normalized });
+        dependencies.SetSettings(dependencies.GetSettings() with { AccentColor = normalized, UseCustomAccent = true });
         OnPropertyChanged(nameof(AccentColor));
+        OnPropertyChanged(nameof(HasCustomAccent));
         dependencies.QueueSettingsSave();
     }
 
-    internal void RestoreAccentColor() => PreviewAccentColor(dependencies.GetSettings().AccentColor);
+    internal void RestoreAccentColor()
+    {
+        GameThemeResources.Apply(dependencies.GetSettings().Theme, AccentColor);
+        UpdateAccentColorSelection(AccentColor, HasCustomAccent);
+    }
+
+    [RelayCommand]
+    private void UseThemeAccent()
+    {
+        dependencies.SetSettings(dependencies.GetSettings() with { UseCustomAccent = false });
+        RestoreAccentColor();
+        OnPropertyChanged(nameof(AccentColor));
+        OnPropertyChanged(nameof(HasCustomAccent));
+        dependencies.QueueSettingsSave();
+    }
 
     partial void OnSelectedLanguageChanged(SettingOption<UiLanguage>? value)
     {
@@ -1006,7 +1077,10 @@ public sealed partial class SettingsViewModel : ViewModelBase
             return;
         }
         dependencies.SetSettings(dependencies.GetSettings() with { Theme = value.Value });
-        dependencies.ApplyTheme(value.Value, dependencies.GetSettings().AccentColor);
+        dependencies.ApplyTheme(value.Value, AccentColor);
+        UpdateAccentColorSelection(AccentColor, HasCustomAccent);
+        OnPropertyChanged(nameof(AccentColor));
+        RefreshGameMenu();
         dependencies.QueueSettingsSave();
     }
 

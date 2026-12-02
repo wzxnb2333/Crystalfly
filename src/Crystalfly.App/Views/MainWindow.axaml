@@ -16,11 +16,11 @@
         x:Name="Root"
         x:DataType="vm:MainViewModel"
         Classes="cfp-window"
-        Classes.background-active="{Binding Settings.HasActiveBackgroundImage}"
+        Classes.background-active="{Binding Settings.HasWindowBackground}"
         Width="1100"
         Height="720"
-        MinWidth="900"
-        MinHeight="600"
+        MinWidth="880"
+        MinHeight="580"
         CanResize="True"
         WindowDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
@@ -31,9 +31,17 @@
 
     <Window.Resources>
         <x:Int32 x:Key="Zero">0</x:Int32>
+        <ImageBrush x:Key="AmethystBackgroundBrush" Source="/Assets/amethyst-cavern.jpg" Stretch="UniformToFill" Opacity="0.9" />
+        <Bitmap x:Key="AmethystSunlightMap">avares://Crystalfly.App/Assets/amethyst-sunlight.png</Bitmap>
     </Window.Resources>
 
     <Window.Styles>
+        <Style Selector="Grid#WorkspaceLayout.amethyst">
+            <Setter Property="Background" Value="{DynamicResource AmethystBackgroundBrush}" />
+        </Style>
+        <Style Selector="Grid#WorkspaceLayout.amethyst > controls|GameMenuBackdrop">
+            <Setter Property="AmethystSunlight" Value="{DynamicResource AmethystSunlightMap}" />
+        </Style>
         <Style Selector="u|CustomDialogControl /template/ Button#PART_CloseButton">
             <Setter Property="AutomationProperties.Name"
                     Value="{Binding $parent[Window].((vm:MainViewModel)DataContext).Loc[WindowClose]}" />
@@ -46,13 +54,35 @@
             <Setter Property="ToolTip.Tip"
                     Value="{Binding $parent[Window].((vm:MainViewModel)DataContext).Loc[WindowClose]}" />
         </Style>
+        <Style Selector="controls|CollapsiblePanel.expanded">
+            <Setter Property="ExpansionProgress" Value="1" />
+        </Style>
+        <Style Selector="controls|CollapsiblePanel:not(.expanded)">
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="KeyboardNavigation.TabNavigation" Value="None" />
+        </Style>
+        <Style Selector="Window.cfp-motion-full controls|CollapsiblePanel">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="ExpansionProgress" Duration="0:0:0.24" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.cfp-motion-full controls|GameMenuBackdrop">
+            <Setter Property="MotionEnabled" Value="True" />
+        </Style>
     </Window.Styles>
 
     <Design.DataContext>
         <vm:MainViewModel />
     </Design.DataContext>
 
-    <Grid RowDefinitions="Auto,Auto,*" IsHitTestVisible="{Binding !IsSwitchingGame}">
+    <LayoutTransformControl x:Name="DisplayFit">
+    <Grid x:Name="WorkspaceLayout" RowDefinitions="Auto,Auto,*" IsHitTestVisible="{Binding !IsSwitchingGame}"
+          Classes.amethyst="{Binding Settings.ShowAmethystBackground}">
+        <controls:GameMenuBackdrop x:Name="MenuBackdrop" Grid.RowSpan="3"
+                                   Scene="{Binding Settings.ActiveGameMenu}"
+                                   IsHitTestVisible="False" ClipToBounds="True" />
         <Image x:Name="ClientBackgroundImage"
                Grid.RowSpan="3"
                Source="{Binding Settings.ActiveBackgroundImage}"
@@ -380,7 +410,13 @@
                                          Height="2"
                                          IsIndeterminate="True"
                                          IsVisible="{Binding IsInstanceInspectionPending}" />
-                            <Border Name="LaunchInstanceCard" Classes="cfp-card" IsVisible="{Binding HasInstance}">
+                            <Border Name="LaunchInstanceCard" Classes="cfp-card">
+                                <Border.IsVisible>
+                                    <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                                        <Binding Path="HasInstance" />
+                                        <Binding Path="Settings.ShowLaunchCheckCard" />
+                                    </MultiBinding>
+                                </Border.IsVisible>
                                 <StackPanel Spacing="12">
                                     <Grid ColumnDefinitions="*,160" ColumnSpacing="12">
                                         <StackPanel Grid.Column="0" Spacing="4">
@@ -455,22 +491,35 @@
                         </StackPanel>
 
                         <Border x:Name="CommunityRail" Grid.Column="1" Grid.Row="1"
-                                Classes="cfp-card cfp-community-rail" VerticalAlignment="Top">
-                            <StackPanel Spacing="12">
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                    <StackPanel Spacing="3">
-                                        <TextBlock Classes="cfp-section-title" Text="{Binding Loc[SpeedrunCommunityTitle]}" />
-                                        <TextBlock Classes="cfp-caption" Text="{Binding Loc[SpeedrunCommunityHint]}" TextWrapping="Wrap" />
-                                    </StackPanel>
+                                Classes="cfp-card cfp-community-rail" VerticalAlignment="Top"
+                                IsVisible="{Binding Settings.ShowLaunchCommunityCard}">
+                            <StackPanel>
+                                <Grid ColumnDefinitions="*,Auto,Auto">
+                                    <TextBlock Classes="cfp-section-title" Text="{Binding Loc[SpeedrunCommunityTitle]}"
+                                               VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <Button Grid.Column="1"
                                             Classes="cfp-icon"
+                                            Margin="8,0,0,0"
                                             Click="AddSpeedrunCommunityLink"
+                                            IsVisible="{Binding Settings.IsLaunchCommunityExpanded}"
                                             ToolTip.Tip="{Binding Loc[SpeedrunCommunityAdd]}"
                                             AutomationProperties.Name="{Binding Loc[SpeedrunCommunityAdd]}"
                                             Content="{LucideIconContent Plus, 15}"
                                             VerticalAlignment="Top" />
+                                    <ToggleButton Name="LaunchCommunityToggle" Grid.Column="2" Margin="8,0,0,0"
+                                                  Width="36" Height="36" MinHeight="36" Padding="0" CornerRadius="8"
+                                                  IsChecked="{Binding Settings.IsLaunchCommunityExpanded, Mode=TwoWay}"
+                                                  ToolTip.Tip="{Binding Loc[SpeedrunCommunityDisclosure]}"
+                                                  AutomationProperties.Name="{Binding Loc[SpeedrunCommunityDisclosure]}">
+                                        <Grid>
+                                            <LucideIcon Kind="ChevronDown" Size="16" IsVisible="{Binding !Settings.IsLaunchCommunityExpanded}" />
+                                            <LucideIcon Kind="ChevronUp" Size="16" IsVisible="{Binding Settings.IsLaunchCommunityExpanded}" />
+                                        </Grid>
+                                    </ToggleButton>
                                 </Grid>
 
+                              <controls:CollapsiblePanel Name="LaunchCommunityReveal" Classes.expanded="{Binding Settings.IsLaunchCommunityExpanded}">
+                              <StackPanel Name="LaunchCommunityContent" Spacing="12" Margin="0,12,0,0">
                                 <Grid Name="KnownCommunityGroups" ColumnDefinitions="*,0" RowDefinitions="Auto,Auto" RowSpacing="12">
                                     <StackPanel Name="HollowKnightCommunityGroup" Spacing="6" IsVisible="{Binding SpeedrunCommunityLinks.HasHollowKnightLinks}">
                                         <TextBlock Classes="cfp-row-title" Text="{Binding Loc[SpeedrunCommunityHollowKnight]}" />
@@ -578,6 +627,8 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                 </StackPanel>
+                              </StackPanel>
+                              </controls:CollapsiblePanel>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -2706,6 +2757,9 @@
                                             <ComboBox Classes="cfp-input" HorizontalAlignment="Stretch" ItemsSource="{Binding Settings.ThemeOptions}" SelectedItem="{Binding Settings.SelectedTheme, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[Theme]}">
                                                 <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
                                             </ComboBox>
+                                            <TextBlock Classes="cfp-meta" TextWrapping="Wrap"
+                                                       IsVisible="{Binding Settings.IsGameMenuUnavailable}"
+                                                       Text="{Binding Loc[GameThemeArtworkUnavailable]}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="4" Spacing="8">
                                             <TextBlock Classes="cfp-row-title" Text="{Binding Loc[Motion]}" />
@@ -2716,8 +2770,36 @@
                                     </Grid>
                                 </Border>
                                 <Border Classes="cfp-card">
+                                    <Border.Resources>
+                                        <Thickness x:Key="ToggleSwitchOnContentMargin">0</Thickness>
+                                    </Border.Resources>
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Classes="cfp-row-title" Text="{Binding Loc[LaunchPageDisplay]}" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <TextBlock Text="{Binding Loc[ShowLaunchCheckCard]}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                            <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                          IsChecked="{Binding Settings.ShowLaunchCheckCard, Mode=TwoWay}"
+                                                          OnContent="{x:Null}" OffContent="{x:Null}"
+                                                          AutomationProperties.Name="{Binding Loc[ShowLaunchCheckCard]}" />
+                                        </Grid>
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <TextBlock Text="{Binding Loc[ShowLaunchCommunityCard]}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                            <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                          IsChecked="{Binding Settings.ShowLaunchCommunityCard, Mode=TwoWay}"
+                                                          OnContent="{x:Null}" OffContent="{x:Null}"
+                                                          AutomationProperties.Name="{Binding Loc[ShowLaunchCommunityCard]}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                                <Border Classes="cfp-card">
                                     <StackPanel Spacing="10">
-                                        <TextBlock Classes="cfp-row-title" Text="{Binding Loc[AccentColor]}" ToolTip.Tip="{Binding Loc[AccentColorHint]}" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <TextBlock Classes="cfp-row-title" VerticalAlignment="Center"
+                                                       Text="{Binding Loc[AccentColor]}" ToolTip.Tip="{Binding Loc[AccentColorHint]}" />
+                                            <Button Grid.Column="1" Classes="cfp-link"
+                                                    IsEnabled="{Binding Settings.HasCustomAccent}"
+                                                    Command="{Binding Settings.UseThemeAccentCommand}" Content="{Binding Loc[UseThemeAccent]}" />
+                                        </Grid>
                                         <ItemsControl ItemsSource="{Binding Settings.AccentColorOptions}">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
@@ -3087,4 +3169,5 @@
                              Grid.RowSpan="3"
                              HostId="Crystalfly.Main" />
     </Grid>
+    </LayoutTransformControl>
 </Window>

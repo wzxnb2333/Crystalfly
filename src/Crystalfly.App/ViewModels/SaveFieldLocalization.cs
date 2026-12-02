@@ -9,7 +9,7 @@ namespace Crystalfly.App.ViewModels;
 /// </summary>
 internal static class SaveFieldLocalization
 {
-    internal sealed record Field(string Name, string Description);
+    internal sealed record Field(string Name, string Description = "", string? ValueType = null);
 
     private static readonly IReadOnlyDictionary<string, Field> PlayerFields = new Dictionary<string, Field>(StringComparer.Ordinal)
     {
@@ -155,6 +155,10 @@ internal static class SaveFieldLocalization
         "冲刺大师", "快速劈砍", "法术扭曲者", "深度聚集", "蜕变挽歌",
         "王魂／虚空之心", "飞毛腿", "梦之盾", "编织者之歌", "格林之子／无忧旋律"
     ];
+
+    internal static string? CharmName(string value) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 && id < CharmNames.Length
+            ? CharmNames[id] : null;
 
     public static Field? Find(string path)
     {

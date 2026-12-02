@@ -477,6 +477,11 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["Browse"] = "Browse",
         ["Language"] = "Language",
         ["Theme"] = "Theme",
+        ["ThemeHollowKnight"] = "Hollow Knight",
+        ["ThemeSilksong"] = "Silksong",
+        ["ThemeAmethyst"] = "Amethyst",
+        ["UseThemeAccent"] = "Use the theme's recommended color",
+        ["GameThemeArtworkUnavailable"] = "The theme colors are active. Crystalfly will load the menu background when it finds a compatible game installation.",
         ["Motion"] = "Motion",
         ["MotionFollowSystem"] = "Follow system",
         ["MotionReduced"] = "Reduced motion",
@@ -899,7 +904,10 @@ public sealed class LocalizationViewModel : ViewModelBase
         ,["AboutSpeedrunSources"] = "Speedrun sources"
         ,["AboutSpeedrunSourcesDescription"] = "RuntimePatches follows HK Speedrunning and HK-Resources guidance. AssemblyPatches v1.0.2 and MiniSaveStates release binaries are pinned by SHA-256; MiniSaveStates is from the original Shichien/MiniSavestates repository."
         ,["SpeedrunCommunityTitle"] = "Speedrun Community"
-        ,["SpeedrunCommunityHint"] = "Direct links to Hollow Knight and Silksong speedrun communities, leaderboards, and Discord."
+        ,["LaunchPageDisplay"] = "Launch page"
+        ,["ShowLaunchCheckCard"] = "Show launch checks"
+        ,["ShowLaunchCommunityCard"] = "Show Speedrun Community"
+        ,["SpeedrunCommunityDisclosure"] = "Expand or collapse Speedrun Community"
         ,["SpeedrunCommunityAdd"] = "Add link"
         ,["SpeedrunCommunityName"] = "Link name"
         ,["SpeedrunCommunityNameRequired"] = "Enter a name (1–120 characters)."
@@ -1316,7 +1324,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["EditSave"] = "编辑存档",
         ["SaveSlot"] = "存档槽",
         ["NoSaveSlots"] = "此实例还没有存档文件。",
-        ["SaveFieldSearch"] = "搜索中文名称、原始字段名或说明",
+        ["SaveFieldSearch"] = "搜索字段名、说明或中文取值",
         ["SaveFieldHelp"] = "悬停字段可查看说明；下方保留原始字段名。汉化仅影响显示，不改变存档数据。",
         ["SaveFieldUntranslated"] = "此字段尚无已核实的中文说明，保留原名；可能属于内部状态或模组数据。",
         ["SaveFieldRawHint"] = "存档原始字段；切换界面语言不会改变存储的数据。",
@@ -1549,6 +1557,11 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["Browse"] = "浏览",
         ["Language"] = "语言",
         ["Theme"] = "主题",
+        ["ThemeHollowKnight"] = "空洞骑士",
+        ["ThemeSilksong"] = "丝之歌",
+        ["ThemeAmethyst"] = "紫水晶",
+        ["UseThemeAccent"] = "使用主题推荐色",
+        ["GameThemeArtworkUnavailable"] = "当前使用主题配色。识别到兼容的游戏目录后，会自动加载主菜单背景。",
         ["Motion"] = "动效",
         ["MotionFollowSystem"] = "跟随系统",
         ["MotionReduced"] = "减少动效",
@@ -1971,7 +1984,10 @@ public sealed class LocalizationViewModel : ViewModelBase
         ,["AboutSpeedrunSources"] = "速通资料来源"
         ,["AboutSpeedrunSourcesDescription"] = "运行补丁参考 HK Speedrunning 与 HK-Resources。AssemblyPatches v1.0.2 与 MiniSaveStates 的发布二进制均固定 SHA-256；MiniSaveStates 来源为原作者 Shichien/MiniSavestates 仓库。"
         ,["SpeedrunCommunityTitle"] = "速通社区"
-        ,["SpeedrunCommunityHint"] = "HK 与 Silksong 的速通社区、榜单和 Discord 直达。"
+        ,["LaunchPageDisplay"] = "启动页"
+        ,["ShowLaunchCheckCard"] = "显示启动检查卡片"
+        ,["ShowLaunchCommunityCard"] = "显示速通社区卡片"
+        ,["SpeedrunCommunityDisclosure"] = "展开或收起速通社区"
         ,["SpeedrunCommunityAdd"] = "添加链接"
         ,["SpeedrunCommunityName"] = "链接名称"
         ,["SpeedrunCommunityNameRequired"] = "请输入链接名称（1–120 个字符）。"

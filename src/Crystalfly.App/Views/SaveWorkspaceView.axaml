@@ -166,7 +166,12 @@
                                 <TextBlock Text="{Binding DisplayName}" FontSize="14" Foreground="{DynamicResource CfTextBrush}" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="{Binding Path}" Classes="menuMeta rawKey" Classes.translated="{Binding HasLocalizedName}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <TextBox Classes="saveInput" Grid.Column="2" IsVisible="{Binding !IsBoolean}" VerticalAlignment="Center" Text="{Binding Value, Mode=TwoWay}" AutomationProperties.Name="{Binding DisplayName}" />
+                            <StackPanel Grid.Column="2" IsVisible="{Binding !IsBoolean}" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{Binding LocalizedValue}" IsVisible="{Binding HasLocalizedValue}"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding LocalizedValue}" />
+                                <TextBox Classes="saveInput" Text="{Binding Value, Mode=TwoWay}"
+                                         AutomationProperties.Name="{Binding DisplayName}" AutomationProperties.HelpText="{Binding LocalizedValue}" />
+                            </StackPanel>
                             <CheckBox Grid.Column="2" IsVisible="{Binding IsBoolean}" VerticalAlignment="Center" IsChecked="{Binding BooleanValue, Mode=TwoWay}" Content="{Binding BooleanDisplayValue}" AutomationProperties.Name="{Binding DisplayName}" />
                             <TextBlock Grid.Column="3" Classes="menuMeta fieldKind" VerticalAlignment="Center" Text="{Binding KindDisplayName}" />
                         </Grid>

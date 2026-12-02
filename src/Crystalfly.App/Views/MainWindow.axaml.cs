@@ -73,12 +73,17 @@ public partial class MainWindow : Window
     {
         pickGameDirectory = directoryPicker ?? PickGameDirectoryAsync;
         InitializeComponent();
-        SizeChanged += (_, _) =>
+        minimumWorkspaceSize = new Size(MinWidth, MinHeight);
+        WorkspaceLayout.SizeChanged += (_, args) =>
         {
-            UpdateLaunchLayout();
-            SpeedrunWorkspace.Margin = Bounds.Height < 700 ? new Thickness(0, 0, 0, 64) : default;
+            UpdateLaunchLayout(args.NewSize.Width);
+            SpeedrunWorkspace.Margin = args.NewSize.Height < 700 ? new Thickness(0, 0, 0, 64) : default;
         };
-        UpdateLaunchLayout();
+        CommunityRail.PropertyChanged += (_, args) =>
+        {
+            if (args.Property == IsVisibleProperty) UpdateLaunchLayout(WorkspaceLayout.Bounds.Width);
+        };
+        UpdateLaunchLayout(WorkspaceLayout.Bounds.Width);
         AddHandler(KeyDownEvent, OnGameSwitchKeyDown, RoutingStrategies.Tunnel);
         AddHandler(TextInputEvent, (_, e) =>
         {
@@ -112,11 +117,12 @@ public partial class MainWindow : Window
     private void OnWindowMinimizeClick(object? sender, RoutedEventArgs e) =>
         WindowState = WindowState.Minimized;
 
-    private void UpdateLaunchLayout()
+    private void UpdateLaunchLayout(double workspaceWidth)
     {
-        var compact = Bounds.Width < 1180;
-        LaunchWorkspaceGrid.ColumnDefinitions[1].Width = new GridLength(compact ? 0 : 272);
-        LaunchWorkspaceGrid.ColumnSpacing = compact ? 0 : 12;
+        var compact = workspaceWidth < 1180;
+        var showSideRail = !compact && CommunityRail.IsVisible;
+        LaunchWorkspaceGrid.ColumnDefinitions[1].Width = new GridLength(showSideRail ? 272 : 0);
+        LaunchWorkspaceGrid.ColumnSpacing = showSideRail ? 12 : 0;
         Grid.SetColumn(CommunityRail, compact ? 0 : 1);
         Grid.SetRow(CommunityRail, compact ? 2 : 1);
 
@@ -138,6 +144,7 @@ public partial class MainWindow : Window
     private async void OnOpened(object? sender, EventArgs eventArgs)
     {
         Opened -= OnOpened;
+        StartDisplayFit();
         motionCoordinator.Start();
         ApplyWin11RoundedCorners();
         if (DataContext is MainViewModel viewModel)
@@ -208,6 +215,7 @@ public partial class MainWindow : Window
     {
         directoryDialogGeneration++;
         Closed -= OnClosed;
+        StopDisplayFit();
         MainOverlayDialogHost.Children.CollectionChanged -= OnOverlayHostChildrenChanged;
         motionCoordinator.Shutdown();
     }
@@ -455,7 +463,7 @@ public partial class MainWindow : Window
             toastViewModel.OnboardingRequested += onboardingRequestedHandler;
             toastViewModel.Instances.SteamDirectoryRiskRequested += steamDirectoryRiskRequestedHandler;
         }
-        motionCoordinator.UpdateGameAvatar(animate: false);
+        motionCoordinator.UpdateMotionPreference();
         Dispatcher.UIThread.Post(() => motionCoordinator.UpdateTopNavigationIndicator(animate: false), DispatcherPriority.Render);
     }
 

@@ -11,6 +11,7 @@
     <Folder Include="Models\" />
     <AvaloniaResource Include="Assets\**" />
     <EmbeddedResource Include="Services\SaveArt\classdata.tpk" LogicalName="Crystalfly.SaveArt.ClassDatabase" />
+    <EmbeddedResource Include="Services\SaveFields\zh-CN\*.json" LogicalName="Crystalfly.SaveFields.%(Filename)%(Extension)" />
     <None Update="Services\SaveArt\classdata.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" TargetPath="licenses\Unity-classdata.txt" />
     <None Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Services\SaveArt\AssetsTools.NET.LICENSE.txt" TargetPath="licenses\AssetsTools.NET.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

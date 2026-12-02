@@ -140,7 +140,8 @@ public partial class MainViewModel
         CurrentManageTab = "Overview";
         catalog = EmbeddedCatalog.Load();
         ApplyLanguage(settings.Language);
-        ApplyTheme(settings.Theme, settings.AccentColor);
+        ApplyTheme(settings.Theme, Settings.AccentColor);
+        Settings.RefreshGameMenu();
         InitializeApplicationUpdateSettings();
         await QueueSettingsSave();
         RebuildSettingOptions();

@@ -139,7 +139,7 @@ Silksong has its own field dictionary and DAT import/export. Configuration editi
 
 ### Make it yours
 
-Light and dark themes, English and Simplified Chinese, accent colors, global or per-instance backgrounds, and system, reduced, or disabled motion. Offline mode uses existing valid caches. GitHub downloads support route tests, smart selection, and fallback. App updates verify signed manifests and provide progress, cancellation, and retry.
+Choose system, light, dark, or the built-in Amethyst theme. Amethyst features an illustrated mine inspired by Crystal Peak in Hollow Knight. Sunbeams cross the cavern, dust drifts through the light, and the crystal tips glimmer. Hollow Knight and Silksong also have their own title-menu themes. Game themes load artwork from a registered local installation. Your instance background takes precedence over the global background, and a custom accent overrides the theme color. Reduced or disabled motion shows a still frame. The interface supports English and Simplified Chinese. Offline mode uses existing valid caches. GitHub downloads support route tests, smart selection, and fallback. App updates verify signed manifests and provide progress, cancellation, and retry.
 
 <details>
 <summary><strong>More screens · Downloads & personalization</strong></summary>

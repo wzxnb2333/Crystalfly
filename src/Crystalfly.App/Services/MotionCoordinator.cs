@@ -25,6 +25,7 @@ public sealed class MotionCoordinator
     private readonly Func<bool> isFollowSystemMotion;
     private readonly Func<bool> isReducedMotion;
     private readonly Func<bool>? clientAreaAnimationsEnabled;
+    private bool watchingSystemMotion;
     private readonly List<TranslateTransform> knightWalkTransforms = [];
     private readonly List<LoadingContainer> knightLoadingHosts = [];
     private readonly HashSet<Control> entranceAnimationTargets = [];
@@ -71,6 +72,11 @@ public sealed class MotionCoordinator
     internal void Start()
     {
         if (isShutdown) return;
+        if (!watchingSystemMotion && owner.TryGetPlatformHandle()?.HandleDescriptor == "HWND")
+        {
+            Win32Properties.AddWndProcHookCallback(owner, OnSystemSettingsMessage);
+            watchingSystemMotion = true;
+        }
         loadedSubscription ??= Control.LoadedEvent.AddClassHandler<Control>((control, _) =>
         {
             if (TopLevel.GetTopLevel(control) != owner) return;
@@ -251,6 +257,11 @@ public sealed class MotionCoordinator
     internal void Shutdown()
     {
         isShutdown = true;
+        if (watchingSystemMotion)
+        {
+            Win32Properties.RemoveWndProcHookCallback(owner, OnSystemSettingsMessage);
+            watchingSystemMotion = false;
+        }
         loadedSubscription?.Dispose();
         loadedSubscription = null;
         smoothWheelScroller.Detach();
@@ -380,6 +391,19 @@ public sealed class MotionCoordinator
         {
             transform.X = 0;
         }
+    }
+
+    private IntPtr OnSystemSettingsMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const uint wmSettingChange = 0x001A;
+        if (message == wmSettingChange && owner.Classes.Contains(FullMotionWindowClass) != IsFullMotionEnabled())
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!isShutdown) UpdateMotionPreference();
+            });
+        }
+        return IntPtr.Zero;
     }
 
     private bool AreClientAreaAnimationsEnabled()

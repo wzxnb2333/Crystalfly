@@ -476,6 +476,9 @@ public sealed class MainViewModelStateTests : IDisposable
         viewModel.SelectedLanguage = new(UiLanguage.English, "English");
         viewModel.SelectedTheme = new(UiTheme.Dark, "Dark");
         viewModel.SelectedMotionPreference = new(UiMotionPreference.Off, "Off");
+        viewModel.Settings.ShowLaunchCheckCard = false;
+        viewModel.Settings.ShowLaunchCommunityCard = false;
+        viewModel.Settings.IsLaunchCommunityExpanded = true;
         viewModel.SetAccentColor("#BE185D");
         viewModel.SelectedGitHubRoute = new(GitHubDownloadRoute.Mirror, "gh-proxy.com");
         viewModel.SelectedInstance = new(
@@ -490,6 +493,9 @@ public sealed class MainViewModelStateTests : IDisposable
         Assert.Equal(UiLanguage.English, saved.Language);
         Assert.Equal(UiTheme.Dark, saved.Theme);
         Assert.Equal(UiMotionPreference.Off, saved.MotionPreference);
+        Assert.False(saved.ShowLaunchCheckCard);
+        Assert.False(saved.ShowLaunchCommunityCard);
+        Assert.True(saved.IsLaunchCommunityExpanded);
         Assert.Equal("#BE185D", saved.AccentColor);
         Assert.Equal(GitHubDownloadRoute.Mirror, saved.GitHubDownloadRoute);
         Assert.Equal("practice", saved.CurrentInstanceId);

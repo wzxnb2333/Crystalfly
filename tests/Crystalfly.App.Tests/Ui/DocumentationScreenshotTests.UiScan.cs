@@ -114,12 +114,15 @@ public sealed partial class DocumentationScreenshotTests
         model.SelectedLanguage = new(UiLanguage.English, "English");
         model.SelectedMotionPreference = new(UiMotionPreference.Off, model.Loc["MotionOff"]);
         var window = fixture.Window;
-        window.Width = 900;
-        window.Height = 600;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
         window.Show();
         window.DataContext = model;
         UiInteraction.Layout(window);
         var viewport = window.FindControl<ScrollViewer>("SpeedrunWorkspace")!;
+        var shakeLabel = Assert.Single(viewport.GetVisualDescendants().OfType<TextBlock>(), text =>
+            text.IsEffectivelyVisible && text.Text == model.Loc["SpeedrunScreenShakeModifier"]);
+        Assert.True(shakeLabel.TextLayout.WidthIncludingTrailingWhitespace <= shakeLabel.Bounds.Width + 1);
         var toggle = window.GetVisualDescendants().OfType<ToggleSwitch>().Single(t =>
             t.IsEffectivelyVisible && AutomationProperties.GetName(t) == model.Loc["SpeedrunTextMasher"]);
         var tabs = window.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("cfp-speedrun-tab-switch"));
@@ -307,8 +310,8 @@ public sealed partial class DocumentationScreenshotTests
         await using var fixture = CreateFixture();
         await fixture.PrepareAsync(ScreenshotState.SaveEditor);
         fixture.ViewModel.Loc.Apply(language);
-        fixture.Window.Width = 900;
-        fixture.Window.Height = 600;
+        fixture.Window.Width = fixture.Window.MinWidth;
+        fixture.Window.Height = fixture.Window.MinHeight;
         fixture.Window.Show();
         fixture.Window.DataContext = fixture.ViewModel;
         Dispatcher.UIThread.RunJobs();

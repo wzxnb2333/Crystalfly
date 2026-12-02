@@ -110,11 +110,13 @@ public sealed class SaveEditorRenderingTests
         viewModel.Loc.Apply(UiLanguage.SimplifiedChinese);
         var geo = new SaveEntryViewModel(new SaveEntry("playerData.geo", "1250", SaveEntry.KindNumber));
         var dash = new SaveEntryViewModel(new SaveEntry("playerData.hasDash", "true", SaveEntry.KindBoolean));
+        var scene = new SaveEntryViewModel(new SaveEntry("playerData.respawnScene", "Town", SaveEntry.KindString));
         var editor = new SaveEditorViewModel(
             new NamedSnapshotService(root, $"Crystalfly.SaveLocalizationUi.{Guid.NewGuid():N}"),
             "instance", null, "存档", viewModel.Loc)
         {
-            Entries = [geo, dash],
+            Entries = [geo, dash, scene],
+            ShowAllFields = true,
             IsLoaded = true
         };
         editor.Slots.Add("user1.dat");
@@ -128,6 +130,11 @@ public sealed class SaveEditorRenderingTests
                 .Single(control => control.Classes.Contains("cfp-save-entry-list"));
             Assert.Contains(list.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "吉欧");
             Assert.Contains(list.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "playerData.geo");
+            var sceneCaption = Assert.Single(list.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Text == "德特茅斯" && text.IsEffectivelyVisible);
+            var sceneInput = list.GetVisualDescendants().OfType<TextBox>().Single(box => box.Text == "Town");
+            Assert.True(sceneInput.Focus());
+            Assert.Equal("Town", sceneInput.Text);
             var boolean = Assert.Single(list.GetVisualDescendants().OfType<CheckBox>(), control => control.IsVisible);
             Assert.Equal("蛾翼披风（冲刺）", AutomationProperties.GetName(boolean));
             Assert.Equal("是", boolean.Content);
@@ -140,17 +147,19 @@ public sealed class SaveEditorRenderingTests
             Dispatcher.UIThread.RunJobs();
             Assert.Equal("playerData.hasDash", AutomationProperties.GetName(boolean));
             Assert.Equal("No", boolean.Content);
+            Assert.False(sceneCaption.IsEffectivelyVisible);
+            Assert.Equal("Town", sceneInput.Text);
             Assert.Equal("playerData.geo", geo.DisplayName);
             Assert.Equal("1250", geo.Value);
 
             viewModel.Settings.SelectedLanguage = new(UiLanguage.SimplifiedChinese, "简体中文");
-            viewModel.Loc.Apply(UiLanguage.SimplifiedChinese);
             Dispatcher.UIThread.RunJobs();
             var search = window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "SaveFieldSearchBox");
-            search.Text = "吉欧";
+            search.Text = "德特茅斯";
             Dispatcher.UIThread.RunJobs();
-            Assert.Same(geo, Assert.Single(editor.VisibleEntries));
-            Assert.Equal(2, editor.Entries.Count);
+            Assert.Same(scene, Assert.Single(editor.VisibleEntries));
+            Assert.Contains(list.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "德特茅斯" && t.IsEffectivelyVisible);
+            Assert.Equal(3, editor.Entries.Count);
             Assert.Equal("false", dash.ToEntry().Value);
         }
         finally

@@ -86,7 +86,9 @@ public sealed class LayoutRenderingTests
                 index < 4 ? OnboardingTaskState.Done : OnboardingTaskState.Current))
             .ToArray();
         var dialogViewModel = new OnboardingDialogViewModel(key => key, tasks);
-        var window = new MainWindow { Width = 900, Height = 600 };
+        var window = new MainWindow();
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
         window.Show();
         Dispatcher.UIThread.RunJobs();
 
@@ -420,6 +422,9 @@ public sealed class LayoutRenderingTests
                 data.Add(scaling, "Manage", "Mods");
                 data.Add(scaling, "Manage", "Presets");
             }
+            data.Add(1.25, "Settings", null);
+            data.Add(1.5, "Downloads", null);
+            data.Add(1.75, "Manage", "Mods");
 
             return data;
         }
@@ -496,6 +501,70 @@ public sealed class LayoutRenderingTests
         finally
         {
             CloseImmediately(window);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Moving_between_dpi_scales_fits_small_work_areas_and_keeps_buttons_clickable()
+    {
+        using var temp = Crystalfly.App.Tests.ViewModels.TempDirectory.Create();
+        await using var model = new MainViewModel(temp.DirectoryPath);
+        var window = new MainWindow();
+        var normalMinimum = new Size(window.MinWidth, window.MinHeight);
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            var fullHdWorkArea = new PixelRect(-1920, 0, 1920, 1040);
+            var frameInsets = new Size(8, 4);
+            window.SetRenderScaling(2);
+            window.FitToDisplay(fullHdWorkArea, 2, frameInsets);
+            UiInteraction.Layout(window);
+
+            Assert.True(window.MinHeight < normalMinimum.Height);
+            Assert.True(window.MinWidth < normalMinimum.Width);
+            var frameWidth = (int)Math.Ceiling((window.ClientSize.Width + frameInsets.Width) * 2);
+            var frameHeight = (int)Math.Ceiling((window.ClientSize.Height + frameInsets.Height) * 2);
+            Assert.InRange(window.Position.X, fullHdWorkArea.X, fullHdWorkArea.Right - frameWidth);
+            Assert.InRange(window.Position.Y, fullHdWorkArea.Y, fullHdWorkArea.Bottom - frameHeight);
+            var workspace = window.FindControl<Grid>("WorkspaceLayout")!;
+            Assert.True(workspace.Bounds.Height >= normalMinimum.Height - 1);
+            ClickNavigation("Settings");
+            Assert.True(model.IsSettingsPage);
+
+            var dialog = OverlayDialog.ShowCustomAsync<TextInputDialogView, TextInputDialogViewModel, string?>(
+                new("Rename", "", "Practice A", "Name", "OK", "Cancel"), MainWindow.OverlayHostId,
+                new OverlayDialogOptions { TopLevelHashCode = window.GetHashCode() });
+            UiInteraction.Layout(window);
+            var cancel = Assert.Single(window.GetVisualDescendants().OfType<Button>(),
+                button => button.IsEffectivelyVisible && Equals(button.Content, "Cancel"));
+            ClickCenter(cancel);
+            Assert.Null(await dialog.WaitAsync(TimeSpan.FromSeconds(3)));
+
+            var largeWorkArea = new PixelRect(0, 0, 3840, 2080);
+            window.SetRenderScaling(1.25);
+            window.FitToDisplay(largeWorkArea, 1.25, frameInsets);
+            UiInteraction.Layout(window);
+            Assert.Equal(normalMinimum, new Size(window.MinWidth, window.MinHeight));
+            Assert.InRange(Math.Abs(window.ClientSize.Height - workspace.Bounds.Height), 0, 1);
+            ClickNavigation("Downloads");
+            Assert.True(model.IsDownloadsPage);
+        }
+        finally
+        {
+            foreach (var dialog in window.GetVisualDescendants().OfType<CustomDialogControl>().ToArray())
+                dialog.Close();
+            CloseImmediately(window);
+        }
+
+        void ClickNavigation(string page) => ClickCenter(Assert.Single(window.GetVisualDescendants().OfType<Button>(),
+            button => button.Classes.Contains("cfp-nav") && Equals(button.CommandParameter, page)));
+
+        void ClickCenter(Button button)
+        {
+            var point = Assert.IsType<Point>(button.TranslatePoint(new Rect(button.Bounds.Size).Center, window));
+            Assert.True(new Rect(window.ClientSize).Contains(point));
+            UiInteraction.Click(window, button, point);
         }
     }
 

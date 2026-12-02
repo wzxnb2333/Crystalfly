@@ -1,5 +1,6 @@
 using Crystalfly.App.ViewModels;
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Models;
 using Crystalfly.Core.Runtime;
 using Crystalfly.Core.Saves;
 using Crystalfly.Core.Snapshots;
@@ -23,6 +24,70 @@ public sealed class SaveEditorViewModelTests : IDisposable
         Assert.Contains("尚无已核实", entry.Description);
         Assert.False(entry.IsBoolean);
         Assert.Equal("true", entry.Value);
+    }
+
+    [Theory]
+    [InlineData(GameId.Silksong, "playerData.PreMemoryState.ShellShards", "进入记忆前的状态 · 甲壳碎片")]
+    [InlineData(GameId.Silksong, "QuestCompletionData.savedData[7].Data.IsAccepted", "心愿完成记录 · 第 8 项 · 已接受")]
+    [InlineData(GameId.Silksong, "playerData.ToolEquips.savedData[2].Data.Slots[10].EquippedTool", "纹章工具配置 · 第 3 项 · 槽位 11 · 已装备工具")]
+    [InlineData(GameId.HollowKnight, "playerData.killedBlowFly", "肥波 · 击败记录")]
+    [InlineData(GameId.HollowKnight, "sceneData.geoRocks[3].hitsLeft", "场景数据 · 吉欧矿石 · 第 4 项 · 剩余敲击次数")]
+    public void Native_fields_keep_game_and_array_context(GameId game, string path, string name)
+    {
+        var entry = new SaveEntryViewModel(new(path, "0", SaveEntry.KindNumber), game);
+        Assert.Equal(name, entry.DisplayName);
+        Assert.Contains(path, entry.FieldToolTip);
+    }
+
+    [Theory]
+    [InlineData("playerData.Tools.savedData[1].Data.ModSetting")]
+    [InlineData("modData.PreMemoryState.Health")]
+    [InlineData("playerData.PreMemoryState[\"Health.with.dot\"]")]
+    [InlineData("playerData.Tools.savedData[\"0\"].Name")]
+    public void Unrecognized_keys_inside_known_collections_keep_their_identity(string path)
+    {
+        var entry = new SaveEntryViewModel(new(path, "Hunter", SaveEntry.KindString), GameId.Silksong);
+        Assert.Equal(path, entry.DisplayName);
+        Assert.Null(entry.LocalizedValue);
+    }
+
+    [Fact]
+    public async Task Silksong_field_references_and_inventory_values_are_searchable_without_translating_saved_data()
+    {
+        const string json = """
+            {"playerData":{"LastSetFieldName":"EnclaveState_songKnightFan","PreMemoryState":{"Health":2},"CurrentCrestID":"Hunter","EnclaveState_songKnightFan":4,"Tools":{"savedData":[{"Name":"Lava Charm"},{"Name":"CustomMod.Tool"}]}}}
+            """;
+        var directory = Directory.CreateDirectory(Path.Combine(root, "instances/instance/local-low/default"));
+        var file = Path.Combine(directory.FullName, "user1.dat");
+        await SaveFileCodec.EncryptAsync(file, json);
+        var loc = new LocalizationViewModel();
+        var service = new NamedSnapshotService(root, $"Crystalfly.SilkFieldNames.{Guid.NewGuid():N}", new IdleProcessProbe(), GameId.Silksong);
+        var editor = new SaveEditorViewModel(service, "instance", null, "存档", loc, GameId.Silksong);
+        await editor.InitializeAsync();
+        editor.SearchText = "次席戍卫崇拜者";
+        Assert.Equal(2, editor.VisibleEntries.Count);
+        var reference = editor.VisibleEntries.Single(e => e.Path.EndsWith("LastSetFieldName", StringComparison.Ordinal));
+        Assert.Equal("圣歌盟地次席戍卫崇拜者的状态", reference.LocalizedValue);
+        Assert.Contains(editor.VisibleEntries, e => e.LocalizedValue == "已离开");
+        editor.SearchText = "熔岩钟";
+        Assert.Equal("Lava Charm", Assert.Single(editor.VisibleEntries).Value);
+        Assert.Null(editor.Entries.Single(e => e.Value == "CustomMod.Tool").LocalizedValue);
+        Assert.False(editor.IsDirty);
+        loc.Apply(UiLanguage.English);
+        editor.RefreshLocalization(loc);
+        Assert.Empty(editor.VisibleEntries);
+        Assert.Null(reference.LocalizedValue);
+        Assert.Equal("EnclaveState_songKnightFan", reference.Value);
+        loc.Apply(UiLanguage.SimplifiedChinese);
+        editor.RefreshLocalization(loc);
+        editor.SearchText = "猎手纹章";
+        var crest = Assert.Single(editor.VisibleEntries);
+        crest.Value = "Wanderer";
+        Assert.Equal("漫游者纹章", crest.LocalizedValue);
+        await editor.SaveCommand.ExecuteAsync(null);
+        var expected = JsonNode.Parse(json)!;
+        expected["playerData"]!["CurrentCrestID"] = "Wanderer";
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(await SaveFileCodec.DecryptAsync(file))));
     }
 
     [Fact]

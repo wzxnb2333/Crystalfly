@@ -207,6 +207,7 @@ public sealed class UiUsabilityRegressionTests
         var root = Path.Combine(Path.GetTempPath(), "crystalfly-ui", Guid.NewGuid().ToString("N"));
         var vm = new MainViewModel(root);
         vm.SelectedLanguage = new(language, language.ToString());
+        vm.Settings.IsLaunchCommunityExpanded = true;
         vm.SpeedrunCommunityLinks.Load([new() { Id = "custom", Name = "Original", Url = "https://example.com/old" }]);
         var window = new MainWindow { Width = 900, Height = 600 };
         window.Show();

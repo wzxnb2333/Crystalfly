@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Reflection;
+using Avalonia;
 using Avalonia.Headless.XUnit;
 using Crystalfly.App.ViewModels;
 using Crystalfly.Core.Catalog;
@@ -13,6 +14,51 @@ public sealed class BackgroundAppearanceViewModelTests : IDisposable
     private readonly string root = Path.Combine(
         Path.GetTempPath(),
         $"crystalfly-background-vm-{Guid.NewGuid():N}");
+
+    [AvaloniaFact]
+    public async Task Manual_game_theme_survives_restart_and_respects_custom_appearance_without_game_artwork()
+    {
+        var previous = Application.Current!.RequestedThemeVariant;
+        var appData = Directory.CreateDirectory(Path.Combine(root, "game-theme")).FullName;
+        await CrystalflySettingsStore.SaveAsync(Path.Combine(appData, "settings.json"),
+            new CrystalflySettings { OfflineMode = true, GameDirectoryDiscoveryCompleted = true });
+        try
+        {
+            await using (var model = CreateViewModel(appData))
+            {
+                await InitializeAsync(model);
+                model.Settings.SelectedTheme = model.Settings.ThemeOptions.Single(option => option.Value == UiTheme.Silksong);
+                await model.WaitForBackgroundAppearanceRefreshAsync();
+                Assert.Equal(GameId.HollowKnight, model.SelectedGameId);
+                Assert.True(model.Settings.IsGameMenuUnavailable);
+                Assert.False(model.Settings.HasWindowBackground);
+                await model.SelectGameCommand.ExecuteAsync("Silksong");
+                await model.SelectGameCommand.ExecuteAsync("HollowKnight");
+                Assert.Equal(GameId.HollowKnight, model.SelectedGameId);
+                Assert.Equal(UiTheme.Silksong, model.Settings.SelectedTheme?.Value);
+                var recommended = model.Settings.AccentColor;
+                model.SetAccentColor(AccentColorPalette.DefaultColor);
+                Assert.True(model.Settings.HasCustomAccent);
+                Assert.NotEqual(recommended, model.Settings.AccentColor);
+                model.Settings.UseThemeAccentCommand.Execute(null);
+                Assert.Equal(recommended, model.Settings.AccentColor);
+                await model.SetBackgroundImageAsync(CreateBmp(Path.Combine(root, "override.bmp"), 3, 2));
+                Assert.True(model.Settings.HasWindowBackground);
+                Assert.False(model.Settings.IsGameMenuUnavailable);
+                Assert.Null(model.Settings.ActiveGameMenu);
+            }
+            await using var restored = CreateViewModel(appData);
+            await InitializeAsync(restored);
+            Assert.Equal(UiTheme.Silksong, restored.Settings.SelectedTheme?.Value);
+            Assert.NotNull(restored.Settings.ActiveBackgroundImage);
+            await restored.RemoveBackgroundImageAsync();
+            await restored.WaitForBackgroundAppearanceRefreshAsync();
+            Assert.True(restored.Settings.IsGameMenuUnavailable);
+            restored.Settings.SelectedTheme = restored.Settings.ThemeOptions.Single(option => option.Value == UiTheme.Dark);
+            Assert.False(restored.Settings.IsGameMenuUnavailable);
+        }
+        finally { Application.Current.RequestedThemeVariant = previous; }
+    }
 
     [AvaloniaFact]
     public async Task Instance_override_wins_and_missing_override_falls_back_to_global()

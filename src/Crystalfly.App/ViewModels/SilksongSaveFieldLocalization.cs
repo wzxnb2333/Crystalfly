@@ -6,6 +6,8 @@ internal static class SilksongSaveFieldLocalization
     private static readonly IReadOnlyDictionary<string, SaveFieldLocalization.Field> Fields =
         new Dictionary<string, SaveFieldLocalization.Field>(StringComparer.Ordinal)
         {
+            ["LastSetFieldName"] = new("最近设置的字段名", "游戏记录的上一次字段修改。输入框保留该字段的原始名称。"),
+            ["RevisionBreak"] = new("存档修订分界编号", "游戏保存的内部修订编号，与存档游戏版本分开记录。"),
             ["health"] = new("当前生命", "当前剩余的普通生命值。"),
             ["maxHealth"] = new("最大生命", "当前普通生命上限。"),
             ["maxHealthBase"] = new("基础生命上限", "基础生命值，不等同于临时加成。"),
@@ -45,22 +47,10 @@ internal static class SilksongSaveFieldLocalization
             ["playTime"] = new("游玩时间", "游戏保存的累计游玩时间。"),
             ["permadeathMode"] = new("永久死亡模式", "对应游戏模式的内部状态。")
         };
-    private static readonly IReadOnlyDictionary<string, string> Collections = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["Tools"] = "工具解锁记录", ["ToolEquips"] = "工具装备", ["ExtraToolEquips"] = "额外工具装备",
-        ["ToolLiquids"] = "工具液体记录", ["Collectables"] = "收集物记录", ["QuestCompletionData"] = "任务完成记录",
-        ["QuestRumourData"] = "任务传闻记录", ["scenesVisited"] = "已访问场景", ["scenesMapped"] = "已绘制场景",
-        ["scenesEncounteredBench"] = "已发现长椅场景", ["scenesEncounteredCocoon"] = "已发现茧场景",
-        ["CompletedEndings"] = "已完成结局"
-    };
     public static SaveFieldLocalization.Field? Find(string path)
     {
         if (path == "sceneName") return new("当前场景", "当前保存位置的内部场景名称。");
         var key = path.StartsWith("playerData.", StringComparison.Ordinal) ? path[11..] : path;
-        if (Fields.TryGetValue(key, out var field)) return field;
-        var separator = key.IndexOfAny(['[', '.']);
-        if (separator > 0 && Collections.TryGetValue(key[..separator], out var title))
-            return new(title + " · " + key[separator..], "集合中的原始成员；保留字段类型、顺序及未知成员，不自动补全任务或物品。");
-        return null;
+        return Fields.GetValueOrDefault(key);
     }
 }

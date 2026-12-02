@@ -164,9 +164,10 @@ public sealed class DialogLayoutRegressionTests
         Task<ApplicationUpdateDialogResult>? updateResult = null;
         var window = new MainWindow
         {
-            Width = 900, Height = 600,
             RequestedThemeVariant = language == UiLanguage.English ? ThemeVariant.Light : ThemeVariant.Dark
         };
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
         window.Show();
         try
         {

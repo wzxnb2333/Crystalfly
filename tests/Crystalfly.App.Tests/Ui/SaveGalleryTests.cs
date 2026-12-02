@@ -332,7 +332,9 @@ public sealed class SaveGalleryTests
         var actThree = Read("""{"mapZone":"CITY_OF_SONG","blackThreadWorld":true}""");
         Assert.NotEqual(baseZone.Sprite, actThree.Sprite);
         Assert.Equal("废鸣管风琴", Read("""{"mapZone":6,"extraRestZone":"Organ"}""").Chinese);
+        Assert.Equal("钟心镇 · 04", Read("""{"mapZone":0,"respawnScene":"Belltown_04"}""").Chinese);
         Assert.Equal("Mod_Shelter", Read("""{"mapZone":9001,"respawnScene":"Mod_Shelter"}""").Chinese);
+        Assert.Equal("Mod_Shelter", Read("""{"mapZone":0,"respawnScene":"Mod_Shelter"}""").Chinese);
     }
 
     private static void CopyMenuResources(GameDefinition def, string from, string fixture)

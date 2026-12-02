@@ -1,6 +1,8 @@
 using System.Reflection;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Layout;
@@ -10,6 +12,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
+using Crystalfly.App.Views.Controls;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Runtime;
@@ -58,6 +61,8 @@ public sealed class LaunchLayoutAlignmentTests
     {
         await using var fixture = await Fixture.CreateAsync(width, height, language, dark);
         var window = fixture.Window;
+        fixture.Model.Settings.IsLaunchCommunityExpanded = true;
+        UiInteraction.Layout(window);
         var workspace = Find<Grid>(window, "LaunchWorkspaceGrid");
         var scroll = Find<ScrollViewer>(window, "LaunchWorkspaceScroll");
         var onboarding = Find<Border>(window, "LaunchOnboardingCard");
@@ -176,12 +181,120 @@ public sealed class LaunchLayoutAlignmentTests
     }
 
     [AvaloniaFact]
+    public async Task Launch_community_can_fold_and_both_cards_can_be_hidden_independently()
+    {
+        await using var fixture = await Fixture.CreateAsync(1280, 720, UiLanguage.SimplifiedChinese, true);
+        var (window, model) = (fixture.Window, fixture.Model);
+        var community = Find<Border>(window, "CommunityRail");
+        var content = Find<StackPanel>(window, "LaunchCommunityContent");
+        var toggle = Find<ToggleButton>(window, "LaunchCommunityToggle");
+        var checks = Find<Border>(window, "LaunchInstanceCard");
+        var workspace = Find<Grid>(window, "LaunchWorkspaceGrid");
+
+        Assert.True(community.IsEffectivelyVisible);
+        Assert.False(content.IsEffectivelyVisible);
+        Assert.True(checks.IsEffectivelyVisible);
+        UiInteraction.Capture(window, "launch-community-collapsed");
+        UiInteraction.Click(window, toggle);
+        Assert.True(content.IsEffectivelyVisible);
+        UiInteraction.Click(window, toggle);
+        Assert.False(content.IsEffectivelyVisible);
+        UiInteraction.Click(window, toggle);
+        Assert.True(content.IsEffectivelyVisible);
+
+        Navigate("Settings");
+        UiInteraction.Capture(window, "launch-display-settings");
+        ClickSetting("ShowLaunchCommunityCard");
+        Navigate("Launch");
+        Assert.False(community.IsEffectivelyVisible);
+        Assert.True(checks.IsEffectivelyVisible);
+        Assert.Equal(0, workspace.ColumnDefinitions[1].Width.Value);
+
+        Navigate("Settings");
+        ClickSetting("ShowLaunchCheckCard");
+        ClickSetting("ShowLaunchCommunityCard");
+        Navigate("Launch");
+        Assert.False(checks.IsEffectivelyVisible);
+        Assert.True(community.IsEffectivelyVisible);
+        Assert.True(content.IsEffectivelyVisible);
+        Assert.True(Find<Button>(window, "LaunchIssuesButton").IsEffectivelyVisible);
+
+        void Navigate(string page) => UiInteraction.Click(window, window.GetVisualDescendants().OfType<Button>()
+            .Single(button => button.Classes.Contains("cfp-nav") && Equals(button.CommandParameter, page)));
+
+        void ClickSetting(string key)
+        {
+            var setting = window.GetVisualDescendants().OfType<ToggleSwitch>()
+                .Single(control => control.IsEffectivelyVisible && AutomationProperties.GetName(control) == model.Loc[key]);
+            var motion = Assert.Single(window.GetVisualDescendants().OfType<ComboBox>(),
+                control => control.IsEffectivelyVisible && AutomationProperties.GetName(control) == model.Loc["Motion"]);
+            var label = Assert.Single(Assert.IsType<Grid>(setting.Parent).Children.OfType<TextBlock>());
+            var track = Assert.Single(setting.GetVisualDescendants().OfType<Border>(), border => border.Name == "SwitchBackgroundBorder");
+            AssertClose(Right(track, window), Right(motion, window));
+            AssertClose(Origin(track, window).Y + track.Bounds.Height / 2, Origin(label, window).Y + label.Bounds.Height / 2);
+            UiInteraction.Click(window, setting);
+            AssertClose(Right(track, window), Right(motion, window));
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Community_card_animates_height_and_respects_reduced_motion()
+    {
+        var previousAnimationsOverride = MainWindow.ClientAreaAnimationsOverride;
+        MainWindow.ClientAreaAnimationsOverride = () => true;
+        try
+        {
+            await using var fixture = await Fixture.CreateAsync(1280, 720, UiLanguage.SimplifiedChinese, true);
+            var (window, model) = (fixture.Window, fixture.Model);
+            model.Settings.SelectedMotionPreference = new(UiMotionPreference.FollowSystem, model.Loc["MotionFollowSystem"]);
+            UiInteraction.Layout(window);
+            var toggle = Find<ToggleButton>(window, "LaunchCommunityToggle");
+            var panel = Find<CollapsiblePanel>(window, "LaunchCommunityReveal");
+            var content = Find<StackPanel>(window, "LaunchCommunityContent");
+            var heights = new List<double>();
+            panel.SizeChanged += (_, args) => heights.Add(args.NewSize.Height);
+
+            Assert.Equal(0, panel.Bounds.Height);
+            UiInteraction.Click(window, toggle);
+            await WaitForLayoutAsync(() => panel.ExpansionProgress == 1 && panel.Bounds.Height > 0);
+            var expandedHeight = panel.Bounds.Height;
+            Assert.Contains(heights, height => height > 0 && height < expandedHeight);
+
+            UiInteraction.Click(window, toggle);
+            await WaitForLayoutAsync(() => panel.Bounds.Height > 0 && panel.Bounds.Height < expandedHeight);
+            Assert.False(panel.IsHitTestVisible);
+            UiInteraction.Click(window, toggle);
+            await WaitForLayoutAsync(() => panel.ExpansionProgress == 1);
+            Assert.Equal(expandedHeight, panel.Bounds.Height);
+
+            UiInteraction.Click(window, toggle);
+            await WaitForLayoutAsync(() => panel.Bounds.Height == 0 && !content.IsEffectivelyVisible);
+            model.Settings.SelectedMotionPreference = new(UiMotionPreference.Reduced, model.Loc["MotionReduced"]);
+            UiInteraction.Layout(window);
+            UiInteraction.Click(window, toggle);
+            Assert.Equal(expandedHeight, panel.Bounds.Height);
+
+            Task WaitForLayoutAsync(Func<bool> condition) => UiInteraction.UntilAsync(() =>
+            {
+                UiInteraction.Layout(window);
+                return condition();
+            });
+        }
+        finally
+        {
+            MainWindow.ClientAreaAnimationsOverride = previousAnimationsOverride;
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Long_instance_name_keeps_all_three_launch_actions_in_bounds_and_hittable()
     {
         await using var fixture = await Fixture.CreateAsync(900, 600, UiLanguage.SimplifiedChinese, false);
         var model = fixture.Model;
         var window = fixture.Window;
         var original = model.SelectedInstance!;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
         var name = string.Concat(Enumerable.Repeat("练习实例", 48));
         model.SelectedInstance = original with { Record = original.Record with { Name = name } };
         model.IsLoadingInstanceDetails = false;

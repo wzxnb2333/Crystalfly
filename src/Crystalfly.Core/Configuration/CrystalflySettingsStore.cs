@@ -80,6 +80,8 @@ public static class CrystalflySettingsStore
     private static CrystalflySettings Normalize(CrystalflySettings settings) => settings with
     {
         AccentColor = AccentColorPalette.Normalize(settings.AccentColor),
+        UseCustomAccent = settings.UseCustomAccent
+            ?? AccentColorPalette.Normalize(settings.AccentColor) != AccentColorPalette.DefaultColor,
         BackgroundImage = BackgroundImageSettings.Normalize(settings.BackgroundImage),
         LiveSplitFavoritePaths = LiveSplitFavoritePathPolicy.NormalizeStoredPaths(settings.LiveSplitFavoritePaths),
         SpeedrunCommunityLinks = SpeedrunCommunityLinkDefinition.NormalizeStoredLinks(settings.SpeedrunCommunityLinks)

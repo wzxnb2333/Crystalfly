@@ -14,7 +14,10 @@ public enum UiTheme
 {
     System,
     Light,
-    Dark
+    Dark,
+    HollowKnight,
+    Silksong,
+    Amethyst
 }
 
 public enum UiMotionPreference
@@ -126,6 +129,11 @@ public sealed record CrystalflySettings
 
     public IReadOnlyList<SpeedrunCommunityLinkDefinition> SpeedrunCommunityLinks { get; init; } = [];
 
+    public bool ShowLaunchCheckCard { get; init; } = true;
+
+    public bool ShowLaunchCommunityCard { get; init; } = true;
+
+    public bool IsLaunchCommunityExpanded { get; init; }
 
     public UiLanguage Language { get; init; } = UiLanguage.FollowSystem;
 
@@ -134,6 +142,8 @@ public sealed record CrystalflySettings
     public UiMotionPreference MotionPreference { get; init; } = UiMotionPreference.FollowSystem;
 
     public string AccentColor { get; init; } = AccentColorPalette.DefaultColor;
+
+    public bool? UseCustomAccent { get; init; }
 
     public BackgroundImageSettings? BackgroundImage { get; init; }
 

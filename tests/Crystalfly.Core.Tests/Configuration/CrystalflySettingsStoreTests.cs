@@ -221,6 +221,9 @@ public sealed class CrystalflySettingsStoreTests : IDisposable
 
         Assert.Equal(GitHubDownloadRoute.Direct, settings.GitHubDownloadRoute);
         Assert.Equal(UiMotionPreference.FollowSystem, settings.MotionPreference);
+        Assert.True(settings.ShowLaunchCheckCard);
+        Assert.True(settings.ShowLaunchCommunityCard);
+        Assert.False(settings.IsLaunchCommunityExpanded);
         Assert.False(settings.OfflineMode);
         Assert.Empty(settings.ModHealthAcknowledgements);
         Assert.Equal(AccentColorPalette.DefaultColor, settings.AccentColor);
@@ -265,6 +268,46 @@ public sealed class CrystalflySettingsStoreTests : IDisposable
         var settings = await CrystalflySettingsStore.LoadAsync(path);
 
         Assert.Null(settings.BackgroundImage);
+    }
+
+    [Theory]
+    [InlineData("#0F6CBD", false)]
+    [InlineData("be185d", true)]
+    [InlineData("invalid", false)]
+    public async Task Legacy_accent_choice_is_inferred_before_settings_are_saved_again(string accent, bool expectedCustom)
+    {
+        var path = Path.Combine(root, "legacy-accent.json");
+        Directory.CreateDirectory(root);
+        await File.WriteAllTextAsync(path,
+            $$"""{"schemaVersion":1,"accentColor":"{{accent}}","theme":"hollowKnight"}""");
+
+        var settings = await CrystalflySettingsStore.LoadAsync(path);
+
+        Assert.Equal(UiTheme.HollowKnight, settings.Theme);
+        Assert.Equal(expectedCustom, settings.UseCustomAccent);
+        await CrystalflySettingsStore.SaveAsync(path, settings);
+        Assert.Equal(expectedCustom, (await CrystalflySettingsStore.LoadAsync(path)).UseCustomAccent);
+    }
+
+    [Theory]
+    [InlineData(UiTheme.HollowKnight, true, AccentColorPalette.DefaultColor)]
+    [InlineData(UiTheme.Silksong, false, "#BE185D")]
+    [InlineData(UiTheme.Amethyst, false, AccentColorPalette.DefaultColor)]
+    public async Task Game_theme_preserves_explicit_accent_preference(UiTheme theme, bool useCustomAccent, string accent)
+    {
+        var path = Path.Combine(root, "game-theme.json");
+        await CrystalflySettingsStore.SaveAsync(path, new CrystalflySettings
+        {
+            Theme = theme,
+            UseCustomAccent = useCustomAccent,
+            AccentColor = accent
+        });
+
+        var settings = await CrystalflySettingsStore.LoadAsync(path);
+
+        Assert.Equal(theme, settings.Theme);
+        Assert.Equal(useCustomAccent, settings.UseCustomAccent);
+        Assert.Equal(accent, settings.AccentColor);
     }
 
     public void Dispose()

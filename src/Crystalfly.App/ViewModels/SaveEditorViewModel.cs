@@ -11,18 +11,22 @@ public sealed partial class SaveEntryViewModel : ObservableObject
 {
     private LocalizationViewModel localization = new();
     private readonly GameId gameId;
-    private SaveFieldLocalization.Field? LocalizedField => gameId == GameId.Silksong ? SilksongSaveFieldLocalization.Find(Path) : SaveFieldLocalization.Find(Path);
+    private SaveFieldLocalization.Field? localizedField;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayName))]
     [NotifyPropertyChangedFor(nameof(Description))]
     [NotifyPropertyChangedFor(nameof(HasLocalizedName))]
     [NotifyPropertyChangedFor(nameof(FieldToolTip))]
+    [NotifyPropertyChangedFor(nameof(LocalizedValue))]
+    [NotifyPropertyChangedFor(nameof(HasLocalizedValue))]
     public partial string Path { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BooleanValue))]
     [NotifyPropertyChangedFor(nameof(BooleanDisplayValue))]
+    [NotifyPropertyChangedFor(nameof(LocalizedValue))]
+    [NotifyPropertyChangedFor(nameof(HasLocalizedValue))]
     public partial string Value { get; set; }
 
     [ObservableProperty]
@@ -30,12 +34,18 @@ public sealed partial class SaveEntryViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsBoolean))]
     public partial string Kind { get; set; }
 
-    public string DisplayName => IsChinese ? LocalizedField?.Name ?? Path : Path;
+    partial void OnPathChanged(string value) => localizedField = SaveFieldCatalog.Find(gameId, value);
+
+    public string DisplayName => IsChinese ? localizedField?.Name ?? Path : Path;
     public string Description => IsChinese
-        ? LocalizedField?.Description ?? localization["SaveFieldUntranslated"]
+        ? localizedField?.Description ?? localization["SaveFieldUntranslated"]
         : localization["SaveFieldRawHint"];
+    public string? LocalizedValue => IsChinese ? SaveFieldCatalog.ValueName(gameId, localizedField?.ValueType, Value) : null;
+    public bool HasLocalizedValue => LocalizedValue is not null;
     public bool HasLocalizedName => DisplayName != Path;
-    public string FieldToolTip => $"{DisplayName}\n{Description}\n{Path}";
+    public string FieldToolTip => HasLocalizedName
+        ? Description.Length > 0 ? $"{DisplayName}\n{Description}\n{Path}" : $"{DisplayName}\n{Path}"
+        : $"{Path}\n{Description}";
     public string KindDisplayName => localization[Kind switch
     {
         SaveEntry.KindBoolean => "SaveTypeBoolean",
@@ -83,6 +93,8 @@ public sealed partial class SaveEntryViewModel : ObservableObject
         OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(Description));
         OnPropertyChanged(nameof(HasLocalizedName));
+        OnPropertyChanged(nameof(LocalizedValue));
+        OnPropertyChanged(nameof(HasLocalizedValue));
         OnPropertyChanged(nameof(FieldToolTip));
         OnPropertyChanged(nameof(KindDisplayName));
         OnPropertyChanged(nameof(BooleanDisplayValue));
@@ -231,7 +243,8 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
             ? Entries
             : Entries.Where(entry => entry.Path.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || entry.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || entry.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+                || entry.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || entry.LocalizedValue?.Contains(query, StringComparison.OrdinalIgnoreCase) == true).ToArray();
         OnPropertyChanged(nameof(HasNoSearchResults));
     }
 

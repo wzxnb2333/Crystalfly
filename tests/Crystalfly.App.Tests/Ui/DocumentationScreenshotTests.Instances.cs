@@ -92,8 +92,8 @@ public sealed partial class DocumentationScreenshotTests
         Application.Current.RequestedThemeVariant = ThemeVariant.Dark;
         Dispatcher.UIThread.RunJobs();
         Capture("instances-dark");
-        fixture.Window.Width = 900;
-        fixture.Window.Height = 600;
+        fixture.Window.Width = fixture.Window.MinWidth;
+        fixture.Window.Height = fixture.Window.MinHeight;
         Dispatcher.UIThread.RunJobs();
         fixture.Window.UpdateLayout();
         var list = Assert.Single(fixture.Window.GetVisualDescendants().OfType<ListBox>(), box => box.Classes.Contains("cfp-instance-list"));

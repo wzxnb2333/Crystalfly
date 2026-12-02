@@ -9,12 +9,17 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
+using Crystalfly.App.Appearance;
+using Crystalfly.App.Views.Controls;
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Models;
+using System.IO.Compression;
 using System.Reflection;
 using Ursa.Controls;
 
@@ -22,6 +27,38 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed class ThemeRenderingTests
 {
+    [AvaloniaFact]
+    public void Cached_menu_plays_only_with_a_visible_window_and_full_motion()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+            using (var stream = zip.CreateEntry("background.png").Open())
+            using (var image = new RenderTargetBitmap(new PixelSize(3, 2)))
+                image.Save(stream, new PngBitmapEncoderOptions());
+            using var scene = GameMenuScene.Load(GameId.HollowKnight, path, path);
+            Assert.Equal(new PixelSize(3, 2), scene.Background.PixelSize);
+            var backdrop = new GameMenuBackdrop { Scene = scene, MotionEnabled = true };
+            var window = new Window { Width = 300, Height = 200, Content = backdrop };
+            window.Show();
+            try
+            {
+                Assert.True(backdrop.IsPlaybackRunning);
+                window.WindowState = WindowState.Minimized;
+                Assert.False(backdrop.IsPlaybackRunning);
+                window.WindowState = WindowState.Normal;
+                backdrop.MotionEnabled = false;
+                Assert.False(backdrop.IsPlaybackRunning);
+                backdrop.MotionEnabled = true;
+                Assert.True(backdrop.IsPlaybackRunning);
+                backdrop.Scene = null;
+                Assert.False(backdrop.IsPlaybackRunning);
+            }
+            finally { window.Close(); }
+        }
+        finally { File.Delete(path); }
+    }
 
     [AvaloniaFact]
     public void Main_window_uses_custom_chrome_with_native_resize_border()
