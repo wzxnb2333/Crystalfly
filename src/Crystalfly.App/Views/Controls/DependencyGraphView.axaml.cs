@@ -136,9 +136,7 @@ public partial class DependencyGraphView : UserControl
 
         var graphPosition = ToGraphPoint(viewportPosition);
         var deltaPosition = graphPosition - nodeDragGraphStart;
-        nodeDragGraph.ApplySavedPositions(nodeDragPositions.ToDictionary(pair => pair.Key,
-            pair => new DependencyGraphNodePosition(pair.Value.X + deltaPosition.X, pair.Value.Y + deltaPosition.Y),
-            StringComparer.OrdinalIgnoreCase));
+        nodeDragGraph.ApplyNodePositions(nodeDragPositions, deltaPosition.X, deltaPosition.Y);
         eventArgs.Handled = true;
     }
 

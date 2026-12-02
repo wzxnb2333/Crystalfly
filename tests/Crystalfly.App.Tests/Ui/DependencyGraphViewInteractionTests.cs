@@ -39,11 +39,14 @@ public sealed class DependencyGraphViewInteractionTests
             var translation = view.Translation;
             var point = NodePoint("a");
             window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(point + new Vector(-40, 12), RawInputModifiers.LeftMouseButton);
             window.MouseMove(point + new Vector(-90, 40), RawInputModifiers.LeftMouseButton);
             window.MouseUp(point + new Vector(-90, 40), MouseButton.Left, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(initial["a"].X - 90, graph.GetPositions()["a"].X, 5);
             Assert.Equal(initial["b"].X - 90, graph.GetPositions()["b"].X, 5);
+            Assert.Equal(initial["a"].Y + 40, graph.GetPositions()["a"].Y, 5);
+            Assert.Equal(initial["b"].Y + 40, graph.GetPositions()["b"].Y, 5);
             Assert.Equal(initial["c"], graph.GetPositions()["c"]);
             Assert.Equal(translation, view.Translation);
             Click("b", RawInputModifiers.Control);
@@ -60,6 +63,7 @@ public sealed class DependencyGraphViewInteractionTests
             Assert.Equal(1, notifications);
             Assert.False(view.FindControl<Border>("SelectionRectangle")!.IsVisible);
             Assert.Equal(translation, view.Translation);
+            Assert.Same(view, window.FocusManager?.GetFocusedElement());
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Assert.Empty(graph.SelectedNodes);
             window.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, null);
@@ -72,7 +76,10 @@ public sealed class DependencyGraphViewInteractionTests
         Point NodePoint(string id)
         {
             var node = graph.Nodes.Single(item => item.Id == id);
-            return new(view.Translation.X + (node.X + 24) * view.Scale, view.Translation.Y + (node.Y + 24) * view.Scale);
+            var point = new Point(view.Translation.X + (node.X + 24) * view.Scale, view.Translation.Y + (node.Y + 24) * view.Scale);
+            var card = view.GetVisualDescendants().OfType<Button>().Single(button => button.DataContext == node && button.Classes.Contains("cfp-dependency-node"));
+            UiInteraction.Hit(window, card, point);
+            return point;
         }
         void Click(string id, RawInputModifiers modifiers)
         {

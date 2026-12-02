@@ -17,30 +17,10 @@ public static class InstalledModDependencyGraph
                 ? mod.Id
                 : throw new KeyNotFoundException($"Mod '{id}' is not installed."))
             .ToArray();
-        var targetSet = targets.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var visited = new HashSet<string>(targetSet, StringComparer.OrdinalIgnoreCase);
         var nodes = targets.Select(id => ToNode(byId[id], ModRemovalImpactKind.WillRemove, null, 0)).ToList();
-        var pending = new Queue<(string ModId, int Depth)>(targets.Select(id => (id, 0)));
-
-        while (pending.TryDequeue(out var current))
+        foreach (var (mod, parent, depth) in WalkDependents(installed, targets, enabledOnly: true))
         {
-            foreach (var dependent in installed.Where(mod =>
-                         mod.Enabled
-                         && !targetSet.Contains(mod.Id)
-                         && mod.Dependencies.Contains(current.ModId, StringComparer.OrdinalIgnoreCase)))
-            {
-                if (!visited.Add(dependent.Id))
-                {
-                    continue;
-                }
-                var depth = current.Depth + 1;
-                nodes.Add(ToNode(
-                    dependent,
-                    ModRemovalImpactKind.DependencyWillBeMissing,
-                    current.ModId,
-                    depth));
-                pending.Enqueue((dependent.Id, depth));
-            }
+            nodes.Add(ToNode(mod, ModRemovalImpactKind.DependencyWillBeMissing, parent, depth));
         }
 
         return new ModRemovalImpactPlan { TargetModIds = targets, Nodes = nodes };
@@ -52,25 +32,47 @@ public static class InstalledModDependencyGraph
     {
         ArgumentNullException.ThrowIfNull(installed);
         ArgumentNullException.ThrowIfNull(selectedIds);
-        var selected = selectedIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var affected = new HashSet<string>(selected, StringComparer.OrdinalIgnoreCase);
-        bool changed;
-        do
+        var affected = WalkDependents(installed, selectedIds, enabledOnly: false)
+            .Select(hit => hit.Mod.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return installed.Where(mod => affected.Contains(mod.Id)).ToArray();
+    }
+
+    private static IEnumerable<(InstalledModReceipt Mod, string Parent, int Depth)> WalkDependents(
+        IReadOnlyList<InstalledModReceipt> installed, IEnumerable<string> roots, bool enabledOnly)
+    {
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = new Queue<(string Id, int Depth)>();
+        foreach (var id in roots)
         {
-            changed = false;
-            foreach (var mod in installed)
+            if (visited.Add(id)) pending.Enqueue((id, 0));
+        }
+        if (pending.Count == 0) yield break;
+        var dependents = new Dictionary<string, List<InstalledModReceipt>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mod in installed)
+        {
+            if (enabledOnly && !mod.Enabled) continue;
+            for (var i = 0; i < mod.Dependencies.Count; i++)
             {
-                if (!affected.Contains(mod.Id) && mod.Dependencies.Any(affected.Contains))
+                var dependency = mod.Dependencies[i];
+                if (!dependents.TryGetValue(dependency, out var group))
                 {
-                    changed |= affected.Add(mod.Id);
+                    group = [];
+                    dependents.Add(dependency, group);
                 }
+                group.Add(mod);
             }
         }
-        while (changed);
-
-        return installed
-            .Where(mod => affected.Contains(mod.Id) && !selected.Contains(mod.Id))
-            .ToArray();
+        while (pending.TryDequeue(out var parent))
+        {
+            if (!dependents.TryGetValue(parent.Id, out var group)) continue;
+            foreach (var mod in group)
+            {
+                if (!visited.Add(mod.Id)) continue;
+                var depth = parent.Depth + 1;
+                yield return (mod, parent.Id, depth);
+                pending.Enqueue((mod.Id, depth));
+            }
+        }
     }
 
     public static IReadOnlyList<InstalledModReceipt> OrderDependentsFirst(

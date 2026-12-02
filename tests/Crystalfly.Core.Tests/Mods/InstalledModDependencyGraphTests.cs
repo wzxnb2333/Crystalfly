@@ -36,6 +36,22 @@ public sealed class InstalledModDependencyGraphTests
     }
 
     [Fact]
+    public void Overlapping_roots_keep_first_shortest_parent_and_external_checks_include_disabled_chains()
+    {
+        var mods = new[]
+        {
+            Receipt("leaf", ["OFF"]), Receipt("off", ["shared"]) with { Enabled = false },
+            Receipt("shared", ["alpha", "beta", "ALPHA"]), Receipt("alpha"), Receipt("beta")
+        };
+
+        var plan = InstalledModDependencyGraph.CreateRemovalPlan(mods, ["BETA", "alpha"]);
+        Assert.Equal(["beta", "alpha", "shared"], plan.Nodes.Select(node => node.ModId));
+        Assert.Equal(("beta", 1), (plan.Nodes[^1].RelatedToModId, plan.Nodes[^1].Depth));
+        Assert.Equal(["leaf", "off", "shared"],
+            InstalledModDependencyGraph.FindExternalDependents(mods, ["BETA", "alpha"]).Select(mod => mod.Id));
+    }
+
+    [Fact]
     public void Removal_plan_keeps_shared_dependencies_and_handles_cycles_once()
     {
         var mods = new[]

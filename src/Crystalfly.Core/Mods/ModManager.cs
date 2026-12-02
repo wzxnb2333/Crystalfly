@@ -1236,7 +1236,7 @@ public sealed class ModManager
 
     private static void EnsureNoDependents(IReadOnlyList<InstalledModReceipt> installed, string id)
     {
-        var dependents = FindDependents(installed, id);
+        var dependents = InstalledModDependencyGraph.FindExternalDependents(installed, [id]);
         if (dependents.Count != 0)
         {
             throw new InvalidOperationException(
@@ -1246,34 +1246,13 @@ public sealed class ModManager
 
     private static void EnsureNoEnabledDependents(IReadOnlyList<InstalledModReceipt> installed, string id)
     {
-        var dependents = FindDependents(installed, id).Where(receipt => receipt.Enabled).ToArray();
+        var dependents = InstalledModDependencyGraph.FindExternalDependents(installed, [id])
+            .Where(receipt => receipt.Enabled).ToArray();
         if (dependents.Length != 0)
         {
             throw new InvalidOperationException(
                 $"Mod '{id}' is required by enabled mods: {string.Join(", ", dependents.Select(receipt => receipt.Id))}.");
         }
-    }
-
-    private static IReadOnlyList<InstalledModReceipt> FindDependents(
-        IReadOnlyList<InstalledModReceipt> installed,
-        string id)
-    {
-        var dependencyIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { id };
-        var changed = true;
-        while (changed)
-        {
-            changed = false;
-            foreach (var receipt in installed)
-            {
-                if (!dependencyIds.Contains(receipt.Id) && receipt.Dependencies.Any(dependencyIds.Contains))
-                {
-                    dependencyIds.Add(receipt.Id);
-                    changed = true;
-                }
-            }
-        }
-        dependencyIds.Remove(id);
-        return installed.Where(receipt => dependencyIds.Contains(receipt.Id)).ToArray();
     }
 
     private async Task VerifyFilesAsync(InstalledModReceipt receipt, CancellationToken cancellationToken)
