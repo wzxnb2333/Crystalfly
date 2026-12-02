@@ -141,27 +141,27 @@ Prepared -> Applying -> Committed
 3. Steam 凭据和刷新令牌落盘时使用当前 Windows 用户的 DPAPI 加密。
 4. 更新清单先验证 Ed25519 签名，再使用版本、大小和 SHA-256 字段。安装期间保留更新资产的读共享锁。
 5. 离线模式暂停需要网络的任务，继续支持本地实例、已验证缓存、快照和 JSON 导入导出。
-6. 配置了接收地址的构建可发送脱敏错误报告，用户可从「设置 → 常规」关闭。报告字段与可配置范围见[错误报告与隐私说明](docs/error-reporting.md)。
+6. 配置了接收地址的构建可发送脱敏错误报告，用户可从「设置 → 常规」关闭。报告字段与可配置范围见[错误报告与隐私说明](error-reporting.md)。
 
 ## 9. 验证策略
 
 - Core 验证事务、路径安全、目录哈希、catalog、Loader 与 Mod 兼容性、存档保护和 LocalLow 恢复。
 - App 通过 Avalonia Headless 和 ViewModel 测试验证导航、状态、布局与交互。UI 验收按第 11.6 节检查实际渲染。
 - Steam 验证认证、DPAPI、Manifest 和下载失败路径。Updater 验证签名、资产校验、安装边界、回滚和健康握手。
-- 本地按改动范围运行定向检查。共享配置和跨领域改动再扩展构建与测试范围，详见 [AGENTS.md](AGENTS.md)。
+- 本地按改动范围运行定向检查。共享配置和跨领域改动再扩展构建与测试范围，详见 [AGENTS.md](../AGENTS.md)。
 - GitHub CI 以 `main` 最近一次成功的 CI 为基线选择受影响的测试项目，默认排除 `VisualScan`。手动运行时可启用 `full_tests` 检查全部项目和可选视觉用例。
 - 正式发布要求发布提交在 `main` 上通过 CI，并提供与版本标签匹配的发行说明。发布脚本构建自包含 ZIP、安装包和校验文件，并签名更新清单。
 
 ## 10. 相关文档
 
-- [架构细节](docs/architecture.md)
-- [领域 ViewModel 规范](docs/domain-viewmodel-guidelines.md)
-- [产品事实](docs/product-facts.md)
-- [目录格式与翻译](docs/mod-translations.zh-CN.md)
-- [丝之歌与 Thunderstore](docs/silksong-thunderstore.md)
-- [界面动效](docs/ui-motion.md)
-- [整合包分享服务](services/preset-share/README.md)
-- [构建与发布脚本](scripts/build-release.ps1)
+- [架构细节](architecture.md)
+- [领域 ViewModel 规范](domain-viewmodel-guidelines.md)
+- [产品事实](product-facts.md)
+- [目录格式与翻译](mod-translations.zh-CN.md)
+- [丝之歌与 Thunderstore](silksong-thunderstore.md)
+- [界面动效](ui-motion.md)
+- [整合包分享服务](../services/preset-share/README.md)
+- [构建与发布脚本](../scripts/build-release.ps1)
 
 ## 11. UI 设计美学
 

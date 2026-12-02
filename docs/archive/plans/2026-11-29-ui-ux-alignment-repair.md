@@ -8,7 +8,7 @@
 
 **技术栈：** Windows、.NET 10、Avalonia、Semi/Ursa、CommunityToolkit.Mvvm、xUnit、Avalonia.Headless.XUnit。以当前分支的中央包版本为准，不升级依赖。
 
-**依据：** 仓库根目录 `AGENTS.md`、`DESIGN.md` §11.3–11.6，以及 2026-11-29 工作树评审。原报告如在本机，见 `artifacts/ui-ux-alignment-20261129/report.html`；该目录被 Git 忽略，**不是执行前提**。编号按原报告顺序固定，不等于实施顺序。
+**依据：** [仓库协作约定](../../../AGENTS.md)、[产品设计](../../design.md) §11.3–11.6，以及 2026-11-29 工作树评审。原报告如在本机，见 `artifacts/ui-ux-alignment-20261129/report.html`；该目录被 Git 忽略，**不是执行前提**。编号按原报告顺序固定，不等于实施顺序。
 
 ## 执行前提和边界
 
@@ -47,7 +47,7 @@
 - [ ] **13｜点击目录行与勾选是同一动作（源码）。** `Views/Dialogs/GameDirectoryDiscoveryDialogView.axaml`、`ViewModels/Dialogs/GameDirectoryDiscoveryDialogViewModel.cs`、`ViewModels/GameDirectoryItemViewModel.cs::GameDirectoryCandidateItemViewModel.IsConfirmed`。使复选框覆盖名称和路径点击区，保留长路径的省略和提示；行高亮不能冒充已勾选。确认命令应有稳定实例，`CanExecute` 取决于**至少一项已勾选**，最后一项取消也要即时刷新。若订阅候选变更，随对话框释放。**验收：** 点名称、点路径、键盘 Space 分别只切换一次；零项时确认禁用且不能关窗；两项中只勾 B，只有 B 会进入后续登记/风险确认。保留“暂时跳过”。
 - [ ] **14｜发现对话框使用当前游戏名（源码）。** `MainWindow.InstanceHandlers.cs::ShowGameDirectoryDiscoveryAsync` 目前直接读取写死游戏名的 `GameDirectoryDiscoveryTitle`。把该键改为中英文 `{0}` 格式，使用 `loc.Culture` 和 `SelectedGameName` 格式化。检查直接消费这一键的所有调用方，含 `DialogLayoutRegressionTests.cs` 的夹具。**验收：** 两款游戏分别出现自己的本地化名称；界面不显示字面量 `{0}`；不改 `ScanGameDirectoriesAsync` 的 AppID、目录扫描及注册策略。
 - [ ] **05｜实例搜索区分三个空状态（实测）。** `Views/MainWindow.axaml` 的实例选择页、`ViewModels/InstancesViewModel.cs::ApplyInstanceFilter`、`MainViewModel.SearchText`。① 未登记目录：扫描/添加目录；② 已登记但当前目录无实例：提示此目录为空，可刷新/添加；③ 当前目录有实例但筛选后为零：提示“没有匹配的实例”，提供“清除搜索”。用当前目录的源集合与 `VisibleInstances` 判断，兼顾集合刷新和空白搜索，不从左栏摘要数字倒推。复用原搜索 setter，让清除重新过滤，而非重新扫描。**验收：** 1 个目录、2 个实例、无匹配词，只显示③；清除后恢复 2 行、不切目录；①②不显示无意义的“清除”。任何状态都不再引导去设置页选版本根目录。
-- [ ] **19｜退出、次要动作、主要动作顺序一致（设计规范）。** `DESIGN.md` §11.3；`Views/Dialogs/{ApplicationUpdate,GameDirectoryDiscovery}DialogView.axaml`。更新可用/失败时，从左到右及相应 Tab 顺序为“稍后 → 跳过此版本 → 更新/重试”，初始焦点仍为安全的“稍后”；下载/校验时的取消、启动更新器后的限制仍由原 VM 控制。目录发现把“扫描”“添加文件夹”放到候选列表旁的工具区，底部只保留“暂时跳过 → 添加所选目录”，与 13 同次编辑。**验收：** 900×600 下用键盘遍历可见按钮，匹配视觉顺序；长错误、长发布说明不挤掉底栏；“稍后”与“跳过此版本”的持久化行为不互换。复用 `DialogLayoutRegressionTests.cs`。
+- [ ] **19｜退出、次要动作、主要动作顺序一致（设计规范）。** [产品设计](../../design.md) §11.3；`Views/Dialogs/{ApplicationUpdate,GameDirectoryDiscovery}DialogView.axaml`。更新可用/失败时，从左到右及相应 Tab 顺序为“稍后 → 跳过此版本 → 更新/重试”，初始焦点仍为安全的“稍后”；下载/校验时的取消、启动更新器后的限制仍由原 VM 控制。目录发现把“扫描”“添加文件夹”放到候选列表旁的工具区，底部只保留“暂时跳过 → 添加所选目录”，与 13 同次编辑。**验收：** 900×600 下用键盘遍历可见按钮，匹配视觉顺序；长错误、长发布说明不挤掉底栏；“稍后”与“跳过此版本”的持久化行为不互换。复用 `DialogLayoutRegressionTests.cs`。
 
 ## 批次 D：市场安装计划与双游戏模组界面
 

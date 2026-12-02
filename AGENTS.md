@@ -11,7 +11,9 @@
 
 Tests mirror these modules under `tests/*Tests`. Catalog JSON and schemas belong in `catalog/`; architecture notes and UI screenshots belong in `docs/`. Release automation is in `scripts/`, while `installer/Crystalfly.iss` defines the Windows installer. Generated `artifacts/`, `bin/`, and `obj/` content is ignored and must not be committed.
 
-`DESIGN.md` describes the desktop architecture. `tests/Crystalfly.Diagnostics.Probe` contains the diagnostic CLI, `tools/Crystalfly.ReleaseTool` signs release manifests, and `services/preset-share` is the separate TypeScript sharing service. Check `git status --short --branch` before editing and preserve existing changes and untracked files.
+See the [product design](docs/design.md) for workflows, the [architecture notes](docs/architecture.md) for implementation details, and the [glossary](docs/glossary.md) for shared terms. Past plans and specifications are in the [design archive](docs/archive/README.md). `tests/Crystalfly.Diagnostics.Probe` contains the diagnostic CLI, `tools/Crystalfly.ReleaseTool` signs release manifests, and `services/preset-share` is the separate TypeScript sharing service. Check `git status --short --branch` before editing and preserve existing changes and untracked files.
+
+Write temporary verification logs and reports under `artifacts/`. Keep local tool archives and extra worktrees in a sibling directory such as `../crystalfly-local/`.
 
 ## Build, Test, and Development Commands
 

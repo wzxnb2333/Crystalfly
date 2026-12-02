@@ -211,6 +211,8 @@ dotnet run --project '.\src\Crystalfly.App\Crystalfly.App.csproj'
 | [丝之歌与 Thunderstore](docs/silksong-thunderstore.md) | 多版本管理、安装规则、存档隔离与旧数据迁移 |
 | [丝之歌验证记录](docs/silksong-verification.md) | 验证范围、结果与已知限制 |
 | [架构说明](docs/architecture.md) | 模块、文件事务、存储和恢复机制 |
+| [产品设计](docs/design.md) · [术语表](docs/glossary.md) | 用户流程、界面规范和项目用语 |
+| [历史方案](docs/archive/README.md) | 按日期查阅实施计划与设计规格 |
 | [HK 模组翻译](docs/mod-translations.zh-CN.md) · [丝之歌模组翻译](docs/silksong-mod-translations.zh-CN.md) | 翻译来源、回退规则与维护方式 |
 | [贡献约定](AGENTS.md) | 代码风格、定向测试与本地构建交付 |
 

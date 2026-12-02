@@ -24,11 +24,13 @@
 
 ## 截图
 
-- [用户提供的原图](../../../artifacts/hk-dependency-graph/before-user.png)
-- [浅色修改前](../../../artifacts/hk-dependency-graph/light-before/hk-graph-1100-SimplifiedChinese-light-default.png)
-- [浅色修改后](../../../artifacts/hk-dependency-graph/after/hk-graph-1100-SimplifiedChinese-light-default.png)
-- [深色修改后](../../../artifacts/hk-dependency-graph/after/hk-graph-1100-SimplifiedChinese-dark-default.png)
-- [900×600 英文浅色详情](../../../artifacts/hk-dependency-graph/after/hk-graph-900-English-light-expanded.png)
-- [900×600 中文深色缺失依赖](../../../artifacts/hk-dependency-graph/after/hk-graph-900-SimplifiedChinese-dark-missing.png)
+原检查记录中的截图保存在本地 `artifacts/hk-dependency-graph/`，下列文件名均相对于该目录。
+
+- 用户提供的原图（`before-user.png`）
+- 浅色修改前（`light-before/hk-graph-1100-SimplifiedChinese-light-default.png`）
+- 浅色修改后（`after/hk-graph-1100-SimplifiedChinese-light-default.png`）
+- 深色修改后（`after/hk-graph-1100-SimplifiedChinese-dark-default.png`）
+- 900×600 英文浅色详情（`after/hk-graph-900-English-light-expanded.png`）
+- 900×600 中文深色缺失依赖（`after/hk-graph-900-SimplifiedChinese-dark-missing.png`）
 
 截图由 Avalonia Headless 渲染并目视检查。未修改用户游戏数据、未更新已安装版本、未运行全量回归或实机桌面验收。目录没有提供的依赖关系仍无法推断；缺失节点的递归关系采用目录版本，不作为已安装版本的事实。

@@ -26,5 +26,6 @@ portable.flag
 .qoder/
 .claude/
 .zcode/
+/.remember/
 __pycache__/
 *.pyc

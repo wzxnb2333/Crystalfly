@@ -1,6 +1,6 @@
 # 领域 ViewModel 拆分规范
 
-> 本文档是下载中心 / 模组管理 / 设置与实例等方向拆分领域 ViewModel 时的共同参照。配套决策见 `docs/adr/0001-mainviewmodel-domain-decomposition.md`，设计说明见 `docs/superpowers/specs/2026-08-06-viewmodel-decomposition-design.md`。
+> 本文档是下载中心 / 模组管理 / 设置与实例等方向拆分领域 ViewModel 时的共同参照。配套决策见 [主视图模型拆分决策](adr/0001-mainviewmodel-domain-decomposition.md)，设计说明见 [领域视图模型设计](archive/specs/2026-08-06-viewmodel-decomposition-design.md)。
 
 ## 目标
 

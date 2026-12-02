@@ -21,8 +21,8 @@
 ### Task 1: 建立可复核的来源清单与回归基线
 
 **Files:**
-- Create: `docs/superpowers/specs/2026-07-23-061-ui-config-animation-recovery-design.md`
-- Create: `docs/superpowers/plans/2026-07-23-061-ui-config-animation-recovery.md`
+- Create: `docs/archive/specs/2026-07-23-061-ui-config-animation-recovery-design.md`
+- Create: `docs/archive/plans/2026-07-23-061-ui-config-animation-recovery.md`
 - Modify: `.gitignore` only if an imported generated path would otherwise be tracked.
 
 **Interfaces:**
@@ -41,7 +41,7 @@ Allow only runtime code, tests and `Assets\knight-icon.png` / `Assets\knight-wal
 
 - [ ] **Step 3: Commit the design and plan documents**
 
-Run: `git add docs/superpowers && git commit -m "docs: plan 0.6.1 recovery integration"`
+Run: `git add docs/archive && git commit -m "docs: plan 0.6.1 recovery integration"`
 
 Expected: documentation commit precedes production migration.
 

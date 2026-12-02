@@ -211,6 +211,8 @@ dotnet run --project '.\src\Crystalfly.App\Crystalfly.App.csproj'
 | [Silksong & Thunderstore](docs/silksong-thunderstore.md) (Chinese) | Version management, installation, isolated saves, and migration |
 | [Silksong verification](docs/silksong-verification.md) (Chinese) | Validation scope, results, and known limitations |
 | [Architecture](docs/architecture.md) | Modules, file transactions, storage, and recovery |
+| [Product design](docs/design.md) · [Glossary](docs/glossary.md) (Chinese) | User workflows, UI guidelines, and project terminology |
+| [Design archive](docs/archive/README.md) | Past implementation plans and design specifications by date |
 | [HK translations](docs/mod-translations.zh-CN.md) · [Silksong translations](docs/silksong-mod-translations.zh-CN.md) (Chinese) | Translation sources, fallback, and maintenance |
 | [Contribution guidelines](AGENTS.md) | Code style, focused checks, and local builds |
 

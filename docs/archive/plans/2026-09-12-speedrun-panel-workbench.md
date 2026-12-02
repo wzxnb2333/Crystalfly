@@ -8,7 +8,7 @@
 
 **Tech Stack:** .NET 10、C#、Avalonia、CommunityToolkit.Mvvm、xUnit、Avalonia.Headless.XUnit、Lucide.Avalonia。
 
-**Spec:** `docs/superpowers/specs/2026-09-12-speedrun-panel-workbench-design.md`
+**Spec:** [Speedrun panel workbench design](../specs/2026-09-12-speedrun-panel-workbench-design.md)
 
 ## Global Constraints
 
