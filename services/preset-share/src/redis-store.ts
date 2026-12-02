@@ -20,8 +20,7 @@ export class RedisPresetStore implements PresetStore {
         const hour = Math.floor(now / 3_600_000);
         const secondsUntilNextHour = Math.max(1, Math.ceil(((hour + 1) * 3_600_000 - now) / 1000));
         const key = `preset-share:rate:${hour}:${ip}`;
-        const count = await this.redis.incr(key);
-        await this.redis.expire(key, secondsUntilNextHour);
+        const [count] = await this.redis.multi().incr(key).expire(key, secondsUntilNextHour).exec();
         return count;
     }
 
@@ -34,8 +33,8 @@ export class RedisPresetStore implements PresetStore {
         return await this.redis.get<PresetRecord>(this.presetKey(code));
     }
 
-    async touch(code: string): Promise<void> {
-        await this.redis.expire(this.presetKey(code), PRESET_TTL_SECONDS);
+    getAndRefresh(code: string): Promise<PresetRecord | null> {
+        return this.redis.getex<PresetRecord>(this.presetKey(code), { ex: PRESET_TTL_SECONDS });
     }
 
     async delete(code: string): Promise<void> {

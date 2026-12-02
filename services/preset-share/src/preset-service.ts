@@ -14,7 +14,7 @@ export interface PresetStore {
     incrementCreateCount(ip: string): Promise<number>;
     insert(code: string, record: PresetRecord): Promise<boolean>;
     get(code: string): Promise<PresetRecord | null>;
-    touch(code: string): Promise<void>;
+    getAndRefresh(code: string): Promise<PresetRecord | null>;
     delete(code: string): Promise<void>;
 }
 
@@ -46,12 +46,8 @@ export class PresetService {
     }
 
     async get(code: string): Promise<SharedPreset | null> {
-        const record = await this.store.get(code);
-        if (record === null) {
-            return null;
-        }
-        await this.store.touch(code);
-        return record.preset;
+        const record = await this.store.getAndRefresh(code);
+        return record?.preset ?? null;
     }
 
     async delete(code: string, deleteToken: string): Promise<boolean> {

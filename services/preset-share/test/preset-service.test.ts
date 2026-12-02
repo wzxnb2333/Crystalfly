@@ -35,8 +35,10 @@ class MemoryStore implements PresetStore {
         return this.records.get(code) ?? null;
     }
 
-    async touch(code: string): Promise<void> {
-        this.touchCount++;
+    async getAndRefresh(code: string): Promise<PresetRecord | null> {
+        const record = await this.get(code);
+        if (record !== null) this.touchCount++;
+        return record;
     }
 
     async delete(code: string): Promise<void> {
@@ -82,5 +84,6 @@ describe("PresetService", () => {
         await expect(service.delete("A1B2C3D4E5F6", "wrong")).resolves.toBe(false);
         await expect(service.delete("A1B2C3D4E5F6", "token")).resolves.toBe(true);
         expect(store.records.has("A1B2C3D4E5F6")).toBe(false);
+        expect(store.touchCount).toBe(0);
     });
 });
