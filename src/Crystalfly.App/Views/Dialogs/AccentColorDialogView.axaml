@@ -8,7 +8,6 @@
              MinWidth="440"
              MaxWidth="560">
     <UserControl.KeyBindings>
-        <KeyBinding Gesture="Enter" Command="{Binding ConfirmCommand}" />
         <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
     </UserControl.KeyBindings>
 
@@ -56,7 +55,11 @@
                      Text="{Binding HexText, Mode=TwoWay}"
                      MaxLength="7"
                      u:FocusHelper.DialogFocusHint="True"
-                     AutomationProperties.Name="{Binding HexLabel}" />
+                     AutomationProperties.Name="{Binding HexLabel}">
+                <TextBox.KeyBindings>
+                    <KeyBinding Gesture="Enter" Command="{Binding ConfirmCommand}" />
+                </TextBox.KeyBindings>
+            </TextBox>
             <TextBlock Grid.Row="2"
                        Grid.Column="1"
                        Grid.ColumnSpan="3"

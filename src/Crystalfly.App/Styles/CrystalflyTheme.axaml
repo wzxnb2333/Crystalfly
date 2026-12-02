@@ -4,26 +4,35 @@
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <BoxShadows x:Key="CfCardShadow">0 1 2 0 #0A000000, 0 10 28 -8 #14000000</BoxShadows>
-                    <SolidColorBrush x:Key="CfWindowBrush" Color="#ECEEF1" />
-                    <SolidColorBrush x:Key="CfChromeBrush" Color="#F6F7F9" />
-                    <SolidColorBrush x:Key="CfChromeTranslucentBrush" Color="#D1F6F7F9" />
-                    <SolidColorBrush x:Key="CfRailBrush" Color="#F0F1F4" />
-                    <SolidColorBrush x:Key="CfRailTranslucentBrush" Color="#D1F0F1F4" />
+                    <BoxShadows x:Key="CfCardShadow">0 1 2 0 #0F101828, 0 12 28 -14 #24101828</BoxShadows>
+                    <BoxShadows x:Key="CfRaisedShadow">0 1 1 0 #0F101828</BoxShadows>
+                    <BoxShadows x:Key="CfPrimaryShadow">inset 0 1 0 0 #26FFFFFF, 0 1 2 0 #1F101828, 0 6 16 -8 #40101828</BoxShadows>
+                    <SolidColorBrush x:Key="CfWindowBrush" Color="#EEF0F4" />
+                    <SolidColorBrush x:Key="CfChromeBrush" Color="#F8F9FB" />
+                    <SolidColorBrush x:Key="CfChromeTranslucentBrush" Color="#D9F8F9FB" />
+                    <SolidColorBrush x:Key="CfRailBrush" Color="#F4F5F8" />
+                    <SolidColorBrush x:Key="CfRailTranslucentBrush" Color="#D9F4F5F8" />
                     <SolidColorBrush x:Key="CfSurfaceBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="CfSurfaceTranslucentBrush" Color="#E0FFFFFF" />
-                    <SolidColorBrush x:Key="CfSurfaceHoverBrush" Color="#EBEDF1" />
-                    <SolidColorBrush x:Key="CfSurfaceSelectedBrush" Color="#DDEEFF" />
-                    <SolidColorBrush x:Key="CfSurfaceSelectedHoverBrush" Color="#CDE5FA" />
-                    <SolidColorBrush x:Key="CfBorderBrush" Color="#A6B2C3" />
+                    <SolidColorBrush x:Key="CfSurfaceTranslucentBrush" Color="#E6FFFFFF" />
+                    <SolidColorBrush x:Key="CfSurfaceHoverBrush" Color="#EFF1F5" />
+                    <SolidColorBrush x:Key="CfSurfaceRaisedBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="CfSurfaceRaisedHoverBrush" Color="#F1F3F7" />
+                    <SolidColorBrush x:Key="CfInputBrush" Color="#F6F7FA" />
+                    <SolidColorBrush x:Key="CfSurfaceSelectedBrush" Color="#E2EDF7" />
+                    <SolidColorBrush x:Key="CfSurfaceSelectedHoverBrush" Color="#D4E5F3" />
+                    <SolidColorBrush x:Key="CfBorderBrush" Color="#A9B3C2" />
+                    <SolidColorBrush x:Key="CfCardBorderBrush" Color="#DCE1E8" />
+                    <SolidColorBrush x:Key="CfDividerBrush" Color="#E6E9EE" />
                     <SolidColorBrush x:Key="CfEdgeBrush" Color="#56657A" />
-                    <SolidColorBrush x:Key="CfGraphCanvasBrush" Color="#E8EDF4" />
+                    <SolidColorBrush x:Key="CfGraphCanvasBrush" Color="#E9EDF3" />
                     <SolidColorBrush x:Key="CfGraphNodeBorderBrush" Color="#7C899C" />
-                    <SolidColorBrush x:Key="CfTextBrush" Color="#14171B" />
-                    <SolidColorBrush x:Key="CfMutedTextBrush" Color="#4D5664" />
+                    <SolidColorBrush x:Key="CfTextBrush" Color="#12151A" />
+                    <SolidColorBrush x:Key="CfMutedTextBrush" Color="#4A5361" />
+                    <SolidColorBrush x:Key="CfSuccessBrush" Color="#157347" />
+                    <SolidColorBrush x:Key="CfSuccessSoftBrush" Color="#E6F5EC" />
                     <SolidColorBrush x:Key="CfAccentBrush" Color="#0F6CBD" />
-                    <SolidColorBrush x:Key="CfAccentHoverBrush" Color="#0C5C9E" />
-                    <SolidColorBrush x:Key="CfAccentSoftBrush" Color="#E2F1FF" />
+                    <SolidColorBrush x:Key="CfAccentHoverBrush" Color="#0D5FA6" />
+                    <SolidColorBrush x:Key="CfAccentSoftBrush" Color="#E2EDF7" />
                     <SolidColorBrush x:Key="CfAccentTextBrush" Color="#0F6CBD" />
                     <SolidColorBrush x:Key="CfOnAccentBrush" Color="#FFFFFF" />
                     <!-- Semi control overrides: active track/thumb and checked state follow the accent -->
@@ -35,6 +44,14 @@
                     <StaticResource x:Key="ToggleSwitchContainerCheckedPointeroverBackground" ResourceKey="CfAccentHoverBrush" />
                     <StaticResource x:Key="ToggleSwitchContainerCheckedPressedBackground" ResourceKey="CfAccentHoverBrush" />
                     <StaticResource x:Key="ToggleSwitchContainerCheckedDisabledBackground" ResourceKey="CfSurfaceSelectedBrush" />
+                    <!-- Semi inputs: recessed field on the card surface instead of a flat grey slab -->
+                    <StaticResource x:Key="TextBoxDefaultBackground" ResourceKey="CfInputBrush" />
+                    <StaticResource x:Key="TextBoxPointeroverBackground" ResourceKey="CfSurfaceHoverBrush" />
+                    <StaticResource x:Key="TextBoxPressedBackground" ResourceKey="CfInputBrush" />
+                    <StaticResource x:Key="ComboBoxSelectorBackground" ResourceKey="CfInputBrush" />
+                    <StaticResource x:Key="ComboBoxSelectorPointeroverBackground" ResourceKey="CfSurfaceHoverBrush" />
+                    <StaticResource x:Key="ComboBoxSelectorPressedBackground" ResourceKey="CfSurfaceHoverBrush" />
+                    <StaticResource x:Key="ComboBoxSelectorFocusBackground" ResourceKey="CfInputBrush" />
                     <SolidColorBrush x:Key="CfPrimaryActionBrush" Color="#191C20" />
                     <SolidColorBrush x:Key="CfPrimaryActionHoverBrush" Color="#2B3036" />
                     <SolidColorBrush x:Key="CfOnPrimaryActionBrush" Color="#FFFFFF" />
@@ -46,28 +63,37 @@
                     <SolidColorBrush x:Key="CfErrorSurfaceBrush" Color="#FEF3F2" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <BoxShadows x:Key="CfCardShadow">0 1 2 0 #29000000, 0 10 28 -8 #3D000000</BoxShadows>
-                    <SolidColorBrush x:Key="CfWindowBrush" Color="#0F1115" />
-                    <SolidColorBrush x:Key="CfChromeBrush" Color="#14171D" />
-                    <SolidColorBrush x:Key="CfChromeTranslucentBrush" Color="#D114171D" />
-                    <SolidColorBrush x:Key="CfRailBrush" Color="#12151B" />
-                    <SolidColorBrush x:Key="CfRailTranslucentBrush" Color="#D112151B" />
-                    <SolidColorBrush x:Key="CfSurfaceBrush" Color="#171A21" />
-                    <SolidColorBrush x:Key="CfSurfaceTranslucentBrush" Color="#E0171A21" />
-                    <SolidColorBrush x:Key="CfSurfaceHoverBrush" Color="#1F242E" />
-                    <SolidColorBrush x:Key="CfSurfaceSelectedBrush" Color="#173D5E" />
-                    <SolidColorBrush x:Key="CfSurfaceSelectedHoverBrush" Color="#1E4C73" />
-                    <SolidColorBrush x:Key="CfBorderBrush" Color="#262B36" />
-                    <SolidColorBrush x:Key="CfEdgeBrush" Color="#49505C" />
-                    <SolidColorBrush x:Key="CfGraphCanvasBrush" Color="#171A21" />
-                    <SolidColorBrush x:Key="CfGraphNodeBorderBrush" Color="#262B36" />
-                    <SolidColorBrush x:Key="CfTextBrush" Color="#F5F6F7" />
-                    <SolidColorBrush x:Key="CfMutedTextBrush" Color="#9BA3AE" />
-                    <SolidColorBrush x:Key="CfAccentBrush" Color="#5AAEFA" />
-                    <SolidColorBrush x:Key="CfAccentHoverBrush" Color="#78BCFA" />
-                    <SolidColorBrush x:Key="CfAccentSoftBrush" Color="#183D5D" />
-                    <SolidColorBrush x:Key="CfAccentTextBrush" Color="#83C3FB" />
-                    <SolidColorBrush x:Key="CfOnAccentBrush" Color="#10202C" />
+                    <BoxShadows x:Key="CfCardShadow">inset 0 1 0 0 #0BFFFFFF, 0 1 2 0 #40000000, 0 18 40 -20 #99000000</BoxShadows>
+                    <BoxShadows x:Key="CfRaisedShadow">inset 0 1 0 0 #0DFFFFFF</BoxShadows>
+                    <BoxShadows x:Key="CfPrimaryShadow">inset 0 1 0 0 #33FFFFFF, 0 1 2 0 #59000000, 0 8 20 -8 #8C000000</BoxShadows>
+                    <SolidColorBrush x:Key="CfWindowBrush" Color="#0A0C11" />
+                    <SolidColorBrush x:Key="CfChromeBrush" Color="#0E1117" />
+                    <SolidColorBrush x:Key="CfChromeTranslucentBrush" Color="#D90E1117" />
+                    <SolidColorBrush x:Key="CfRailBrush" Color="#0D1016" />
+                    <SolidColorBrush x:Key="CfRailTranslucentBrush" Color="#D90D1016" />
+                    <SolidColorBrush x:Key="CfSurfaceBrush" Color="#141821" />
+                    <SolidColorBrush x:Key="CfSurfaceTranslucentBrush" Color="#E6141821" />
+                    <SolidColorBrush x:Key="CfSurfaceHoverBrush" Color="#1B202B" />
+                    <SolidColorBrush x:Key="CfSurfaceRaisedBrush" Color="#1A1F29" />
+                    <SolidColorBrush x:Key="CfSurfaceRaisedHoverBrush" Color="#222835" />
+                    <SolidColorBrush x:Key="CfInputBrush" Color="#0F121A" />
+                    <SolidColorBrush x:Key="CfSurfaceSelectedBrush" Color="#0B233A" />
+                    <SolidColorBrush x:Key="CfSurfaceSelectedHoverBrush" Color="#0C2D4B" />
+                    <SolidColorBrush x:Key="CfBorderBrush" Color="#262D3A" />
+                    <SolidColorBrush x:Key="CfCardBorderBrush" Color="#1E2430" />
+                    <SolidColorBrush x:Key="CfDividerBrush" Color="#1C222D" />
+                    <SolidColorBrush x:Key="CfEdgeBrush" Color="#4A5262" />
+                    <SolidColorBrush x:Key="CfGraphCanvasBrush" Color="#10131A" />
+                    <SolidColorBrush x:Key="CfGraphNodeBorderBrush" Color="#2C3442" />
+                    <SolidColorBrush x:Key="CfTextBrush" Color="#E9EDF3" />
+                    <SolidColorBrush x:Key="CfMutedTextBrush" Color="#8C96A8" />
+                    <SolidColorBrush x:Key="CfSuccessBrush" Color="#4CC38A" />
+                    <SolidColorBrush x:Key="CfSuccessSoftBrush" Color="#11281E" />
+                    <SolidColorBrush x:Key="CfAccentBrush" Color="#0F6CBD" />
+                    <SolidColorBrush x:Key="CfAccentHoverBrush" Color="#2C7EC5" />
+                    <SolidColorBrush x:Key="CfAccentSoftBrush" Color="#0B233A" />
+                    <SolidColorBrush x:Key="CfAccentTextBrush" Color="#639FD4" />
+                    <SolidColorBrush x:Key="CfOnAccentBrush" Color="#FFFFFF" />
                     <!-- Semi control overrides: active track/thumb and checked state follow the accent -->
                     <StaticResource x:Key="SliderTrackForeground" ResourceKey="CfAccentBrush" />
                     <StaticResource x:Key="SliderThumbBorderBrush" ResourceKey="CfAccentBrush" />
@@ -77,6 +103,14 @@
                     <StaticResource x:Key="ToggleSwitchContainerCheckedPointeroverBackground" ResourceKey="CfAccentHoverBrush" />
                     <StaticResource x:Key="ToggleSwitchContainerCheckedPressedBackground" ResourceKey="CfAccentHoverBrush" />
                     <StaticResource x:Key="ToggleSwitchContainerCheckedDisabledBackground" ResourceKey="CfSurfaceSelectedBrush" />
+                    <!-- Semi inputs: recessed field on the card surface instead of a flat grey slab -->
+                    <StaticResource x:Key="TextBoxDefaultBackground" ResourceKey="CfInputBrush" />
+                    <StaticResource x:Key="TextBoxPointeroverBackground" ResourceKey="CfSurfaceHoverBrush" />
+                    <StaticResource x:Key="TextBoxPressedBackground" ResourceKey="CfInputBrush" />
+                    <StaticResource x:Key="ComboBoxSelectorBackground" ResourceKey="CfInputBrush" />
+                    <StaticResource x:Key="ComboBoxSelectorPointeroverBackground" ResourceKey="CfSurfaceHoverBrush" />
+                    <StaticResource x:Key="ComboBoxSelectorPressedBackground" ResourceKey="CfSurfaceHoverBrush" />
+                    <StaticResource x:Key="ComboBoxSelectorFocusBackground" ResourceKey="CfInputBrush" />
                     <SolidColorBrush x:Key="CfPrimaryActionBrush" Color="#F5F6F7" />
                     <SolidColorBrush x:Key="CfPrimaryActionHoverBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="CfOnPrimaryActionBrush" Color="#17191C" />
@@ -88,6 +122,28 @@
                     <SolidColorBrush x:Key="CfErrorSurfaceBrush" Color="#4A1D1A" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <ControlTheme x:Key="CfButtonTheme" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Setter Property="Template">
+                    <ControlTemplate TargetType="Button">
+                        <Panel Name="PressFeedbackHitArea" Background="Transparent" UseLayoutRounding="False">
+                            <ContentPresenter Name="PART_ContentPresenter"
+                                              Padding="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Stretch"
+                                              VerticalAlignment="Stretch"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              BackgroundSizing="{TemplateBinding BackgroundSizing}"
+                                              BorderThickness="{TemplateBinding BorderThickness}"
+                                              CornerRadius="{TemplateBinding CornerRadius}"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              TextElement.FontSize="{TemplateBinding FontSize}"
+                                              TextElement.FontWeight="{TemplateBinding FontWeight}"
+                                              UseLayoutRounding="False" />
+                        </Panel>
+                    </ControlTemplate>
+                </Setter>
+            </ControlTheme>
         </ResourceDictionary>
     </Styles.Resources>
 
@@ -103,6 +159,7 @@
 
     <Style Selector="Button">
         <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Theme" Value="{StaticResource CfButtonTheme}" />
     </Style>
 
     <Style Selector="Button StackPanel > LucideIcon,
@@ -189,20 +246,20 @@
 
     <Style Selector="Border.cfp-topbar">
         <Setter Property="Background" Value="{DynamicResource CfChromeBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfDividerBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
         <Setter Property="Padding" Value="12,2" />
     </Style>
 
     <Style Selector="Border.cfp-rail">
         <Setter Property="Background" Value="{DynamicResource CfRailBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfDividerBrush}" />
         <Setter Property="BorderThickness" Value="0,0,1,0" />
     </Style>
 
     <Style Selector="Border.cfp-card">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="12" />
@@ -234,7 +291,7 @@
 
     <Style Selector="Border.cfp-list-frame">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="12" />
         <Setter Property="ClipToBounds" Value="True" />
@@ -313,7 +370,7 @@
 
     <Style Selector="Border.cfp-dependency-toolbar">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="2" />
@@ -321,7 +378,7 @@
     </Style>
 
     <Style Selector="Border.cfp-divider-row">
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfDividerBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
         <Setter Property="Padding" Value="10,8" />
     </Style>
@@ -352,13 +409,13 @@
     </Style>
 
     <Style Selector="Border.cfp-speedrun-create">
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfDividerBrush}" />
         <Setter Property="BorderThickness" Value="0,1,0,0" />
         <Setter Property="Padding" Value="10,12,10,0" />
     </Style>
 
     <Style Selector="Border.cfp-community-rail">
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
         <Setter Property="CornerRadius" Value="12" />
@@ -384,7 +441,7 @@
     </Style>
 
     <Style Selector="Border.cfp-speedrun-option">
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfDividerBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
         <Setter Property="Padding" Value="0,7" />
         <Setter Property="MinHeight" Value="36" />
@@ -396,7 +453,7 @@
 
     <Style Selector="Border.cfp-speedrun-tab-switch">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="18" />
         <Setter Property="Padding" Value="3" />
@@ -464,7 +521,7 @@
 
     <Style Selector="Border.cfp-speedrun-activity-row">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
     </Style>
@@ -485,8 +542,8 @@
     </Style>
 
     <Style Selector="Border.cfp-nav-group">
-        <Setter Property="Background" Value="{DynamicResource CfRailBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CfWindowBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="3" />
@@ -605,8 +662,8 @@
     </Style>
 
     <Style Selector="Button.cfp-primary">
-        <Setter Property="Background" Value="{DynamicResource CfPrimaryActionBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource CfOnPrimaryActionBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CfAccentBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfOnAccentBrush}" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="13,8" />
@@ -616,8 +673,8 @@
 
     <Style Selector="Button.cfp-primary:pointerover,
                      Button.cfp-primary:pressed">
-        <Setter Property="Background" Value="{DynamicResource CfPrimaryActionHoverBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource CfOnPrimaryActionBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CfAccentHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfOnAccentBrush}" />
     </Style>
 
     <Style Selector="Button.cfp-accent">
@@ -637,7 +694,7 @@
     </Style>
 
     <Style Selector="Button.cfp-secondary">
-        <Setter Property="Background" Value="{DynamicResource CfWindowBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -648,7 +705,7 @@
 
     <Style Selector="Button.cfp-secondary:pointerover,
                      Button.cfp-secondary:pressed">
-        <Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedHoverBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
     </Style>
 
@@ -732,10 +789,24 @@
                      Button.cfp-danger:disabled,
                      Button.cfp-local-nav:disabled">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Opacity" Value="0.65" />
         <Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}" />
+    </Style>
+
+    <!-- Depth for filled and raised buttons lives on the template presenter (Button has no BoxShadow). -->
+    <Style Selector="Button.cfp-primary /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.cfp-accent /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.cfp-danger /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="{DynamicResource CfPrimaryShadow}" />
+    </Style>
+    <Style Selector="Button.cfp-secondary /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.cfp-icon /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="{DynamicResource CfRaisedShadow}" />
+    </Style>
+    <Style Selector="Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
     </Style>
 
     <Style Selector="Button.cfp-nav:focus-visible,
@@ -748,7 +819,7 @@
     </Style>
 
     <Style Selector="Button.cfp-primary:focus-visible">
-        <Setter Property="BorderBrush" Value="{DynamicResource CfOnPrimaryActionBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfOnAccentBrush}" />
         <Setter Property="BorderThickness" Value="2" />
     </Style>
 
@@ -807,7 +878,7 @@
 
     <Style Selector="ListBox.cfp-list > ListBoxItem">
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfDividerBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
         <Setter Property="Padding" Value="8,6" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -904,7 +975,7 @@
     <Style Selector="Button.cfp-market-item">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="6,4" />
@@ -1154,5 +1225,83 @@
     <!-- The installed-mod list has its own per-row accent indicator; do not add the generic
          list selection border on top of it. -->
     <Style Selector="ListBox.cfp-installed-mod-list > ListBoxItem:selected"><Setter Property="BorderThickness" Value="0"/></Style>
+
+    <!-- Brand mark in the title bar -->
+    <Style Selector="Image.cfp-brand-mark">
+        <Setter Property="Width" Value="20" />
+        <Setter Property="Height" Value="20" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- Icon-only tool buttons sit on a raised surface so they read as controls, not holes. -->
+    <Style Selector="Button.cfp-icon">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.cfp-icon:pointerover">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+    </Style>
+    <Style Selector="Button.cfp-icon:disabled">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.cfp-icon:focus-visible">
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
+
+    <!-- Semantic success: always paired with an icon or text, never colour alone. -->
+    <Style Selector="LucideIcon.cfp-ok">
+        <Setter Property="Foreground" Value="{DynamicResource CfSuccessBrush}" />
+    </Style>
+    <Style Selector="Border.cfp-badge.success">
+        <Setter Property="Background" Value="{DynamicResource CfSuccessSoftBrush}" />
+    </Style>
+    <Style Selector="Border.cfp-badge.success TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource CfSuccessBrush}" />
+    </Style>
+
+    <!-- Launch hero action: the one control the whole launch page leads to. -->
+    <Style Selector="Button.cfp-launch-hero">
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="FontSize" Value="15" />
+    </Style>
+
+    <Style Selector="TextBlock.cfp-eyebrow">
+        <Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LetterSpacing" Value="0.6" />
+    </Style>
+
+    <!-- Side navigation: one shared highlight slides between items (LocalNavigationIndicators). -->
+    <Style Selector="Border.cfp-local-nav-indicator">
+        <Setter Property="Background" Value="{DynamicResource CfAccentSoftBrush}" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Border.cfp-local-nav-marker">
+        <Setter Property="Width" Value="3" />
+        <Setter Property="Height" Value="16" />
+        <Setter Property="CornerRadius" Value="2" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background" Value="{DynamicResource CfAccentBrush}" />
+    </Style>
+    <Style Selector="StackPanel.cfp-manage-nav > Button.cfp-local-nav.active,
+                     StackPanel.cfp-manage-nav > Button.cfp-local-nav.active:pointerover,
+                     StackPanel.cfp-manage-nav > Button.cfp-local-nav.active:pressed">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+
+    <!-- Determinate progress glides between reported values; only under full motion. -->
+    <Style Selector="Window.cfp-motion-full ProgressBar:not(:indeterminate)">
+        <Setter Property="Transitions">
+            <Transitions>
+                <DoubleTransition Property="Value" Duration="0:0:0.32" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
 
 </Styles>

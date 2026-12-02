@@ -32,6 +32,7 @@ public sealed class ThunderstoreInstalledDisplayItem(ThunderstoreInstalledPackag
     public string PrimaryName { get; } = primaryName;
     public string IconUrl { get; init; } = "";
     public string Status { get; init; } = "";
+    public string PinActionLabel { get; init; } = "";
     public bool HasUpdate { get; init; }
     public Action<bool>? SelectionChanged { get; init; }
     private bool isSelected;

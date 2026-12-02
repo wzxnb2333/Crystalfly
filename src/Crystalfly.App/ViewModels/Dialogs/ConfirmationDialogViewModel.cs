@@ -12,7 +12,8 @@ public sealed partial class ConfirmationDialogViewModel : ViewModelBase, IDialog
         string confirmText,
         string cancelText,
         bool canConfirm,
-        bool isDangerous)
+        bool isDangerous,
+        string? alternateText = null)
     {
         Title = title;
         Message = message;
@@ -21,6 +22,7 @@ public sealed partial class ConfirmationDialogViewModel : ViewModelBase, IDialog
         CancelText = cancelText;
         CanConfirm = canConfirm;
         IsDangerous = isDangerous;
+        AlternateText = alternateText;
     }
 
     public string Title { get; }
@@ -32,6 +34,9 @@ public sealed partial class ConfirmationDialogViewModel : ViewModelBase, IDialog
     public string ConfirmText { get; }
 
     public string CancelText { get; }
+    public string? AlternateText { get; }
+    public bool HasAlternate => AlternateText is not null;
+    public bool ChoseAlternate { get; private set; }
 
     public bool CanConfirm { get; }
 
@@ -43,6 +48,14 @@ public sealed partial class ConfirmationDialogViewModel : ViewModelBase, IDialog
 
     [RelayCommand]
     private void Cancel() => RequestClose?.Invoke(this, false);
+
+    [RelayCommand]
+    private void ChooseAlternate()
+    {
+        if (!HasAlternate) return;
+        ChoseAlternate = true;
+        RequestClose?.Invoke(this, true);
+    }
 
     [RelayCommand]
     private void Confirm()

@@ -48,6 +48,8 @@ public sealed record TransactionFileChange
 
     public bool IsDeletion { get; init; }
 
+    public bool MovedOriginal { get; init; }
+
     public string? BackupRelativePath { get; init; }
 
     public string? OriginalSha256 { get; init; }

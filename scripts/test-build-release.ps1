@@ -114,8 +114,8 @@ if ($installerSource -notmatch '(?ms)^\[InstallDelete\].*?Type:\s*files;\s*Name:
 if ($installerSource -notmatch '(?ms)^\[InstallDelete\].*?Type:\s*files;\s*Name:\s*"\{app\}\\portable\.flag"') {
     throw 'Inno Setup must remove portable.flag when installing over a portable directory.'
 }
-if ($installerSource -notmatch '(?m)^DefaultDirName=D:\\Program Files\\\{#AppName\}\r?$') {
-    throw 'Inno Setup must default to D:\\Program Files\\Crystalfly.'
+if ($installerSource -notmatch '(?m)^DefaultDirName=\{autopf\}\\\{#AppName\}\r?$') {
+    throw 'Inno Setup must use the system Program Files directory for a new installation.'
 }
 if ($installerSource -notmatch '(?m)^PrivilegesRequired=admin\r?$') {
     throw 'The fixed Program Files install must request administrator privileges.'

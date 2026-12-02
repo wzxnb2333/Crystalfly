@@ -6,9 +6,11 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.Downloads;
 using Crystalfly.App.ViewModels;
+using Crystalfly.App.ViewModels.Dialogs;
 using Crystalfly.App.Views;
 using Crystalfly.Core.Networking;
 using Crystalfly.Core.Packages;
+using Crystalfly.Core.Snapshots;
 using Ursa.Controls;
 
 namespace Crystalfly.App.Tests.Ui;
@@ -273,6 +275,27 @@ public sealed class DownloadQueueRenderingTests
             Assert.False(await update);
             Assert.False(started);
             Assert.True(window.IsVisible);
+
+            var editor = new SaveEditorViewModel(new NamedSnapshotService(root), "test", null, "Practice")
+                { IsLoaded = true, IsDirty = true };
+            viewModel.SaveEditor = editor;
+            update = window.StartApplicationUpdateAsync(viewModel, _ =>
+            {
+                started = true;
+                return Task.FromResult(true);
+            });
+            var downloads = await WaitForDialogAsync(window);
+            var firstChoice = Assert.IsType<ConfirmationDialogViewModel>(downloads.DataContext);
+            Assert.Equal(viewModel.Loc["ConfirmCloseDownloadsTitle"], firstChoice.Title);
+            firstChoice.ConfirmCommand.Execute(null);
+            await WaitUntilAsync(() => window.GetVisualDescendants().OfType<CustomDialogControl>()
+                .Any(d => d.DataContext is ConfirmationDialogViewModel { HasAlternate: true }));
+            var save = window.GetVisualDescendants().OfType<CustomDialogControl>()
+                .Select(d => d.DataContext).OfType<ConfirmationDialogViewModel>().Single(d => d.HasAlternate);
+            save.CancelCommand.Execute(null);
+            Assert.False(await update);
+            Assert.False(started);
+            Assert.True(window.IsVisible && editor.IsDirty && viewModel.DownloadCenter.HasUnfinishedDownloads);
         }
         finally
         {

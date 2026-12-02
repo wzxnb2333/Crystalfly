@@ -16,7 +16,8 @@ public partial class MainWindow
     {
         if (DataContext is MainViewModel viewModel)
         {
-            await PickAndAddGameDirectoryAsync(viewModel);
+            if (discoveryFlow.IsCompleted) discoveryFlow = PickAndAddGameDirectoryAsync(viewModel);
+            await discoveryFlow;
         }
     }
 
@@ -39,21 +40,24 @@ public partial class MainWindow
         }
     }
 
+    private async Task<string?> PickGameDirectoryAsync(string title)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title, AllowMultiple = false });
+        return folders.FirstOrDefault()?.TryGetLocalPath();
+    }
+
+    private bool IsCurrentDirectoryFlow(MainViewModel owner, int generation) =>
+        generation == directoryDialogGeneration && !closeRequested && IsVisible && DataContext == owner;
+
     private async Task PickAndAddGameDirectoryAsync(MainViewModel viewModel)
     {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = viewModel.Loc["SelectGameDirectory"],
-            AllowMultiple = false
-        });
-        var path = folders.FirstOrDefault()?.TryGetLocalPath();
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return;
-        }
+        var generation = directoryDialogGeneration;
         try
         {
+            var path = await pickGameDirectory(viewModel.Loc["SelectGameDirectory"]);
+            if (!IsCurrentDirectoryFlow(viewModel, generation) || string.IsNullOrWhiteSpace(path)) return;
             var outcome = await viewModel.Instances.AddCustomGameDirectoryAsync(path);
+            if (!IsCurrentDirectoryFlow(viewModel, generation)) return;
             if (outcome == CustomGameDirectoryScanOutcome.CandidatesFound)
             {
                 await ShowGameDirectoryDiscoveryAsync(viewModel);
@@ -71,8 +75,8 @@ public partial class MainWindow
                     viewModel.SelectedGameName),
                 path,
                 viewModel,
-                confirmText: viewModel.Loc["AddAsVersionLibrary"]);
-            if (addAsVersionRoot)
+                confirmText: viewModel.Loc["AddAsVersionLibrary"], dismissOnContextChange: true);
+            if (addAsVersionRoot && IsCurrentDirectoryFlow(viewModel, generation))
             {
                 await viewModel.Instances.AddGameDirectoryAsVersionRootAsync(path);
             }
@@ -84,14 +88,16 @@ public partial class MainWindow
         catch (Exception error) when (error is IOException or UnauthorizedAccessException
             or InvalidOperationException or ArgumentException)
         {
-            viewModel.ErrorMessage = viewModel.Loc.ErrorMessageFor(error);
+            if (IsCurrentDirectoryFlow(viewModel, generation)) viewModel.ErrorMessage = viewModel.Loc.ErrorMessageFor(error);
         }
     }
 
     private async Task ShowGameDirectoryDiscoveryAsync(MainViewModel viewModel)
     {
-        var dialog = new GameDirectoryDiscoveryDialogViewModel(
-            viewModel.Loc["GameDirectoryDiscoveryTitle"],
+        if (closeRequested || !IsVisible || DataContext != viewModel) return;
+        var generation = directoryDialogGeneration;
+        using var dialog = new GameDirectoryDiscoveryDialogViewModel(
+            string.Format(viewModel.Loc.Culture, viewModel.Loc["GameDirectoryDiscoveryTitle"], viewModel.SelectedGameName),
             viewModel.Loc["GameDirectoryDiscoveryHint"],
             viewModel.Instances.GameDirectoryCandidates,
             viewModel.Loc["ScanGameDirectories"],
@@ -101,11 +107,12 @@ public partial class MainWindow
         var result = await OverlayDialog.ShowCustomAsync<GameDirectoryDiscoveryDialogView,
             GameDirectoryDiscoveryDialogViewModel, GameDirectoryDiscoveryDialogResult>(
             dialog, OverlayHostId, CreateOverlayOptions());
+        if (!IsCurrentDirectoryFlow(viewModel, generation)) return;
         switch (result)
         {
             case GameDirectoryDiscoveryDialogResult.StartScan:
                 await viewModel.Instances.ScanGameDirectoriesCommand.ExecuteAsync(null);
-                await ShowGameDirectoryDiscoveryAsync(viewModel);
+                if (IsCurrentDirectoryFlow(viewModel, generation)) await ShowGameDirectoryDiscoveryAsync(viewModel);
                 break;
             case GameDirectoryDiscoveryDialogResult.AddCustom:
                 await PickAndAddGameDirectoryAsync(viewModel);
@@ -116,15 +123,10 @@ public partial class MainWindow
         }
     }
 
-    private async Task ShowOnboardingAsync()
+    private async Task ShowOnboardingAsync(MainViewModel viewModel, int generation)
     {
-        // Let the first-run game-directory discovery dialog show first so the
-        // two overlays never stack on startup.
-        await Task.Delay(500);
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
+        await discoveryFlow;
+        if (!IsCurrentDirectoryFlow(viewModel, generation)) return;
         var dialog = new OnboardingDialogViewModel(
             key => viewModel.Loc[key],
             viewModel.OnboardingTasks,
@@ -136,7 +138,7 @@ public partial class MainWindow
         bool completed = await OverlayDialog.ShowCustomAsync<OnboardingDialogView,
             OnboardingDialogViewModel, bool>(
             dialog, OverlayHostId, CreateOverlayOptions());
-        if (completed)
+        if (completed && IsCurrentDirectoryFlow(viewModel, generation))
         {
             viewModel.CompleteOnboarding();
         }
@@ -144,6 +146,19 @@ public partial class MainWindow
 
     private async Task ShowSteamDirectoryRiskAsync(MainViewModel viewModel, GameDirectoryCandidateItemViewModel candidate)
     {
+        try { await ChooseSteamDirectoryActionAsync(viewModel, candidate); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or InvalidOperationException or ArgumentException or NotSupportedException or System.Text.Json.JsonException)
+        {
+            if (DataContext == viewModel) viewModel.ErrorMessage = viewModel.Loc.ErrorMessageFor(error);
+        }
+    }
+
+    private async Task ChooseSteamDirectoryActionAsync(MainViewModel viewModel, GameDirectoryCandidateItemViewModel candidate)
+    {
+        var generation = directoryDialogGeneration;
+        if (!IsCurrentDirectoryFlow(viewModel, generation)) return;
         var dialog = new ThreeChoiceDialogViewModel(
             viewModel.Loc["SteamDirectoryRiskTitle"],
             viewModel.Loc["SteamDirectoryRiskHint"],
@@ -154,6 +169,7 @@ public partial class MainWindow
             primaryDangerous: false);
         var result = await OverlayDialog.ShowCustomAsync<SteamDirectoryRiskDialogView,
             ThreeChoiceDialogViewModel, ThreeChoiceDialogResult>(dialog, OverlayHostId, CreateOverlayOptions());
+        if (!IsCurrentDirectoryFlow(viewModel, generation) || !viewModel.Instances.GameDirectoryCandidates.Contains(candidate)) return;
         if (result == ThreeChoiceDialogResult.Secondary)
         {
             await viewModel.Instances.AcceptSteamGameDirectoryAsync(candidate);
@@ -163,16 +179,21 @@ public partial class MainWindow
         {
             return;
         }
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = viewModel.Loc["SelectMigrationTarget"],
-            AllowMultiple = false
-        });
-        var target = folders.FirstOrDefault()?.TryGetLocalPath();
-        if (!string.IsNullOrWhiteSpace(target))
-        {
+        var target = await pickGameDirectory(viewModel.Loc["SelectMigrationTarget"]);
+        if (IsCurrentDirectoryFlow(viewModel, generation) && !string.IsNullOrWhiteSpace(target))
+            await ConfirmSteamMigrationAsync(viewModel, candidate, target);
+    }
+
+    internal async Task ConfirmSteamMigrationAsync(MainViewModel viewModel, GameDirectoryCandidateItemViewModel candidate, string target)
+    {
+        var generation = directoryDialogGeneration;
+        if (!IsCurrentDirectoryFlow(viewModel, generation) || !viewModel.Instances.GameDirectoryCandidates.Contains(candidate)) return;
+        var destination = viewModel.Instances.GetMigrationDestination(candidate, target);
+        var locations = string.Format(viewModel.Loc.Culture, viewModel.Loc["MigrationLocations"], candidate.Path, destination);
+        if (await ShowConfirmationAsync(viewModel.Loc["MigrateInstance"], viewModel.Loc["MigrationMoveWarning"],
+            locations, viewModel, isDangerous: true, confirmText: viewModel.Loc["ConfirmMigrationMove"], dismissOnContextChange: true)
+            && IsCurrentDirectoryFlow(viewModel, generation) && viewModel.Instances.GameDirectoryCandidates.Contains(candidate))
             await viewModel.Instances.MigrateSteamGameDirectoryAsync(candidate, target);
-        }
     }
 
     private async void CloneInstanceWithName(object? sender, RoutedEventArgs eventArgs)

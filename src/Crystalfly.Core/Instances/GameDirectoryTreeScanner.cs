@@ -147,7 +147,7 @@ public sealed class GameDirectoryTreeScanner
                     {
                         Path = path,
                         DisplayName = string.IsNullOrWhiteSpace(displayName) ? path : displayName,
-                        Source = GameDirectorySourceKind.Custom
+                        Source = SharedGameContentStore.IsSteamDirectory(path) ? GameDirectorySourceKind.Steam : GameDirectorySourceKind.Custom
                     });
                     // A game root is a leaf; do not descend into a found game.
                     continue;

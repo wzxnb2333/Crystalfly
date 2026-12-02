@@ -74,7 +74,7 @@ public partial class MainWindow
             }
             using var dialogViewModel = new MarketInstallDialogViewModel(
                 viewModel,
-                viewModel.MarketInstallName);
+                viewModel.GetMarketInstallNames(requested));
             await dialogViewModel.LoadPlanAsync();
             marketInstallDialogTask = OverlayDialog.ShowCustomAsync<
                 MarketInstallDialogView,

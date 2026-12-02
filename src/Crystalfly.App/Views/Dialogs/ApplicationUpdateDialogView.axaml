@@ -33,7 +33,7 @@
                 </Grid>
                 <ProgressBar Minimum="0"
                              Maximum="100"
-                             Value="{Binding ProgressValue}"
+                             Value="{Binding ProgressValue, Mode=OneWay}"
                              AutomationProperties.Name="{Binding StatusText}" />
             </StackPanel>
             <Border Classes="cfp-error" IsVisible="{Binding HasError}">
@@ -45,7 +45,15 @@
             </Border>
         </StackPanel>
         <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-            <Button Classes="cfp-secondary"
+            <Button Grid.Column="0"
+                    Classes="cfp-secondary"
+                    Command="{Binding LaterCommand}"
+                    Content="{Binding Loc[Later]}"
+                    IsVisible="{Binding CanStartUpdate}"
+                    MinWidth="96"
+                    u:FocusHelper.DialogFocusHint="True"
+                    AutomationProperties.Name="{Binding Loc[Later]}" />
+            <Button Grid.Column="2" Classes="cfp-secondary"
                     Command="{Binding SkipCommand}"
                     Content="{Binding Loc[SkipThisVersion]}"
                     IsVisible="{Binding CanStartUpdate}"
@@ -57,14 +65,6 @@
                     IsVisible="{Binding CanCancel}"
                     MinWidth="96"
                     AutomationProperties.Name="{Binding Loc[Cancel]}" />
-            <Button Grid.Column="2"
-                    Classes="cfp-secondary"
-                    Command="{Binding LaterCommand}"
-                    Content="{Binding Loc[Later]}"
-                    IsVisible="{Binding CanStartUpdate}"
-                    MinWidth="96"
-                    u:FocusHelper.DialogFocusHint="True"
-                    AutomationProperties.Name="{Binding Loc[Later]}" />
             <Button Grid.Column="3"
                     Classes="cfp-primary"
                     Command="{Binding UpdateCommand}"

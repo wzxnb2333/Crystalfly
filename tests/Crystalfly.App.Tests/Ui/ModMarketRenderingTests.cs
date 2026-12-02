@@ -17,6 +17,8 @@ using Crystalfly.App.Views;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Mods;
+using Crystalfly.App.Views.Dialogs;
 using Crystalfly.Core.Serialization;
 using Ursa.Controls;
 
@@ -24,6 +26,81 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed class ModMarketRenderingTests
 {
+    [AvaloniaTheory]
+    [InlineData(1)]
+    [InlineData(200)]
+    public async Task Market_plan_keeps_targets_footer_and_english_badges_readable(int count)
+    {
+        using var directory = Crystalfly.App.Tests.ViewModels.TempDirectory.Create();
+        var root = directory.DirectoryPath;
+        await using var model = new MainViewModel(root, sharedLocalLowPathOverride: Path.Combine(root, "saves"));
+        model.SelectedLanguage = new(UiLanguage.English, "English");
+        model.IsOfflineMode = true;
+        model.CurrentPage = "Downloads";
+        model.CurrentDownloadSection = "ModMarket";
+        var names = Enumerable.Range(1, count).Select(i => $"练习扩展 {i} + Advanced movement tools {i:000}").ToArray();
+        foreach (var id in new[] { "first", "second" })
+            model.MarketInstallTargets.Add(new(new(Instance(id, id, Path.Combine(root, id)), "1.5.78", "API", 0),
+                "1.5.78", "API", "Ready", true, false));
+        model.SelectedMarketInstallTarget = model.MarketInstallTargets[0];
+        var items = new[] { "Loader package", "Dependency package" }.Concat(names).Select((name, i) => new ModInstallPlanItem
+        {
+            Name = name, Id = $"item-{i}", Kind = i switch { 0 => ModInstallPlanItemKind.Loader, 1 => ModInstallPlanItemKind.Dependency, _ => ModInstallPlanItemKind.Mod },
+            Version = "1.2.3", State = ModInstallPlanItemState.NeedsInstall, LoaderId = "api", Reason = ""
+        }).ToArray();
+        using var dialog = new MarketInstallDialogViewModel(model, names,
+            (target, _) => Task.FromResult(new ModInstallPlan { ModId = "test", InstanceId = target.Instance.Record.Id,
+                InstanceName = target.DisplayName, Items = items }));
+        await dialog.LoadPlanAsync();
+        var window = new MainWindow { Width = 900, Height = 600 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            var result = OverlayDialog.ShowCustomAsync<MarketInstallDialogView, MarketInstallDialogViewModel, bool>(
+                dialog, MainWindow.OverlayHostId, new OverlayDialogOptions { TopLevelHashCode = window.GetHashCode() });
+            UiInteraction.Layout(window);
+            var view = Assert.Single(window.GetVisualDescendants().OfType<MarketInstallDialogView>());
+            var scroll = view.GetVisualDescendants().OfType<ScrollViewer>().First();
+            Assert.True(scroll.Viewport.Height >= 140, $"Scrollable height: {scroll.Viewport.Height} DIP");
+            var header = view.GetVisualDescendants().OfType<TextBlock>().Single(c => c.Parent is Grid && Grid.GetRow(c) == 1);
+            Assert.Equal(count == 1 ? names[0] : string.Format(model.Loc.Culture, model.Loc["SelectedModCount"], count), header.Text);
+            if (count > 1) Assert.Contains(scroll.GetVisualDescendants().OfType<TextBlock>(), c => c.Text == string.Join(" + ", names));
+            var targets = view.GetVisualDescendants().OfType<RadioButton>().ToArray();
+            UiInteraction.Click(window, targets[1]);
+            Assert.Same(model.MarketInstallTargets[1], model.SelectedMarketInstallTarget);
+            var actions = view.GetVisualDescendants().OfType<Button>().Where(b => b.Command == dialog.CancelCommand || b.Command == dialog.InstallCommand).ToArray();
+            Assert.Equal(2, actions.Length);
+            foreach (var button in actions)
+                UiInteraction.Hit(window, button, UiInteraction.Bounds(button, window).Center);
+            var rows = view.GetVisualDescendants().OfType<Grid>().Where(g => g.DataContext is MarketInstallPlanItemViewModel && g.ColumnDefinitions.Count == 3).ToArray();
+            Assert.Equal(count + 2, rows.Length);
+            var nameX = UiInteraction.Bounds(rows[0].Children[1], window).X;
+            foreach (var row in rows)
+            {
+                var badge = row.Children[0].GetVisualDescendants().OfType<TextBlock>().Single();
+                var measured = new TextBlock { Text = badge.Text, FontFamily = badge.FontFamily, FontWeight = badge.FontWeight, FontSize = badge.FontSize };
+                measured.Measure(Size.Infinity);
+                Assert.True(measured.DesiredSize.Width <= badge.Bounds.Width + 1,
+                    $"{badge.Text}: needs {measured.DesiredSize.Width}, arranged {badge.Bounds.Width} DIP");
+                Assert.Equal(nameX, UiInteraction.Bounds(row.Children[1], window).X);
+                Assert.True(row.Children[2].Bounds.Right <= row.Bounds.Width + 1);
+            }
+            scroll.ScrollToEnd();
+            UiInteraction.Layout(window);
+            var last = rows[^1].GetVisualDescendants().OfType<TextBlock>().Single(c => c.Text == names[^1]);
+            Assert.True(UiInteraction.Bounds(scroll, window).Contains(UiInteraction.Bounds(last, window).Center));
+            UiInteraction.Hit(window, last, UiInteraction.Bounds(last, window).Center);
+            var state = rows[^1].Children[2].GetVisualDescendants().OfType<TextBlock>().First();
+            var stateBounds = UiInteraction.Bounds(state, window);
+            UiInteraction.Hit(window, state, new Point(stateBounds.Right - 1, stateBounds.Center.Y));
+            UiInteraction.Capture(window, $"16-18-install-plan-{count}");
+            UiInteraction.Click(window, actions.Single(b => b.Command == dialog.CancelCommand));
+            Assert.False(await result);
+        }
+        finally { CloseImmediately(window); }
+    }
+
     [AvaloniaFact]
     public async Task Market_shift_click_highlights_multiple_mods_and_opens_one_combined_plan()
     {

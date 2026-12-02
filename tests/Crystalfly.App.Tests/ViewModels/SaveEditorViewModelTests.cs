@@ -137,6 +137,62 @@ public sealed class SaveEditorViewModelTests : IDisposable
         Assert.False(editor.IsDirty);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stale_edit_preserves_external_progress_and_can_export_draft_or_reload(bool snapshot)
+    {
+        var live = Directory.CreateDirectory(Path.Combine(root, "instances/instance/local-low")).FullName;
+        var file = Path.Combine(live, "user1.dat");
+        await SaveFileCodec.EncryptAsync(file, """{"playerData":{"geo":10,"progress":1}}""");
+        var service = new NamedSnapshotService(root, $"Crystalfly.Conflict.{Guid.NewGuid():N}", new IdleProcessProbe());
+        var copy = snapshot ? await service.CreateAsync("instance", "Before") : null;
+        var target = copy is null ? file : Path.Combine(copy.SnapshotPath, "user1.dat");
+        var editor = new SaveEditorViewModel(service, "instance", copy?.Id, "Slot");
+        var other = new SaveEditorViewModel(service, "instance", copy?.Id, "Slot");
+        await editor.InitializeAsync();
+        await other.InitializeAsync();
+        Exception? error = null;
+        editor.OperationErrorChanged += value => error = value;
+        editor.Entries.Single(e => e.Path == "playerData.geo").Value = "20";
+        other.Entries.Single(e => e.Path == "playerData.progress").Value = "99";
+        await other.SaveCommand.ExecuteAsync(null);
+        Assert.False(other.IsDirty);
+        var external = await File.ReadAllBytesAsync(target);
+
+        await editor.SaveCommand.ExecuteAsync(null);
+        Assert.IsType<SaveChangedException>(error);
+        Assert.True(editor.IsDirty);
+        Assert.Equal(external, await File.ReadAllBytesAsync(target));
+        await editor.ExportFileAsync(target);
+        Assert.IsType<InvalidOperationException>(error);
+        Assert.Equal(external, await File.ReadAllBytesAsync(target));
+        var draft = Path.Combine(root, "draft.dat");
+        await editor.ExportFileAsync(draft);
+        Assert.Null(error);
+        Assert.Equal("""{"playerData":{"geo":20,"progress":1}}""", await SaveFileCodec.DecryptAsync(draft));
+        Assert.True(editor.IsDirty);
+
+        await editor.ResetCommand.ExecuteAsync(null);
+        Assert.False(editor.IsDirty);
+        Assert.Equal("99", editor.Entries.Single(e => e.Path == "playerData.progress").Value);
+        foreach (var geo in new[] { "21", "22" })
+        {
+            editor.Entries.Single(e => e.Path == "playerData.geo").Value = geo;
+            await editor.SaveCommand.ExecuteAsync(null);
+            Assert.Null(error);
+            Assert.False(editor.IsDirty);
+        }
+        Assert.Equal("""{"playerData":{"geo":22,"progress":99}}""", await SaveFileCodec.DecryptAsync(target));
+        if (copy is not null) Assert.Equal("""{"playerData":{"geo":10,"progress":1}}""", await SaveFileCodec.DecryptAsync(file));
+        File.Delete(target);
+        editor.Entries.Single(e => e.Path == "playerData.geo").Value = "23";
+        await editor.SaveCommand.ExecuteAsync(null);
+        Assert.IsType<SaveChangedException>(error);
+        Assert.True(editor.IsDirty);
+        Assert.False(File.Exists(target));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(root))

@@ -96,7 +96,7 @@ public sealed class GameDirectoryScanner
             {
                 Path = fullPath,
                 DisplayName = string.IsNullOrWhiteSpace(displayName) ? fullPath : displayName,
-                Source = GameDirectorySourceKind.Custom
+                Source = SharedGameContentStore.IsSteamDirectory(fullPath) ? GameDirectorySourceKind.Steam : GameDirectorySourceKind.Custom
             });
         }
 

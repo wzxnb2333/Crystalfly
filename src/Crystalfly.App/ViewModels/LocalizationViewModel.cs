@@ -10,6 +10,30 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["ChooseDownloadLibrary"] = "Choose download directory",
         ["DownloadDirectoryEmpty"] = "Add a game directory on the Instances page first.",
         ["ChooseDownloadLibraryHint"] = "Select a library folder, not an existing game's root. Downloads create separate instance folders.",
+        ["SaveSlotNumber"] = "Slot {0}",
+        ["SaveMaxHealthFormat"] = "Max health {0}",
+        ["SaveGeoFormat"] = "{0} Geo",
+        ["SaveRosariesFormat"] = "Rosaries {0}",
+        ["SaveShardsFormat"] = "Shell shards {0}",
+        ["SaveEmptySlot"] = "Empty slot",
+        ["SaveImportHere"] = "Import into slot {0}",
+        ["SaveOpenSlot"] = "Open slot {0}",
+        ["SaveUnreadableSlot"] = "Unreadable save",
+        ["SaveRecoverSlot"] = "Recover slot {0}",
+        ["SaveRecoverSlotHint"] = "Export the original DAT or import a replacement. The original is backed up before replacement.",
+        ["SaveRecoverSnapshotHint"] = "Export the original DAT from this snapshot.",
+        ["SaveExportDraft"] = "Save edited copy",
+        ["SaveChangedOnDisk"] = "This slot changed on disk. Your edits are still here. Save an edited copy, or reset to load the current file.",
+        ["SaveCloseTitle"] = "Save changes before closing?",
+        ["SaveCloseMessage"] = "This slot has unsaved changes.",
+        ["SaveDiscard"] = "Discard",
+        ["SaveLocalProfile"] = "Local profile",
+        ["SaveDefaultProfile"] = "Default profile",
+        ["SaveSnapshotMenu"] = "Snapshots",
+        ["SaveAccount"] = "Save profile",
+        ["SaveCommonFields"] = "Common",
+        ["SaveAllFields"] = "All fields",
+        ["SaveEditHeading"] = "Edit save",
         ["SaveImport"] = "Import save",
         ["SaveImportSlot"] = "Import target slot",
         ["SaveExport"] = "Export save",
@@ -68,7 +92,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["GameAvatarSwitchHint"] = "Current game: {0}. Click the portrait or press Shift+Tab outside instance settings to switch to {1}.",
         ["GameSwitched"] = "Switched to {0}",
         ["GameSilksong"] = "Silksong",
-        ["SaveBeforeGameSwitch"] = "Save or reset your save edits before switching games or instances.",
+        ["SaveBeforeGameSwitch"] = "Save or reset your changes first.",
         ["TsCached"] = "Offline cache",
         ["TsOnline"] = "Online catalog",
         ["TsRefreshFailedCache"] = "Refresh failed; using the last complete cache",
@@ -89,6 +113,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["TsUpdate"] = "Update to latest",
         ["TsChangelog"] = "Changelog",
         ["TsInstallPreview"] = "Dependency and version preview",
+        ["TsInstallFromCache"] = "Install from cache",
         ["TsConfirmInstall"] = "Add to download queue",
         ["TsEnabled"] = "Enabled",
         ["TsPinned"] = "Locked",
@@ -445,7 +470,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["AboutDesignReferences"] = "Design and workflow references",
         ["AboutDesignReferencesDescription"] = "PCL2, Lumafly, and Scarab informed Crystalfly's information architecture and management workflows; their code is not included.",
         ["AboutOpenSourceComponents"] = "Open-source components",
-        ["AboutOpenSourceComponentsDescription"] = "Crystalfly uses these components for UI, Steam communication, icons, and Markdown rendering. See each repository for its license.",
+        ["AboutOpenSourceComponentsDescription"] = "These projects power the interface, Steam integration, Markdown rendering, and local artwork. Each repository lists its license.",
         ["AboutModCatalogAndTranslations"] = "Mod catalog and Chinese translations",
         ["AboutModCatalogAndTranslationsDescription"] = "Official Mod metadata comes from HK ModLinks. Crystalfly independently maintains the Chinese Mod names, descriptions, and tags.",
         ["VersionRoot"] = "Version root",
@@ -664,11 +689,13 @@ public sealed class LocalizationViewModel : ViewModelBase
         ,["ConfirmModUninstallTitle"] = "Uninstall Mod?"
         ,["ConfirmModUninstallMessage"] = "The selected managed Mod will be removed from this instance."
         ,["ConfirmSnapshotRestoreTitle"] = "Restore snapshot?"
-        ,["ConfirmSnapshotRestoreMessage"] = "Current instance save data will be replaced with the selected snapshot."
+        ,["ConfirmSnapshotRestoreMessage"] = "Restoring replaces all save slots in this instance with the selected snapshot."
         ,["DeleteSnapshot"] = "Delete snapshot"
         ,["ConfirmSnapshotDeleteTitle"] = "Delete snapshot?"
         ,["ConfirmSnapshotDeleteMessage"] = "The selected save snapshot will be permanently deleted."
-        ,["NoInstancesAction"] = "No instances found. Choose a version root in Settings or refresh."
+        ,["NoInstancesAction"] = "This directory contains no instances."
+        ,["NoMatchingInstances"] = "No matching instances"
+        ,["ClearInstanceSearch"] = "Clear search"
         ,["NoLoadersAction"] = "No compatible Loaders. Refresh after checking the selected build."
         ,["NoAvailableModsAction"] = "No compatible Mods. Check catalog sources in Settings."
         ,["NoInstalledModsAction"] = "No managed Mods are installed in this instance."
@@ -1020,7 +1047,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ,["VersionRootFolderMustBeEmpty"] = "Only an empty folder can be added as a game version library. Choose an empty folder or select an existing game installation."
         ,["VersionRootFolderMustNotBeNested"] = "This folder is inside an already registered game version library. Choose a folder outside it."
         ,["SelectGameDirectory"] = "Select a game directory"
-        ,["GameDirectoryDiscoveryTitle"] = "Find Hollow Knight installations"
+        ,["GameDirectoryDiscoveryTitle"] = "Find {0} installations"
         ,["GameDirectoryDiscoveryHint"] = "Scan Steam libraries or add a folder. Nothing is registered until you confirm it."
         ,["ConfirmAddDirectories"] = "Add selected"
         ,["SkipForNow"] = "Skip for now"
@@ -1031,7 +1058,14 @@ public sealed class LocalizationViewModel : ViewModelBase
         ,["ScanPartial"] = "Some game directories could not be loaded"
         ,["InvalidGameDirectory"] = "The game directory has no valid parent folder."
         ,["SteamDirectoryRiskTitle"] = "Manage the Steam installation?"
-        ,["SteamDirectoryRiskHint"] = "Direct management can conflict with Steam updates or file verification. Migration is recommended."
+        ,["SteamDirectoryRiskHint"] = "Steam updates or verification can replace modded files if you manage the game in place. Migration moves the game out of its Steam folder."
+        ,["MigrationMoveWarning"] = "After the move, Steam will no longer find the game in its original folder and may ask to download it again."
+        ,["MigrationLocations"] = "From: {0}\nTo: {1}"
+        ,["ConfirmMigrationMove"] = "Move game"
+        ,["MigrationInProgress"] = "Moving and verifying game files…"
+        ,["MigrationTargetExists"] = "The destination already exists. Choose another library, or add the existing game through directory discovery: {0}"
+        ,["MigrationCleanupIncomplete"] = "The game is available at {0}. Review the remaining files from {1}. {2}"
+        ,["MigrationRegistrationFailed"] = "The game has moved to {0}. Use Add game directory to register it. {1}"
         ,["MigrateInstance"] = "Migrate instance"
         ,["AcceptSteamRisk"] = "Manage in place"
         ,["SelectMigrationTarget"] = "Select a non-Steam destination"
@@ -1048,6 +1082,30 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["ChooseDownloadLibrary"] = "选择下载目录",
         ["DownloadDirectoryEmpty"] = "请先在实例页面添加游戏目录。",
         ["ChooseDownloadLibraryHint"] = "请选择存放多个版本的库目录，而非已有游戏本体目录。下载会创建独立实例文件夹。",
+        ["SaveSlotNumber"] = "存档 {0}",
+        ["SaveMaxHealthFormat"] = "生命上限 {0}",
+        ["SaveGeoFormat"] = "{0} 吉欧",
+        ["SaveRosariesFormat"] = "{0} 念珠",
+        ["SaveShardsFormat"] = "{0} 甲壳碎片",
+        ["SaveEmptySlot"] = "空存档",
+        ["SaveImportHere"] = "导入到存档 {0}",
+        ["SaveOpenSlot"] = "打开存档 {0}",
+        ["SaveUnreadableSlot"] = "存档无法读取",
+        ["SaveRecoverSlot"] = "恢复槽位 {0}",
+        ["SaveRecoverSlotHint"] = "可导出原始 DAT，或导入存档替换此槽位。替换前会备份原文件。",
+        ["SaveRecoverSnapshotHint"] = "可导出此快照中原始的 DAT 文件。",
+        ["SaveExportDraft"] = "另存编辑副本",
+        ["SaveChangedOnDisk"] = "磁盘上的存档已变更，当前编辑已保留。可另存编辑副本，或点重置读取最新存档。",
+        ["SaveCloseTitle"] = "关闭前保存修改？",
+        ["SaveCloseMessage"] = "此槽位还有未保存的编辑。",
+        ["SaveDiscard"] = "放弃修改",
+        ["SaveLocalProfile"] = "本地档案",
+        ["SaveDefaultProfile"] = "默认档案",
+        ["SaveSnapshotMenu"] = "快照",
+        ["SaveAccount"] = "存档档案",
+        ["SaveCommonFields"] = "常用项目",
+        ["SaveAllFields"] = "全部字段",
+        ["SaveEditHeading"] = "编辑存档",
         ["SaveImport"] = "导入存档",
         ["SaveImportSlot"] = "导入目标槽位",
         ["SaveExport"] = "导出存档",
@@ -1106,7 +1164,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["GameAvatarSwitchHint"] = "当前：{0}。点击头像或在实例设置之外按 Shift+Tab 切换到{1}。",
         ["GameSwitched"] = "已切换到{0}",
         ["GameSilksong"] = "丝之歌",
-        ["SaveBeforeGameSwitch"] = "请先保存或重置存档编辑，再切换游戏或实例。",
+        ["SaveBeforeGameSwitch"] = "请先保存或重置当前存档的修改。",
         ["TsCached"] = "本地缓存",
         ["TsOnline"] = "在线目录",
         ["TsRefreshFailedCache"] = "刷新失败，使用上次完整缓存",
@@ -1127,6 +1185,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["TsUpdate"] = "更新至最新",
         ["TsChangelog"] = "更新日志",
         ["TsInstallPreview"] = "依赖与版本变更预览",
+        ["TsInstallFromCache"] = "从缓存安装",
         ["TsConfirmInstall"] = "加入下载队列",
         ["TsEnabled"] = "已启用",
         ["TsPinned"] = "已锁定",
@@ -1483,7 +1542,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["AboutDesignReferences"] = "设计与功能参考",
         ["AboutDesignReferencesDescription"] = "PCL2、Lumafly 与 Scarab 为信息架构、版本及模组管理流程提供参考；未使用或包含其代码。",
         ["AboutOpenSourceComponents"] = "使用的开源组件",
-        ["AboutOpenSourceComponentsDescription"] = "界面、Steam 通信、图标与 Markdown 渲染依赖以下项目；许可证请以各仓库为准。",
+        ["AboutOpenSourceComponentsDescription"] = "以下项目用于界面、Steam 通信、Markdown 渲染及本地美术资源读取。各仓库提供对应许可证。",
         ["AboutModCatalogAndTranslations"] = "模组目录与中文翻译",
         ["AboutModCatalogAndTranslationsDescription"] = "官方模组元数据来自 HK ModLinks；水晶虫独立维护中文名称、说明和标签。",
         ["VersionRoot"] = "版本根目录",
@@ -1702,11 +1761,13 @@ public sealed class LocalizationViewModel : ViewModelBase
         ,["ConfirmModUninstallTitle"] = "卸载模组？"
         ,["ConfirmModUninstallMessage"] = "将从此实例移除所选的受管理模组。"
         ,["ConfirmSnapshotRestoreTitle"] = "恢复快照？"
-        ,["ConfirmSnapshotRestoreMessage"] = "当前实例的存档数据将被所选快照替换。"
+        ,["ConfirmSnapshotRestoreMessage"] = "将恢复此快照中的所有槽位，替换当前实例的整套存档。"
         ,["DeleteSnapshot"] = "删除快照"
         ,["ConfirmSnapshotDeleteTitle"] = "删除快照？"
         ,["ConfirmSnapshotDeleteMessage"] = "所选存档快照将被永久删除。"
-        ,["NoInstancesAction"] = "未找到实例。请在设置中选择版本根目录，或刷新后重试。"
+        ,["NoInstancesAction"] = "此目录中没有实例。"
+        ,["NoMatchingInstances"] = "没有匹配的实例"
+        ,["ClearInstanceSearch"] = "清除搜索"
         ,["NoLoadersAction"] = "没有兼容的模组加载器。请检查所选版本后刷新。"
         ,["NoAvailableModsAction"] = "没有兼容的模组。请在设置中检查目录源。"
         ,["NoInstalledModsAction"] = "此实例尚未安装受管理的模组。"
@@ -2058,7 +2119,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ,["VersionRootFolderMustBeEmpty"] = "只有空文件夹可以添加为游戏版本库。请选择空文件夹，或选择已有的游戏安装目录。"
         ,["VersionRootFolderMustNotBeNested"] = "该文件夹位于已登记的游戏版本库内，不能再作为独立的版本库添加。请改选其他文件夹。"
         ,["SelectGameDirectory"] = "选择游戏目录"
-        ,["GameDirectoryDiscoveryTitle"] = "查找空洞骑士安装"
+        ,["GameDirectoryDiscoveryTitle"] = "查找{0}安装"
         ,["GameDirectoryDiscoveryHint"] = "扫描 Steam 库或添加文件夹；确认前不会登记任何目录。"
         ,["ConfirmAddDirectories"] = "添加所选目录"
         ,["SkipForNow"] = "暂时跳过"
@@ -2069,9 +2130,16 @@ public sealed class LocalizationViewModel : ViewModelBase
         ,["ScanPartial"] = "部分游戏目录无法读取"
         ,["InvalidGameDirectory"] = "游戏目录没有有效的父文件夹。"
         ,["SteamDirectoryRiskTitle"] = "管理 Steam 原始安装？"
-        ,["SteamDirectoryRiskHint"] = "原地管理可能与 Steam 更新或文件验证冲突，推荐迁移实例。"
+        ,["SteamDirectoryRiskHint"] = "原地管理时，Steam 更新或验证可能覆盖模组文件。选择迁移会把游戏移出 Steam 原目录。"
+        ,["MigrationMoveWarning"] = "成功迁移后，Steam 原目录将不再保留这份游戏。下次通过 Steam 启动或验证时，可能需要重新下载。"
+        ,["MigrationLocations"] = "迁出：{0}\n迁入：{1}"
+        ,["ConfirmMigrationMove"] = "确认移走游戏"
+        ,["MigrationInProgress"] = "正在迁移并校验游戏文件…"
+        ,["MigrationTargetExists"] = "目标目录已存在。可以改选其他实例库，或通过“添加游戏目录”接管已有游戏：{0}"
+        ,["MigrationCleanupIncomplete"] = "游戏已迁至 {0}。原位置 {1} 仍有文件需要核对。{2}"
+        ,["MigrationRegistrationFailed"] = "游戏已迁至 {0}。请通过“添加游戏目录”登记该位置。{1}"
         ,["MigrateInstance"] = "迁移实例"
-        ,["AcceptSteamRisk"] = "无视风险并原地接管"
+        ,["AcceptSteamRisk"] = "在原位置管理"
         ,["SelectMigrationTarget"] = "选择非 Steam 目标目录"
         ,["MigrationTargetMustNotBeSteam"] = "迁移目标必须是非 Steam 游戏目录。"
         ,["MigrationBlockedByDownload"] = "请先完成或取消该实例的下载任务，再进行迁移。"
@@ -2124,6 +2192,7 @@ public sealed class LocalizationViewModel : ViewModelBase
 
     private static string? LocalizedErrorKey(Exception exception)
     {
+        if (exception is Crystalfly.Core.Saves.SaveChangedException) return "SaveChangedOnDisk";
         if (exception is DirectoryNotFoundException)
         {
             return "ErrorDirectoryNotFound";

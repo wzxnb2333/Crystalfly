@@ -54,6 +54,14 @@ Loader 兼容按精确包 ID 判断，不会把所有 Modding API 或 BepInEx �
 
 ## Steam 下载与离线使用
 
+### 接管已有的 Steam 安装
+
+在对应游戏的「实例 → 添加游戏目录」选择现有安装。选「迁移实例」后，再选 Steam 目录以外的实例库。确认框会显示完整的迁出和迁入路径。点「确认移走游戏」后，游戏文件会移到新位置，之后从 Crystalfly 启动。Steam 再次启动或验证这款游戏时可能要求重新下载。要继续使用原来的 Steam 路径，可以选「在原位置管理」。
+
+首次接管会保留 Windows 用户目录中的原游戏存档。已有 Crystalfly 实例迁移时会带上自己的存档和快照。跨盘迁移会复制并校验文件，需要目标盘能容纳完整副本。目标已存在时不会覆盖。遇到文件占用或目录链接时，按提示检查原目录后再试。
+
+迁移中断后，如果游戏只在原位置，可以重新选择同一目标重试。如果新位置已有完整游戏，使用「添加游戏目录」登记新位置。如果程序提示原文件仍需核对，请保留两处文件。清理原目录时意外退出，原库的 `.crystalfly/staging/migration-cleanup-*` 中可能保留原文件及其路径清单 `originals.json`。
+
 Steam 登录支持账号密码、扫码与 Steam Guard 验证。下载可选择 public 分支或手动输入 Windows Depot Manifest；public 会解析为实际 Manifest，修复使用实例已记录的精确 Manifest。未核验版本保留真实身份，后续目录匹配其文件指纹时可升级为已核验构建。
 
 下载跟随 Windows 系统代理，代理变化或非主动断线会暂停 Steam 队列并重连已保存账号。整个 Depot 最多十六路并发下载 Chunk，已验证 Chunk 在当前游戏目录中以 20 GiB 上限跨版本、跨实例复用。记住的凭据与 refresh token 只以当前 Windows 用户的 DPAPI 加密保存。
@@ -111,4 +119,4 @@ pwsh -NoProfile -File '.\scripts\build-release.ps1' -Version '1.1.8' -RunTests
 
 两个构建脚本默认跳过测试套件，只构建发布所需项目；显式传入 `-RunTests` 才会先构建完整解决方案并运行全部测试。打包文件一致性、签名和校验和检查仍然保留。
 
-脚本会自动查找 Inno Setup 6；自定义安装位置可传入 `-IsccPath '<ISCC.exe 路径>'`。发布构建从已忽略的 `.env.update-signing` 读取 `CRYSTALFLY_UPDATE_SIGNING_KEY`，并使用 `tools/Crystalfly.ReleaseTool` 生成签名更新清单；私钥文件不得提交。仅本地验收时可显式传入 `-UnsignedLocal`，此模式不会生成 `update-manifest.v1.json`，不得将其作为公开 Release 上传。`build-and-install.ps1` 会从 `Directory.Build.props` 读取版本号，执行 Release 构建，验证产物后以管理员权限静默更新 `D:\Program Files\Crystalfly`，最后核对已安装版本。运行中的 Crystalfly 会使流程停止，不会强制关闭程序。安装包默认安装到 `D:\Program Files\Crystalfly`，需要管理员权限。便携 ZIP 可直接解压到其他目录。本地输出位于 `artifacts`：self-contained publish、独立更新程序、带 `portable.flag` 的便携 ZIP、Inno Setup 安装包、`update-manifest.v1.json` 和 `SHA256SUMS.txt`。产物尚未使用 Authenticode 签名；客户端仍会验证更新清单的 Ed25519 签名及资产 SHA-256、大小和版本。详细设计见 [架构文档](architecture.md)。
+脚本会自动查找 Inno Setup 6；自定义安装位置可传入 `-IsccPath '<ISCC.exe 路径>'`。发布构建从已忽略的 `.env.update-signing` 读取 `CRYSTALFLY_UPDATE_SIGNING_KEY`，并使用 `tools/Crystalfly.ReleaseTool` 生成签名更新清单；私钥文件不得提交。仅本地验收时可显式传入 `-UnsignedLocal`，此模式不会生成 `update-manifest.v1.json`，不得将其作为公开 Release 上传。`build-and-install.ps1` 会从 `Directory.Build.props` 读取版本号，执行 Release 构建，验证产物后以管理员权限静默更新 `D:\Program Files\Crystalfly`，最后核对已安装版本。运行中的 Crystalfly 会使流程停止，不会强制关闭程序。首次安装时，安装包默认使用系统 Program Files 目录下的 Crystalfly 文件夹，升级时沿用原安装位置，需要管理员权限。便携 ZIP 可直接解压到其他目录。本地输出位于 `artifacts`：self-contained publish、独立更新程序、带 `portable.flag` 的便携 ZIP、Inno Setup 安装包、`update-manifest.v1.json` 和 `SHA256SUMS.txt`。产物尚未使用 Authenticode 签名；客户端仍会验证更新清单的 Ed25519 签名及资产 SHA-256、大小和版本。详细设计见 [架构文档](architecture.md)。

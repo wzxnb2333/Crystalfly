@@ -16,6 +16,140 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed partial class DocumentationScreenshotTests
 {
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Overview_and_background_scopes_render_the_selected_context(bool overview)
+    {
+        await using var fixture = CreateFixture();
+        await fixture.PrepareAsync(overview ? ScreenshotState.InstanceDetail : ScreenshotState.SettingsBackground);
+        var model = fixture.ViewModel;
+        var window = fixture.Window;
+        window.Show();
+        window.DataContext = model;
+        UiInteraction.Layout(window);
+        if (overview)
+        {
+            var value = window.GetVisualDescendants().OfType<TextBlock>().Single(t =>
+                t.IsEffectivelyVisible && t.Text == model.SelectedInstance!.DisplayVersion && Grid.GetColumn(t) == 1
+                && t.Parent is Grid { Children.Count: 2 });
+            var label = ((Grid)value.Parent!).Children.OfType<TextBlock>().Single(t => t != value);
+            Assert.Equal(model.Loc["MarketBuild"], label.Text);
+            UiInteraction.Capture(window, "08-instance-overview");
+            model.CurrentPage = "Launch";
+            UiInteraction.Layout(window);
+            var select = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible
+                && Equals(b.CommandParameter, "Versions") && Equals(b.Content, model.Loc["SelectInstance"]));
+            UiInteraction.Click(window, select);
+            Assert.True(model.IsVersionsPage);
+            return;
+        }
+
+        var scope = window.GetVisualDescendants().OfType<Button>().Single(b =>
+            AutomationProperties.GetName(b) == model.Loc["BackgroundScopeInstance"]);
+        var global = window.GetVisualDescendants().OfType<Button>().Single(b =>
+            AutomationProperties.GetName(b) == model.Loc["BackgroundScopeGlobal"]);
+        var status = window.GetVisualDescendants().OfType<TextBlock>().Single(t =>
+            t.IsEffectivelyVisible && t.Text == model.Settings.BackgroundScopeStatus && t.Classes.Contains("cfp-caption"));
+        var title = ((StackPanel)status.Parent!).Children.OfType<TextBlock>().Single(t => t != status);
+        scope.BringIntoView();
+        UiInteraction.Layout(window);
+        Assert.False(title.IsEffectivelyVisible);
+        Assert.True(scope.IsEffectivelyEnabled);
+        status.BringIntoView();
+        UiInteraction.Capture(window, "09-background-global");
+        scope.BringIntoView();
+        UiInteraction.Click(window, scope);
+        Assert.True(title.IsEffectivelyVisible);
+        Assert.Equal(model.SelectedInstance!.Name, title.Text);
+        Assert.Equal(model.Settings.BackgroundScopeStatus, status.Text);
+        status.BringIntoView();
+        UiInteraction.Capture(window, "09-background-instance");
+        global.BringIntoView();
+        UiInteraction.Click(window, global);
+        model.SelectedInstance = null;
+        UiInteraction.Layout(window);
+        Assert.False(title.IsEffectivelyVisible);
+        Assert.True(status.IsEffectivelyVisible);
+        Assert.False(scope.IsEffectivelyEnabled);
+    }
+
+    [AvaloniaFact]
+    public async Task Instance_search_empty_actions_match_the_current_directory()
+    {
+        await using var fixture = CreateFixture();
+        await fixture.PrepareAsync(ScreenshotState.InstanceSelection);
+        var vm = fixture.ViewModel;
+        var w = fixture.Window;
+        w.Show();
+        w.DataContext = vm;
+        var directory = vm.Instances.SelectedGameDirectory;
+        vm.SearchText = "no-match-281744";
+        UiInteraction.Layout(w);
+        Assert.Empty(vm.Instances.VisibleInstances);
+        Button? Clear() => w.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.IsEffectivelyVisible && Equals(b.Content, "清除搜索"));
+        var clear = Clear();
+        Assert.NotNull(clear);
+        Assert.Contains(w.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "没有匹配的实例");
+        UiInteraction.Click(w, clear);
+        Assert.Equal(2, vm.Instances.VisibleInstances.Count);
+        Assert.Same(directory, vm.Instances.SelectedGameDirectory);
+        vm.Instances.Instances.Clear();
+        vm.SearchText = " ";
+        UiInteraction.Layout(w);
+        Assert.Null(Clear());
+        Assert.Contains(w.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == vm.Loc["NoInstancesAction"]);
+        vm.Instances.GameDirectories.Clear();
+        UiInteraction.Layout(w);
+        Assert.Null(Clear());
+        Assert.Contains(w.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == vm.Loc["NoGameDirectories"]);
+    }
+
+    [AvaloniaFact]
+    public async Task Compact_speedrun_viewport_keeps_visible_switch_track_above_tabs()
+    {
+        await using var fixture = CreateFixture();
+        await fixture.PrepareAsync(ScreenshotState.Speedrun);
+        var model = fixture.ViewModel;
+        model.SelectedLanguage = new(UiLanguage.English, "English");
+        model.SelectedMotionPreference = new(UiMotionPreference.Off, model.Loc["MotionOff"]);
+        var window = fixture.Window;
+        window.Width = 900;
+        window.Height = 600;
+        window.Show();
+        window.DataContext = model;
+        UiInteraction.Layout(window);
+        var viewport = window.FindControl<ScrollViewer>("SpeedrunWorkspace")!;
+        var toggle = window.GetVisualDescendants().OfType<ToggleSwitch>().Single(t =>
+            t.IsEffectivelyVisible && AutomationProperties.GetName(t) == model.Loc["SpeedrunTextMasher"]);
+        var tabs = window.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("cfp-speedrun-tab-switch"));
+        var tabBounds = UiInteraction.Bounds(tabs, window);
+        void CheckVisibleTrack()
+        {
+            var bounds = UiInteraction.Bounds(toggle, window);
+            foreach (double x in new[] { 5d, 12d, 22d })
+            {
+                var point = new Point(bounds.X + x, bounds.Center.Y);
+                if (UiInteraction.Bounds(viewport, window).Contains(point)) UiInteraction.Hit(window, toggle, point);
+            }
+        }
+        CheckVisibleTrack();
+        viewport.ScrollToEnd();
+        UiInteraction.Layout(window);
+        CheckVisibleTrack();
+        var toggleBounds = UiInteraction.Bounds(toggle, window);
+        Assert.True(toggleBounds.Bottom <= tabBounds.Y);
+        var last = viewport.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible && t.Text == model.Loc["SpeedrunFeatureWarnings"]);
+        Assert.True(UiInteraction.Bounds(last, window).Bottom <= tabBounds.Y + 1);
+        var previous = model.RuntimePatchesTextMasher;
+        UiInteraction.Click(window, toggle, new Point(toggleBounds.X + 12, toggleBounds.Center.Y));
+        Assert.Equal(!previous, model.RuntimePatchesTextMasher);
+        Assert.True(model.IsSpeedrunEnvironmentTab);
+        UiInteraction.Capture(window, "03-speedrun-track");
+        UiInteraction.Click(window, tabs.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.CommandParameter, "Activity")));
+        Assert.True(model.IsSpeedrunActivityTab);
+    }
+
     [AvaloniaFact]
     public async Task Speedrun_lss_binding_tracks_the_selected_instance_and_fits_its_card()
     {
@@ -62,7 +196,7 @@ public sealed partial class DocumentationScreenshotTests
     {
         await using var fixture = CreateFixture();
         await fixture.PrepareAsync(ScreenshotState.SpeedrunActivity);
-        fixture.ViewModel.Loc.Apply(UiLanguage.English);
+        fixture.ViewModel.SelectedLanguage = new(UiLanguage.English, "English");
         fixture.Window.Width = 900;
         fixture.Window.Height = 600;
         fixture.Window.Show();

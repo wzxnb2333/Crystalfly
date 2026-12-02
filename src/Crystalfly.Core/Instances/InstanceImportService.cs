@@ -82,7 +82,7 @@ public static class InstanceImportService
         return new InstanceDiscoveryResult(instances, issues);
     }
 
-    private static async Task<bool> HasDifferentOwnerAsync(
+    internal static async Task<bool> HasDifferentOwnerAsync(
         InstanceRecord record,
         string scannedPath,
         CancellationToken cancellationToken)

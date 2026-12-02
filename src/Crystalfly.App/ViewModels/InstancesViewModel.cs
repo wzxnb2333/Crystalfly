@@ -27,7 +27,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
 
     public event Action? GameDirectoryDiscoveryRequested;
 
-    public event Action<GameDirectoryCandidateItemViewModel>? SteamDirectoryRiskRequested;
+    public event Func<GameDirectoryCandidateItemViewModel, Task>? SteamDirectoryRiskRequested;
 
     public ObservableCollection<InstanceItemViewModel> Instances { get; } = [];
 
@@ -688,7 +688,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
         {
             if (item.IsSteam)
             {
-                SteamDirectoryRiskRequested?.Invoke(item);
+                if (SteamDirectoryRiskRequested is { } choose) await choose(item);
                 break;
             }
             try
@@ -710,73 +710,73 @@ public sealed partial class InstancesViewModel : ViewModelBase
         GameDirectoryCandidates.Remove(item);
     }
 
+    internal string GetMigrationDestination(GameDirectoryCandidateItemViewModel item, string destinationRoot)
+    {
+        var library = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationRoot));
+        if (SharedGameContentStore.IsSteamDirectory(library) || dependencies.GetSettings().GameDirectories.Any(directory =>
+            directory.Source == GameDirectorySourceKind.Steam && (string.Equals(directory.Path, library, StringComparison.OrdinalIgnoreCase)
+                || library.StartsWith(Path.TrimEndingDirectorySeparator(directory.Path) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidOperationException(dependencies.Loc()["MigrationTargetMustNotBeSteam"]);
+        var destination = InstanceDirectory.ResolveUnderRoot(library, Path.GetFileName(item.Path));
+        if (File.Exists(destination) || Directory.Exists(destination))
+            throw new InvalidOperationException(string.Format(dependencies.Loc().Culture, dependencies.Loc()["MigrationTargetExists"], destination));
+        return destination;
+    }
+
     internal async Task MigrateSteamGameDirectoryAsync(GameDirectoryCandidateItemViewModel item, string destinationRoot)
     {
-        var normalizedDestinationRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationRoot));
-        if (GameDirectories.Any(directory => directory.IsSteam
-            && (string.Equals(directory.Path, normalizedDestinationRoot, StringComparison.OrdinalIgnoreCase)
-                || normalizedDestinationRoot.StartsWith(
-                    directory.Path + Path.DirectorySeparatorChar,
-                    StringComparison.OrdinalIgnoreCase))))
-        {
-            throw new InvalidOperationException(dependencies.Loc()["MigrationTargetMustNotBeSteam"]);
-        }
-
+        if (dependencies.IsMutationBlocked()) return;
         var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.Path));
-        var destination = Path.Combine(normalizedDestinationRoot, Path.GetFileName(source));
-        var sourceVersionRoot = Directory.GetParent(source)?.FullName
-            ?? throw new InvalidOperationException(dependencies.Loc()["InvalidGameDirectory"]);
-        async Task<GameDirectoryMigrationResult> MigrateCoreAsync(CancellationToken cancellationToken)
+        var gameId = dependencies.GetSettings().SelectedGameId;
+        if (GameDefinition.Detect(source)?.Id != gameId)
+            throw new InvalidOperationException(dependencies.Loc()["InvalidGameDirectory"]);
+        var destination = GetMigrationDestination(item, destinationRoot);
+        var sourceLibrary = Path.GetDirectoryName(source)!;
+        var storage = dependencies.GetVersionDataRoot(sourceLibrary);
+        GameDirectoryMigrationResult? result = null;
+        dependencies.SetIsBusy(true);
+        dependencies.SetErrorMessage(null);
+        dependencies.SetStatusMessage(dependencies.Loc()["MigrationInProgress"]);
+        try
         {
-            if (new SystemHollowKnightProcessProbe(GameDefinition.Get(dependencies.GetSettings().SelectedGameId).ProcessName).IsRunning())
+            await dependencies.RunCoordinated(source, async token =>
             {
-                throw new InvalidOperationException(dependencies.Loc()["CloseGameFirst"]);
-            }
-            if (dependencies.HasBlockingDownloadForPath(source))
+                if (new SystemHollowKnightProcessProbe(GameDefinition.Get(gameId).ProcessName).IsRunning())
+                    throw new InvalidOperationException(dependencies.Loc()["CloseGameFirst"]);
+                if (dependencies.HasBlockingDownloadForPath(source) || dependencies.HasBlockingDownloadForPath(destination))
+                    throw new InvalidOperationException(dependencies.Loc()["MigrationBlockedByDownload"]);
+                InstanceDirectory.RejectReparseAncestors(storage);
+                var recoveries = await FileTransaction.RecoverPendingAsync(Path.Combine(storage, "transactions"), token);
+                if (recoveries.Any(entry => entry.State == TransactionState.NeedsAttention))
+                    throw new InvalidOperationException(dependencies.Loc()["RecoveryNeedsAttention"]);
+                result = await Task.Run(() => new GameDirectoryMigrationService().MigrateAsync(source, destination, token), token);
+            }, dependencies.LifetimeCancellation);
+        }
+        finally
+        {
+            dependencies.SetStatusMessage(dependencies.Loc()["StatusReady"]);
+            dependencies.SetIsBusy(false);
+        }
+        if (result is null) throw new InvalidOperationException(dependencies.Loc()["OperationFailed"]);
+        try
+        {
+            await RegisterGameDirectoryAsync(new GameDirectoryCandidate
             {
-                throw new InvalidOperationException(dependencies.Loc()["MigrationBlockedByDownload"]);
-            }
-            InstanceDirectory.RejectReparseAncestors(dependencies.GetVersionDataRoot(sourceVersionRoot));
-            var recoveries = await FileTransaction.RecoverPendingAsync(
-                Path.Combine(dependencies.GetVersionDataRoot(sourceVersionRoot), "transactions"),
-                cancellationToken);
-            if (recoveries.Any(recovery => recovery.State == TransactionState.NeedsAttention))
-            {
-                throw new InvalidOperationException(dependencies.Loc()["RecoveryNeedsAttention"]);
-            }
-            return await new GameDirectoryMigrationService().MigrateAsync(
-                source,
-                destination,
-                cancellationToken);
+                Path = result.DestinationPath, DisplayName = Path.GetFileName(result.DestinationPath), Source = GameDirectorySourceKind.Managed
+            }, steamRiskAccepted: false);
         }
-
-        GameDirectoryMigrationResult result;
-        var record = await InstanceSidecar.LoadAsync(source, dependencies.LifetimeCancellation);
-        if (record is not null)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException)
         {
-            GameDirectoryMigrationResult? coordinatedResult = null;
-            await dependencies.RunCoordinated(
-                record.Id,
-                async cancellationToken => coordinatedResult = await MigrateCoreAsync(cancellationToken),
-                dependencies.LifetimeCancellation);
-            result = coordinatedResult
-                ?? throw new InvalidOperationException(dependencies.Loc()["OperationFailed"]);
+            var detail = string.Format(dependencies.Loc().Culture, dependencies.Loc()["MigrationRegistrationFailed"],
+                result.DestinationPath, dependencies.Loc().ErrorMessageFor(error));
+            if (!result.SourceCleanupCompleted) detail += Environment.NewLine + CleanupMessage();
+            throw new InvalidOperationException(detail, error);
         }
-        else
-        {
-            result = await MigrateCoreAsync(dependencies.LifetimeCancellation);
-        }
-        await RegisterGameDirectoryAsync(new GameDirectoryCandidate
-        {
-            Path = result.DestinationPath,
-            DisplayName = Path.GetFileName(result.DestinationPath),
-            Source = GameDirectorySourceKind.Managed
-        }, steamRiskAccepted: false);
         GameDirectoryCandidates.Remove(item);
-        if (!result.SourceCleanupCompleted && !string.IsNullOrWhiteSpace(result.SourceCleanupError))
-        {
-            dependencies.SetErrorMessage(result.SourceCleanupError);
-        }
+        if (!result.SourceCleanupCompleted) dependencies.SetErrorMessage(CleanupMessage());
+
+        string CleanupMessage() => string.Format(dependencies.Loc().Culture, dependencies.Loc()["MigrationCleanupIncomplete"],
+            result.DestinationPath, result.SourcePath, result.SourceCleanupError);
     }
 
     internal async Task UseDownloadDirectoryAsync(string path)
@@ -805,6 +805,8 @@ public sealed partial class InstancesViewModel : ViewModelBase
     private async Task RegisterGameDirectoryAsync(GameDirectoryCandidate candidate, bool steamRiskAccepted)
     {
         var instancePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate.Path));
+        if (GameDefinition.Detect(instancePath)?.Id != dependencies.GetSettings().SelectedGameId)
+            throw new InvalidDataException(dependencies.Loc()["InvalidGameDirectory"]);
         var rootPath = Directory.GetParent(instancePath)?.FullName
             ?? throw new InvalidOperationException(dependencies.Loc()["InvalidGameDirectory"]);
         var registration = new GameDirectoryRegistration
@@ -844,8 +846,12 @@ public sealed partial class InstancesViewModel : ViewModelBase
             GameDirectoryCandidates.Remove(pending);
         }
         dependencies.QueueSettingsSave();
-        SelectedGameDirectory = existing;
+        suppressGameDirectorySelection = true;
+        try { SelectedGameDirectory = existing; }
+        finally { suppressGameDirectorySelection = false; }
         OnPropertyChanged(nameof(IsGameDirectoryDiscoveryRequired));
+        if (gameDirectoryStateInitialized)
+            await ActivateGameDirectoryAsync(existing, Interlocked.Increment(ref gameDirectorySelectionVersion));
     }
 
     [RelayCommand]

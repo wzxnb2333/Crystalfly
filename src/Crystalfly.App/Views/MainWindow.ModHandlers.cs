@@ -604,13 +604,14 @@ public partial class MainWindow
         }
     }
 
-    private async void ConfirmRestoreSnapshot(object? sender, RoutedEventArgs eventArgs)
+    internal async void ConfirmRestoreSnapshot(object? sender, RoutedEventArgs eventArgs)
     {
         if (DataContext is not MainViewModel { SelectedInstance: { } instance, SelectedSnapshot: { } snapshot } viewModel)
         {
             return;
         }
         var versionRoot = viewModel.VersionRoot;
+        if (viewModel.SaveEditor?.IsDirty == true) { viewModel.ErrorMessage = viewModel.Loc["SaveBeforeGameSwitch"]; return; }
         var confirmed = await ShowConfirmationAsync(
             viewModel.Loc["ConfirmSnapshotRestoreTitle"],
             viewModel.Loc["ConfirmSnapshotRestoreMessage"],
@@ -622,13 +623,14 @@ public partial class MainWindow
         }
     }
 
-    private async void ConfirmDeleteSnapshot(object? sender, RoutedEventArgs eventArgs)
+    internal async void ConfirmDeleteSnapshot(object? sender, RoutedEventArgs eventArgs)
     {
         if (DataContext is not MainViewModel { SelectedInstance: { } instance, SelectedSnapshot: { } snapshot } viewModel)
         {
             return;
         }
         var versionRoot = viewModel.VersionRoot;
+        if (viewModel.SaveEditor?.IsDirty == true) { viewModel.ErrorMessage = viewModel.Loc["SaveBeforeGameSwitch"]; return; }
         var confirmed = await ShowConfirmationAsync(
             viewModel.Loc["ConfirmSnapshotDeleteTitle"],
             viewModel.Loc["ConfirmSnapshotDeleteMessage"],

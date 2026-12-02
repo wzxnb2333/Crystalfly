@@ -18,7 +18,7 @@ public sealed partial class ThunderstoreViewModel
     private IReadOnlyList<ThunderstoreInstalledDisplayItem>? installedDisplayItems;
     public IReadOnlyList<ThunderstoreInstalledDisplayItem> InstalledDisplayItems => installedDisplayItems ??= InstalledMods
         .Select(item => new ThunderstoreInstalledDisplayItem(item, DisplayName(item.FullName))
-        { IsSelected = selectedInstalled.Contains(item.FullName), SelectionChanged = selected => SetInstalledSelected(item.FullName, selected),
+        { PinActionLabel = Loc[item.Pinned ? "TsUnpin" : "TsPin"], IsSelected = selectedInstalled.Contains(item.FullName), SelectionChanged = selected => SetInstalledSelected(item.FullName, selected),
             IconUrl = (InstalledCatalogPackage(item)?.Versions.FirstOrDefault(version => version.VersionNumber == item.Version) ?? InstalledCatalogPackage(item)?.Latest)?.IconUrl ?? "",
             HasUpdate = HasInstalledUpdate(item), Status = InstalledNeedsAttention(item) ? loc["NeedsAttention"] : loc[item.Enabled ? "TsEnabled" : "TsDisabled"] }).ToArray();
     public ThunderstorePackageDisplayItem? SelectedDisplayPackage

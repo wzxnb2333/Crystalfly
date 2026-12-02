@@ -31,6 +31,11 @@ public sealed class GameDirectoryScannerTests : IDisposable
         Directory.CreateDirectory(Path.Combine(root, "incomplete"));
         var target = CreateGame(Path.Combine(root, "target"));
         Directory.CreateSymbolicLink(Path.Combine(root, "linked"), target);
+        var mixed = CreateGame(Path.Combine(root, "mixed"));
+        var silksong = Crystalfly.Core.Models.GameDefinition.Silksong;
+        Directory.CreateDirectory(Path.Combine(mixed, silksong.DataDirectoryName));
+        File.WriteAllText(Path.Combine(mixed, silksong.ExecutableName), "exe");
+        File.WriteAllText(Path.Combine(mixed, silksong.GlobalGameManagersPath), "data");
 
         var result = await new GameDirectoryScanner().ScanAsync(root);
 
@@ -38,6 +43,7 @@ public sealed class GameDirectoryScannerTests : IDisposable
         Assert.Contains(Path.Combine(root, "pending"), result.SkippedPaths, StringComparer.OrdinalIgnoreCase);
         Assert.Contains(Path.Combine(root, "incomplete"), result.SkippedPaths, StringComparer.OrdinalIgnoreCase);
         Assert.Contains(Path.Combine(root, "linked"), result.SkippedPaths, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(mixed, result.SkippedPaths, StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]

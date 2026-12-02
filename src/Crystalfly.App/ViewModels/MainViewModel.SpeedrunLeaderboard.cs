@@ -142,6 +142,7 @@ public partial class MainViewModel
 
     partial void OnCurrentPageChanged(string value)
     {
+        RefreshSaveGallery();
         if (value == "Versions") _ = Instances.RefreshStorageUsageAsync();
         if (value == "Speedrun" && IsSpeedrunActivityTab)
         {

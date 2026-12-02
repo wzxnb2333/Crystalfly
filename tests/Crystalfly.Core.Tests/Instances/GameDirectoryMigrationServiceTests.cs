@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Loaders;
 using Crystalfly.Core.Models;
@@ -71,6 +72,45 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
         Assert.True(Directory.Exists(destination));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Migrate_preserves_originals_when_either_side_changes_during_cross_volume_publication(bool changeSource)
+    {
+        var source = CreateGame(Path.Combine(root, "steamapps", "common", "game"));
+        var library = Directory.CreateDirectory(Path.Combine(root, "library")).FullName;
+        var destination = Path.Combine(library, "game");
+        var service = CreateService(false, move: (from, to) =>
+        {
+            Directory.Move(from, to);
+            if (to == destination) File.WriteAllText(Path.Combine(changeSource ? source : destination, "new-mod.cfg"), "latest");
+        });
+        var result = await service.MigrateAsync(source, destination);
+        Assert.False(result.SourceCleanupCompleted);
+        Assert.Equal("latest", File.ReadAllText(Path.Combine(changeSource ? source : destination, "new-mod.cfg")));
+        Assert.True(Directory.Exists(source));
+        Assert.True(File.Exists(Path.Combine(destination, "hollow_knight.exe")));
+    }
+
+    [Fact]
+    public async Task A_shared_instance_moved_to_another_library_can_be_modified_independently()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var library = Path.Combine(root, "source-library");
+        var source = CreateGame(Path.Combine(library, "base"));
+        await CreateManagedRecordAsync(source);
+        var relative = Path.Combine(GameDefinition.HollowKnight.DataDirectoryName, "sharedassets0.assets");
+        await File.WriteAllBytesAsync(Path.Combine(source, relative), new byte[2 * 1024 * 1024]);
+        var clone = await InstanceCloneService.CloneAsync(source, "practice", "practice");
+        Assert.True(clone.UsesSharedContent);
+        var destination = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "new-library")).FullName, "practice");
+        var result = await CreateService(true).MigrateAsync(clone.RootPath, destination);
+        Assert.True(result.SourceCleanupCompleted, result.SourceCleanupError);
+        Assert.False((await InstanceSidecar.LoadAsync(destination))!.UsesSharedContent);
+        await File.WriteAllTextAsync(Path.Combine(destination, relative), "new resource");
+        Assert.Equal(2 * 1024 * 1024, new FileInfo(Path.Combine(source, relative)).Length);
+    }
+
     [Fact]
     public async Task Migrate_rejects_conflicting_nested_and_reparse_paths()
     {
@@ -87,6 +127,15 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
         Directory.CreateSymbolicLink(link, linkTarget);
         await Assert.ThrowsAsync<IOException>(
             () => CreateService(true).MigrateAsync(source, Path.Combine(link, "source")));
+        var otherGame = CreateGame(Path.Combine(root, "another"));
+        await Assert.ThrowsAsync<ArgumentException>(() => CreateService(true).MigrateAsync(source, Path.Combine(otherGame, "game")));
+        var steam = Directory.CreateDirectory(Path.Combine(root, "another-library", "steamapps", "common")).FullName;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(true).MigrateAsync(source, Path.Combine(steam, "game")));
+        Directory.CreateSymbolicLink(Path.Combine(source, "linked-mods"), linkTarget);
+        foreach (var sameVolume in new[] { true, false })
+            await Assert.ThrowsAsync<IOException>(() => CreateService(sameVolume).MigrateAsync(source, Path.Combine(root, "destination")));
+        Assert.True(Directory.Exists(source));
+        Assert.False(Directory.Exists(Path.Combine(root, "destination")));
     }
 
     [Fact]
@@ -107,23 +156,28 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Migrate_preserves_managed_metadata_saves_and_snapshots(bool sameVolume)
+    [InlineData(true, GameId.HollowKnight)]
+    [InlineData(false, GameId.HollowKnight)]
+    [InlineData(true, GameId.Silksong)]
+    [InlineData(false, GameId.Silksong)]
+    public async Task Migrate_preserves_managed_metadata_saves_and_snapshots(bool sameVolume, GameId game)
     {
-        var source = CreateGame(Path.Combine(root, "source-versions", "game"));
-        var destination = Path.Combine(root, "target-versions", "game");
+        var source = CreateGame(Path.Combine(root, "源 游戏库", "game"), game);
+        var destination = Path.Combine(root, "目标 游戏库", "game");
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         var record = new InstanceRecord
         {
-            Id = "managed-id", Name = "Practice", RootPath = source, BuildId = "verified-build",
+            Id = "managed-id", Name = "Practice", GameId = game, RootPath = source, BuildId = "verified-build",
             LoaderId = "ModdingApi", CreatedAt = DateTimeOffset.UtcNow
         };
         await InstanceSidecar.SaveAsync(record);
-        var sourceState = Path.GetDirectoryName(InstanceSidecar.GetMetadataPath(source, record.Id))!;
-        Directory.CreateDirectory(Path.Combine(sourceState, "local-low"));
-        await File.WriteAllTextAsync(Path.Combine(sourceState, "local-low", "user1.dat"), "private save");
-        var snapshot = await CreateSnapshotService(Path.GetDirectoryName(source)!).CreateAsync(record.Id, "Before migration");
+        var paths = new CrystalflyPaths(root, false);
+        var sourceState = Path.Combine(paths.GetVersionDataRoot(Path.GetDirectoryName(source)!, game), "instances", record.Id);
+        var slot = game == GameId.Silksong ? "76561190000000001/user1.dat" : "user1.dat";
+        var current = Path.Combine(sourceState, "local-low", slot);
+        Directory.CreateDirectory(Path.GetDirectoryName(current)!);
+        await File.WriteAllTextAsync(current, "private save");
+        var snapshot = await CreateSnapshotService(Path.GetDirectoryName(source)!, game).CreateAsync(record.Id, "Before migration");
         var snapshotMetadata = Path.Combine(sourceState, "snapshots", snapshot.Id, "snapshot.json");
         File.Copy(snapshotMetadata, snapshotMetadata + ".bak");
 
@@ -131,14 +185,15 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
 
         Assert.True(result.SourceCleanupCompleted);
         Assert.Equal(record with { RootPath = destination }, await InstanceSidecar.LoadAsync(destination));
-        var targetState = Path.GetDirectoryName(InstanceSidecar.GetMetadataPath(destination, record.Id))!;
-        Assert.Equal("private save", await File.ReadAllTextAsync(Path.Combine(targetState, "local-low", "user1.dat")));
-        var snapshots = CreateSnapshotService(Path.GetDirectoryName(destination)!);
+        var targetState = Path.Combine(paths.GetVersionDataRoot(Path.GetDirectoryName(destination)!, game), "instances", record.Id);
+        var migratedSlot = Path.Combine(targetState, "local-low", slot);
+        Assert.Equal("private save", await File.ReadAllTextAsync(migratedSlot));
+        var snapshots = CreateSnapshotService(Path.GetDirectoryName(destination)!, game);
         Assert.Equal(snapshot.Id, Assert.Single(await snapshots.ListAsync(record.Id)).Id);
         await File.WriteAllTextAsync(Path.Combine(targetState, "snapshots", snapshot.Id, "snapshot.json"), "broken");
-        await File.WriteAllTextAsync(Path.Combine(targetState, "local-low", "user1.dat"), "changed");
+        await File.WriteAllTextAsync(migratedSlot, "changed");
         await snapshots.RestoreAsync(record.Id, snapshot.Id);
-        Assert.Equal("private save", await File.ReadAllTextAsync(Path.Combine(targetState, "local-low", "user1.dat")));
+        Assert.Equal("private save", await File.ReadAllTextAsync(migratedSlot));
         Assert.False(Directory.Exists(source));
         Assert.False(Directory.Exists(sourceState));
     }
@@ -328,8 +383,120 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
         Assert.Empty(migrated.BackupRoot);
     }
 
-    private static NamedSnapshotService CreateSnapshotService(string versionRoot) => new(
-        Path.Combine(versionRoot, ".crystalfly"), $"Crystalfly.Tests.{Guid.NewGuid():N}", new IdleProcessProbe());
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retry_after_interrupted_state_publication_only_reuses_unchanged_state(bool editPublishedState)
+    {
+        var source = CreateGame(Path.Combine(root, "old", "game"));
+        var library = Directory.CreateDirectory(Path.Combine(root, "new")).FullName;
+        var destination = Path.Combine(library, "game");
+        var record = await CreateManagedRecordAsync(source);
+        var targetState = Path.GetDirectoryName(InstanceSidecar.GetMetadataPath(destination, record.Id))!;
+        var interrupted = CreateService(true, move: (from, to) =>
+        {
+            if (to == destination || from == targetState) throw new IOException("interrupted before the game move and rollback");
+            Directory.Move(from, to);
+        });
+        await Assert.ThrowsAsync<IOException>(() => interrupted.MigrateAsync(source, destination));
+        Assert.True(Directory.Exists(targetState));
+        Assert.False(Directory.Exists(destination));
+        Assert.Equal(record, await InstanceSidecar.LoadAsync(source));
+        if (editPublishedState)
+        {
+            var added = Path.Combine(targetState, "manual-backup.dat");
+            await File.WriteAllTextAsync(added, "keep");
+            await Assert.ThrowsAsync<IOException>(() => CreateService(true).MigrateAsync(source, destination));
+            Assert.Equal("keep", await File.ReadAllTextAsync(added));
+            Assert.True(Directory.Exists(source));
+        }
+        else
+        {
+            var result = await CreateService(true).MigrateAsync(source, destination);
+            Assert.True(result.SourceCleanupCompleted);
+            Assert.Equal(record with { RootPath = destination }, await InstanceSidecar.LoadAsync(destination));
+        }
+    }
+
+    [Fact]
+    public async Task Locked_mod_and_cancellation_after_state_publication_are_retryable()
+    {
+        var source = CreateGame(Path.Combine(root, "old", "game"));
+        var destination = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "new")).FullName, "game");
+        var record = await CreateManagedRecordAsync(source);
+        var mod = Path.Combine(source, "mod.cfg");
+        await File.WriteAllTextAsync(mod, "settings");
+        using (var locked = new FileStream(mod, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            await Assert.ThrowsAnyAsync<IOException>(() => CreateService(false).MigrateAsync(source, destination));
+        Assert.False(Directory.Exists(destination));
+        var targetState = Path.GetDirectoryName(InstanceSidecar.GetMetadataPath(destination, record.Id))!;
+        using var cancellation = new CancellationTokenSource();
+        var service = CreateService(false, move: (from, to) =>
+        {
+            Directory.Move(from, to);
+            if (to == targetState) cancellation.Cancel();
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.MigrateAsync(source, destination, cancellation.Token));
+        Assert.False(Directory.Exists(targetState));
+        Assert.False(Directory.Exists(destination));
+        Assert.Equal("settings", await File.ReadAllTextAsync(mod));
+        Assert.True((await CreateService(false).MigrateAsync(source, destination)).SourceCleanupCompleted);
+        Assert.Equal("settings", await File.ReadAllTextAsync(Path.Combine(destination, "mod.cfg")));
+    }
+
+    [Fact]
+    public async Task Copied_marker_and_preexisting_Silksong_save_directory_cannot_take_over_another_instances_data()
+    {
+        var source = CreateGame(Path.Combine(root, "old", "game"), GameId.Silksong);
+        var destination = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "new")).FullName, "game");
+        var record = await CreateManagedRecordAsync(source, GameId.Silksong);
+        var copied = CreateGame(Path.Combine(root, "old", "copy"), GameId.Silksong);
+        File.Copy(InstanceSidecar.GetMarkerPath(source), InstanceSidecar.GetMarkerPath(copied));
+        await Assert.ThrowsAsync<InvalidDataException>(() => CreateService(true).MigrateAsync(copied, destination));
+        var targetState = Path.Combine(new CrystalflyPaths(root, false).GetVersionDataRoot(Path.GetDirectoryName(destination)!, GameId.Silksong),
+            "instances", record.Id, "local-low");
+        Directory.CreateDirectory(targetState);
+        var slot = Path.Combine(targetState, "user1.dat");
+        await File.WriteAllTextAsync(slot, "different playthrough");
+        await Assert.ThrowsAsync<IOException>(() => CreateService(false).MigrateAsync(source, destination));
+        Assert.Equal("different playthrough", await File.ReadAllTextAsync(slot));
+        Assert.Equal(record, await InstanceSidecar.LoadAsync(source));
+        Assert.False(Directory.Exists(destination));
+    }
+
+    [Fact]
+    public async Task Migrate_waits_for_an_existing_save_takeover_to_finish()
+    {
+        var source = CreateGame(Path.Combine(root, "old", "game"));
+        var destination = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "new")).FullName, "game");
+        await CreateManagedRecordAsync(source);
+        var takeoverFile = Path.Combine(root, "old", ".crystalfly", "local-low", "takeover.json");
+        var takeover = new LocalLowTakeoverRecord
+        {
+            State = TransactionState.Applying, SharedPath = Path.Combine(root, "shared"), BackupPath = Path.Combine(root, "backup"),
+            StagingPath = Path.Combine(root, "staging"), SharedSha256 = new string('0', 64)
+        };
+        await AtomicJsonStore.WriteAsync(takeoverFile, takeover);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(true).MigrateAsync(source, destination));
+        Assert.True(Directory.Exists(source));
+        Assert.False(Directory.Exists(destination));
+        await AtomicJsonStore.WriteAsync(takeoverFile, takeover with { State = TransactionState.Committed });
+        Assert.True((await CreateService(true).MigrateAsync(source, destination)).SourceCleanupCompleted);
+    }
+
+    private static async Task<InstanceRecord> CreateManagedRecordAsync(string path, GameId gameId = GameId.HollowKnight)
+    {
+        var record = new InstanceRecord
+        {
+            Id = "managed-id", Name = "Practice", RootPath = path, GameId = gameId, BuildId = "unknown", CreatedAt = DateTimeOffset.UtcNow
+        };
+        await InstanceSidecar.SaveAsync(record);
+        return record;
+    }
+
+    private static NamedSnapshotService CreateSnapshotService(string versionRoot, GameId game = GameId.HollowKnight) => new(
+        new CrystalflyPaths(versionRoot, false).GetVersionDataRoot(versionRoot, game),
+        $"Crystalfly.Tests.{Guid.NewGuid():N}", new IdleProcessProbe(), game);
 
     private static LoaderManager CreateLoaderManager(string gameRoot, string id) => new(
         gameRoot, Path.Combine(Path.GetDirectoryName(gameRoot)!, ".crystalfly", "transactions"),
@@ -350,11 +517,12 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
             move ?? Directory.Move,
             delete ?? (path => Directory.Delete(path, recursive: true)));
 
-    private static string CreateGame(string path)
+    private static string CreateGame(string path, GameId gameId = GameId.HollowKnight)
     {
-        Directory.CreateDirectory(Path.Combine(path, "hollow_knight_Data"));
-        File.WriteAllText(Path.Combine(path, "hollow_knight.exe"), "exe");
-        File.WriteAllText(Path.Combine(path, "hollow_knight_Data", "globalgamemanagers"), "data");
+        var game = GameDefinition.Get(gameId);
+        Directory.CreateDirectory(Path.Combine(path, game.DataDirectoryName));
+        File.WriteAllText(Path.Combine(path, game.ExecutableName), "exe");
+        File.WriteAllText(Path.Combine(path, game.GlobalGameManagersPath), "data");
         return Path.GetFullPath(path);
     }
 

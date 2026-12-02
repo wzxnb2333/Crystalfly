@@ -175,6 +175,76 @@ public sealed class LaunchLayoutAlignmentTests
         Assert.InRange(Math.Abs((Origin(community, parent!).Y - Bottom(instance, parent!)) - 12), 0, 1.5);
     }
 
+    [AvaloniaFact]
+    public async Task Long_instance_name_keeps_all_three_launch_actions_in_bounds_and_hittable()
+    {
+        await using var fixture = await Fixture.CreateAsync(900, 600, UiLanguage.SimplifiedChinese, false);
+        var model = fixture.Model;
+        var window = fixture.Window;
+        var original = model.SelectedInstance!;
+        var name = string.Concat(Enumerable.Repeat("练习实例", 48));
+        model.SelectedInstance = original with { Record = original.Record with { Name = name } };
+        model.IsLoadingInstanceDetails = false;
+        model.LaunchPreflight = new(true, true, true, true, []);
+        UiInteraction.Layout(window);
+        var buttons = Find<StackPanel>(window, "LaunchPrimaryActions").Children.OfType<Button>().ToArray();
+        Assert.Equal(3, buttons.Length);
+        foreach (var button in buttons)
+        {
+            var rect = UiInteraction.Bounds(button, window);
+            Assert.True(new Rect(window.ClientSize).Contains(rect), $"Action outside window: {rect}");
+            Assert.Equal(44, rect.Height);
+            Assert.Equal(buttons[0].Bounds.Width, rect.Width);
+            UiInteraction.Hit(window, button, rect.Center);
+        }
+        UiInteraction.Capture(window, "02-launch-long");
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Issue_details_respect_running_instance_even_with_warnings(bool running, bool warning)
+    {
+        var launches = 0;
+        await using var fixture = await Fixture.CreateAsync(900, 600, UiLanguage.SimplifiedChinese, false,
+            () => { launches++; return Task.CompletedTask; });
+        var model = fixture.Model;
+        var window = fixture.Window;
+        var issues = new List<LaunchPreflightIssue>();
+        if (warning) issues.Add(new() { Code = LaunchIssueCode.MissingDependency, Severity = LaunchIssueSeverity.Warning });
+        if (running) issues.Add(new() { Code = LaunchIssueCode.GameAlreadyRunning, Severity = LaunchIssueSeverity.Blocking });
+        model.LaunchPreflight = new(true, true, true, true, issues);
+        model.IsLoadingInstanceDetails = false;
+        UiInteraction.Layout(window);
+        UiInteraction.Click(window, Find<Button>(window, "LaunchIssuesButton"));
+        var dialog = Assert.Single(window.GetVisualDescendants().OfType<Crystalfly.App.Views.Dialogs.LaunchIssuesDialogView>());
+        var info = Assert.IsType<Crystalfly.App.ViewModels.Dialogs.LaunchIssuesDialogViewModel>(dialog.DataContext);
+        Assert.Equal(!running, info.CanForceLaunch);
+        if (running)
+        {
+            Assert.Contains(model.Loc["InstanceAlreadyRunning"], info.Title + " " + info.Message);
+            Assert.False(info.ShowDoNotRemind);
+        }
+        var actual = dialog.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && (b.Command == info.ForceLaunchCommand || b.Command == info.CancelCommand)).ToArray();
+        Assert.Equal(running ? 1 : 2, actual.Length);
+        if (running)
+        {
+            UiInteraction.Click(window, actual.Single(b => b.Command == info.CancelCommand));
+        }
+        else
+        {
+            var paths = (HashSet<string>)typeof(MainViewModel).GetField("runningInstancePaths", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(model)!;
+            paths.Add(model.SelectedInstance!.RootPath);
+            UiInteraction.Click(window, actual.Single(b => b.Command == info.ForceLaunchCommand));
+            await UiInteraction.UntilAsync(() => !window.GetVisualDescendants().Contains(dialog));
+            Assert.Null(model.ForceLaunchGameCommand.ExecutionTask);
+            await model.ForceLaunchGameCommand.ExecuteAsync(null);
+            Assert.Equal(model.Loc["InstanceAlreadyRunning"], model.ErrorMessage);
+        }
+        Assert.Equal(0, launches);
+    }
+
     private static T Find<T>(MainWindow window, string name) where T : Control => window.FindControl<T>(name)!;
     private static Point Origin(Control control, Visual relativeTo) => control.TranslatePoint(default, relativeTo)!.Value;
     private static double Right(Control control, Visual relativeTo) => Origin(control, relativeTo).X + control.Bounds.Width;
@@ -198,7 +268,7 @@ public sealed class LaunchLayoutAlignmentTests
         public MainViewModel Model { get; } = model;
         public MainWindow Window { get; } = window;
 
-        public static async Task<Fixture> CreateAsync(int width, int height, UiLanguage language, bool dark)
+        public static async Task<Fixture> CreateAsync(int width, int height, UiLanguage language, bool dark, Func<Task>? launch = null)
         {
             var root = Path.Combine(Path.GetTempPath(), "Crystalfly.LaunchAlignment", Guid.NewGuid().ToString("N"));
             await CrystalflySettingsStore.SaveAsync(Path.Combine(root, "settings.json"), new()
@@ -206,7 +276,7 @@ public sealed class LaunchLayoutAlignmentTests
                 OfflineMode = true, CheckForUpdates = false, OnboardingCompleted = false,
                 ErrorReportingEnabled = false, MotionPreference = UiMotionPreference.Off, Language = language
             });
-            var model = new MainViewModel(root);
+            var model = new MainViewModel(root, launchOverride: launch, sharedLocalLowPathOverride: Path.Combine(root, "saves"));
             await model.InitializeAsync();
             model.SelectedInstance = new InstanceItemViewModel(new InstanceRecord
             {

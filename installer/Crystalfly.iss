@@ -11,7 +11,7 @@
 AppId={{5B0B81C8-D29A-46E5-A731-B889F5C2BE34}
 AppName={#AppName}
 AppVersion={#AppVersion}
-DefaultDirName=D:\Program Files\{#AppName}
+DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 OutputDir=..\artifacts\installer
 OutputBaseFilename=Crystalfly-{#AppVersion}-win-x64-setup

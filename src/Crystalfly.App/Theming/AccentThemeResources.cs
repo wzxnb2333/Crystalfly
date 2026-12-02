@@ -18,8 +18,13 @@ internal sealed record AccentThemePalette(
 internal static class AccentThemeResources
 {
     private static readonly Color LightSurface = Color.Parse("#FFFFFF");
-    private static readonly Color DarkSurface = Color.Parse("#171A21");
-    private static readonly Color DarkBase = Color.Parse("#0F1115");
+    private static readonly Color DarkSurface = Color.Parse("#141821");
+    private static readonly Color DarkBase = Color.Parse("#0A0C11");
+
+    // Accent-coloured text (links, active navigation) sits on dark surfaces where the
+    // AA floor of 4.5:1 still reads dim, so the dark palette aims higher.
+    private const double LightAccentTextContrast = 4.5;
+    private const double DarkAccentTextContrast = 6.0;
 
     public static AccentThemePalette Build(string accentColor, bool dark)
     {
@@ -31,7 +36,7 @@ internal static class AccentThemeResources
             accent,
             Blend(accent, direction, 0.12),
             Blend(accent, dark ? DarkBase : Colors.White, dark ? 0.76 : 0.88),
-            EnsureContrast(accent, surface, direction),
+            EnsureContrast(accent, surface, direction, dark ? DarkAccentTextContrast : LightAccentTextContrast),
             ContrastRatio(Colors.Black, accent) >= ContrastRatio(Colors.White, accent)
                 ? Colors.Black
                 : Colors.White,
@@ -70,9 +75,9 @@ internal static class AccentThemeResources
         }
     }
 
-    private static Color EnsureContrast(Color color, Color background, Color direction)
+    private static Color EnsureContrast(Color color, Color background, Color direction, double target)
     {
-        if (ContrastRatio(color, background) >= 4.5)
+        if (ContrastRatio(color, background) >= target)
         {
             return color;
         }
@@ -80,7 +85,7 @@ internal static class AccentThemeResources
         for (var amount = 0.05; amount <= 1; amount += 0.05)
         {
             var candidate = Blend(color, direction, amount);
-            if (ContrastRatio(candidate, background) >= 4.5)
+            if (ContrastRatio(candidate, background) >= target)
             {
                 return candidate;
             }

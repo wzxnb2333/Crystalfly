@@ -10,7 +10,8 @@ public static class GameDirectoryIntegrityChecker
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootPath));
-        var game = GameDefinition.Get(gameId ?? GameDefinition.Detect(root)?.Id ?? GameId.HollowKnight);
+        var detected = GameDefinition.Detect(root, out var ambiguous);
+        var game = GameDefinition.Get(gameId ?? detected?.Id ?? GameId.HollowKnight);
         var requiredFiles = new[] { game.ExecutableName, game.GlobalGameManagersPath }
             .Concat(requiredRelativePaths ?? [])
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -36,6 +37,7 @@ public static class GameDirectoryIntegrityChecker
             {
                 RootPath = root,
                 DirectoryExists = true,
+                HasMultipleGames = ambiguous,
                 IsReparsePoint = isReparsePoint,
                 HasPendingDownload = File.Exists(Path.Combine(root, InstanceDirectory.PendingDownloadMarkerFileName)),
                 UnityPlayerExists = File.Exists(Path.Combine(root, "UnityPlayer.dll")),

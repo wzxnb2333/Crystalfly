@@ -44,6 +44,14 @@ public sealed partial class SaveEntryViewModel : ObservableObject
         SaveEntry.KindNull => "SaveTypeNull",
         _ => "SaveTypeUnknown"
     }];
+    public string CommonGlyph => Path switch
+    {
+        "playerData.health" or "playerData.maxHealth" => "♥",
+        "playerData.geo" => "◇",
+        "playerData.silk" or "playerData.MPCharge" => "◉",
+        "playerData.ShellShards" => "◈",
+        _ => "✧"
+    };
     public bool IsBoolean => Kind == SaveEntry.KindBoolean;
     public bool BooleanValue
     {
@@ -89,15 +97,26 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
     private readonly string? targetVersion;
     private readonly string? snapshotId;
     private string originalJson = string.Empty;
+    private string originalSha256 = string.Empty;
     private string currentSlot = string.Empty;
     private int slotLoadVersion;
+    private IReadOnlyList<string> profilePrefixes = [];
     private LocalizationViewModel localization;
 
     [ObservableProperty]
     public partial IReadOnlyList<SaveEntryViewModel> Entries { get; set; } = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayedEntries))]
     public partial IReadOnlyList<SaveEntryViewModel> VisibleEntries { get; set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayedEntries))]
+    [NotifyPropertyChangedFor(nameof(IsCommonView))]
+    public partial bool ShowAllFields { get; set; }
+    public IReadOnlyList<SaveEntryViewModel> CommonEntries { get; private set; } = [];
+    public bool IsCommonView => !ShowAllFields && CommonEntries.Count > 0 && string.IsNullOrWhiteSpace(SearchText);
+    public IReadOnlyList<SaveEntryViewModel> DisplayedEntries => IsCommonView ? CommonEntries : VisibleEntries;
 
     [ObservableProperty]
     public partial string SearchText { get; set; } = string.Empty;
@@ -107,11 +126,13 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSave))]
+    [NotifyPropertyChangedFor(nameof(CanImport))]
     public partial bool IsLoaded { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSave))]
     [NotifyPropertyChangedFor(nameof(CanImport))]
+    [NotifyPropertyChangedFor(nameof(ExportLabel))]
     public partial bool IsDirty { get; set; }
 
     [ObservableProperty]
@@ -123,25 +144,32 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSave))]
     public partial bool IsReadOnly { get; set; }
-    public string ReadOnlyReason => localization["SaveReadOnlyFormat"];
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReadOnlyReason))]
+    public partial bool IsUnreadable { get; private set; }
+    public string ReadOnlyReason => localization[IsUnreadable
+        ? snapshotId is null ? "SaveRecoverSlotHint" : "SaveRecoverSnapshotHint"
+        : "SaveReadOnlyFormat"];
+    public string ExportLabel => localization[IsDirty ? "SaveExportDraft" : "SaveExport"];
     public bool CanSave => IsLoaded && IsDirty && !IsReadOnly;
 
     public IReadOnlyList<string> ImportSlots => gameId == GameId.Silksong
-        ? Slots.Select(slot => slot.Replace('\\', '/').Contains('/') ? slot.Split('/')[0] + "/" : "")
+        ? profilePrefixes
             .Append("default/").Distinct(StringComparer.OrdinalIgnoreCase)
             .SelectMany(profile => Enumerable.Range(1, 4).Select(slot => $"{profile}user{slot}.dat")).ToArray()
         : ["user1.dat", "user2.dat", "user3.dat", "user4.dat"];
     [ObservableProperty] public partial string ImportSlot { get; set; } = "user1.dat";
-    public bool CanImport => snapshotId is null && !IsDirty;
+    public bool CanImport => IsLoaded && snapshotId is null && !IsDirty;
     public Task<bool> ImportNeedsWarningAsync(string path) => snapshotService.ImportNeedsVersionWarningAsync(path, targetVersion);
     public Task ImportFileAsync(string path, string slot) => RunCommandAsync(async () =>
     {
         if (!CanImport) throw new InvalidOperationException(localization["SaveBeforeGameSwitch"]);
         await snapshotService.ImportSaveAsync(instanceId, slot, path, targetVersion, acceptVersionRisk: true);
-        await InitializeAsync();
-        await SelectSlotAsync(slot);
+        await InitializeAsync(targetSlot: slot);
     }, default);
-    public Task ExportFileAsync(string path) => RunCommandAsync(() => snapshotService.ExportSaveAsync(instanceId, snapshotId, currentSlot, path), default);
+    public Task ExportFileAsync(string path) => RunCommandAsync(() => snapshotService.ExportSaveAsync(
+        instanceId, snapshotId, currentSlot, path,
+        editedJson: IsDirty ? SaveGameEditor.Rebuild(originalJson, Entries.Select(e => e.ToEntry()).ToArray()) : null), default);
 
     public event Action<Exception?>? OperationErrorChanged;
 
@@ -169,11 +197,18 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
             entry.RefreshLocalization(value);
         }
         OnPropertyChanged(nameof(ReadOnlyReason));
+        OnPropertyChanged(nameof(ExportLabel));
         RefreshVisibleEntries();
     }
 
     partial void OnEntriesChanged(IReadOnlyList<SaveEntryViewModel> value)
     {
+        CommonEntries = value.Where(e => e.Path is "playerData.health" or "playerData.maxHealth" or "playerData.geo"
+            || (gameId == GameId.Silksong ? e.Path is "playerData.silk" or "playerData.ShellShards"
+                : e.Path is "playerData.MPCharge" or "playerData.hasDash")).ToArray();
+        OnPropertyChanged(nameof(CommonEntries));
+        OnPropertyChanged(nameof(IsCommonView));
+        OnPropertyChanged(nameof(DisplayedEntries));
         foreach (var entry in value)
         {
             entry.RefreshLocalization(localization);
@@ -181,7 +216,11 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         RefreshVisibleEntries();
     }
 
-    partial void OnSearchTextChanged(string value) => RefreshVisibleEntries();
+    partial void OnSearchTextChanged(string value)
+    {
+        RefreshVisibleEntries();
+        OnPropertyChanged(nameof(IsCommonView));
+    }
 
     partial void OnIsLoadedChanged(bool value) => OnPropertyChanged(nameof(HasNoSearchResults));
 
@@ -196,32 +235,37 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasNoSearchResults));
     }
 
-    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    public async Task InitializeAsync(CancellationToken cancellationToken = default, string? targetSlot = null)
     {
         IsLoaded = false;
         var service = snapshotService;
         var instId = instanceId;
         var snapId = snapshotId;
-        var slots = await Task.Run(
-            () => service.ListSaveSlotsAsync(instId, snapId, cancellationToken).GetAwaiter().GetResult(),
+        var inventory = await Task.Run(
+            () => service.ListSaveInventory(instId, snapId, cancellationToken),
             cancellationToken);
+        profilePrefixes = inventory.Profiles;
         Slots.Clear();
-        foreach (var slot in slots)
+        foreach (var slot in inventory.Slots)
         {
             Slots.Add(slot);
         }
         OnPropertyChanged(nameof(ImportSlots));
         if (!ImportSlots.Contains(ImportSlot)) ImportSlot = ImportSlots[0];
 
-        if (Slots.Count > 0)
+        var initialSlot = targetSlot ?? Slots.FirstOrDefault();
+        if (initialSlot is not null && Slots.Contains(initialSlot))
         {
-            SelectedSlot = Slots[0];
-            await LoadSlotAsync(Slots[0], cancellationToken);
+            SelectedSlot = initialSlot;
+            await LoadSlotAsync(initialSlot, cancellationToken, allowRecovery: targetSlot is not null);
             return;
         }
 
+        if (targetSlot is not null && ImportSlots.Contains(targetSlot)) ImportSlot = targetSlot;
         SelectedSlot = null;
         currentSlot = string.Empty;
+        originalSha256 = originalJson = string.Empty;
+        IsUnreadable = IsReadOnly = false;
         Entries = [];
         IsDirty = false;
         IsLoaded = true;
@@ -251,10 +295,11 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
             var version = slotLoadVersion;
             var entries = Entries.Select(entry => entry.ToEntry()).ToArray();
             var json = SaveGameEditor.Rebuild(originalJson, entries);
-            await snapshotService.UpdateSaveAsync(instanceId, snapshotId, currentSlot, json, cancellationToken);
+            var savedHash = await snapshotService.UpdateSaveAsync(instanceId, snapshotId, currentSlot, json, cancellationToken, originalSha256);
             if (version == slotLoadVersion)
             {
                 originalJson = json;
+                originalSha256 = savedHash;
                 IsDirty = !Entries.Select(entry => entry.ToEntry()).SequenceEqual(entries);
             }
         }, cancellationToken);
@@ -291,7 +336,7 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         }
     }
 
-    private async Task LoadSlotAsync(string slot, CancellationToken cancellationToken)
+    private async Task LoadSlotAsync(string slot, CancellationToken cancellationToken, bool allowRecovery = false)
     {
         var version = ++slotLoadVersion;
         IsLoaded = false;
@@ -300,31 +345,26 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         var snapId = snapshotId;
         try
         {
-            var (json, viewModels, canEdit) = await Task.Run(() =>
+            var (source, viewModels) = await Task.Run(async () =>
             {
-                var decrypted = service.DecryptSaveAsync(instId, snapId, slot, cancellationToken)
-                    .GetAwaiter().GetResult();
-                var flattened = SaveGameEditor.Flatten(decrypted);
-                var vms = new SaveEntryViewModel[flattened.Count];
-                for (var i = 0; i < flattened.Count; i++)
-                {
-                    vms[i] = new SaveEntryViewModel(flattened[i], gameId);
-                }
-
-                var editable = service.CanEditSaveAsync(instId, snapId, slot, cancellationToken).GetAwaiter().GetResult();
-                return (decrypted, vms, editable);
+                var data = await service.ReadSaveForEditingAsync(instId, snapId, slot, cancellationToken, requirePlayerData: allowRecovery);
+                return (data, data.Entries.Select(entry => new SaveEntryViewModel(entry, gameId)).ToArray());
             }, cancellationToken);
             if (version != slotLoadVersion)
             {
                 return;
             }
+            if (IsDirty && currentSlot.Length > 0 && !string.Equals(currentSlot, slot, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(localization["SaveBeforeGameSwitch"]);
             foreach (var vm in Entries)
             {
                 vm.PropertyChanged -= OnEntryPropertyChanged;
             }
-            IsReadOnly = !canEdit;
+            IsUnreadable = false;
+            IsReadOnly = !source.CanEdit;
             currentSlot = slot;
-            originalJson = json;
+            originalJson = source.Json;
+            originalSha256 = source.Sha256;
             foreach (var vm in viewModels)
             {
                 vm.PropertyChanged += OnEntryPropertyChanged;
@@ -334,18 +374,17 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
             ImportSlot = slot;
             IsDirty = false;
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or FormatException or System.Text.Json.JsonException
-            or System.Security.Cryptography.CryptographicException or System.Text.DecoderFallbackException)
+        catch (Exception error) when ((allowRecovery || currentSlot.Length == 0) && version == slotLoadVersion && !IsDirty
+            && error is not (FileNotFoundException or DirectoryNotFoundException)
+            && error is IOException or UnauthorizedAccessException or InvalidDataException or FormatException or System.Text.Json.JsonException
+                or System.Security.Cryptography.CryptographicException or System.Text.DecoderFallbackException)
         {
-            if (version == slotLoadVersion && string.IsNullOrEmpty(currentSlot))
-            {
-                currentSlot = slot;
-                SelectedSlot = slot;
-                Entries = [];
-                IsReadOnly = true;
-                IsDirty = false;
-            }
-            throw;
+            foreach (var entry in Entries) entry.PropertyChanged -= OnEntryPropertyChanged;
+            currentSlot = ImportSlot = slot;
+            originalJson = originalSha256 = string.Empty;
+            Entries = [];
+            IsUnreadable = IsReadOnly = true;
+            if (!allowRecovery) throw;
         }
         finally
         {

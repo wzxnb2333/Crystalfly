@@ -177,7 +177,7 @@ public sealed class MultiGameFeatureTests : IDisposable
     [Theory]
     [InlineData("playerData.geo", "念珠")]
     [InlineData("playerData.silk", "当前丝线")]
-    [InlineData("playerData.ShellShards", "贝壳碎片")]
+    [InlineData("playerData.ShellShards", "甲壳碎片")]
     [InlineData("playerData.gotCharm_1", "playerData.gotCharm_1")]
     [InlineData("modData.silk", "modData.silk")]
     public void Silksong_fields_use_their_own_dictionary_and_keep_raw_names_in_English(string path, string label)

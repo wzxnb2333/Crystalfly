@@ -1,3 +1,4 @@
+using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Serialization;
 
@@ -31,6 +32,36 @@ public sealed class LocalLowIsolationService
     public string SharedLocalLowPath => sharedPath;
 
     public string StorageRoot => storagePath;
+
+    internal static async Task<bool> HasPendingSaveOperationAsync(
+        string storageRoot, string instanceId, CancellationToken cancellationToken)
+    {
+        var localLow = Path.Combine(storageRoot, "local-low");
+        var takeover = Path.Combine(localLow, TakeoverFileName);
+        if (HasJournal(takeover) && (await AtomicJsonStore.ReadAsync<LocalLowTakeoverRecord>(takeover, cancellationToken))
+            .State is not (TransactionState.Committed or TransactionState.RolledBack)) return true;
+
+        var sessions = Path.Combine(localLow, "transactions");
+        InstanceDirectory.RejectReparseAncestors(sessions);
+        if (!Directory.Exists(sessions)) return false;
+        foreach (var directory in Directory.EnumerateDirectories(sessions))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var path = Path.Combine(directory, JournalFileName);
+            if (!HasJournal(path)) continue;
+            var journal = await AtomicJsonStore.ReadAsync<LocalLowSessionJournal>(path, cancellationToken);
+            if (journal.InstanceId == instanceId && journal.State is not (TransactionState.Committed or TransactionState.RolledBack))
+                return true;
+        }
+        return false;
+
+        static bool HasJournal(string path)
+        {
+            InstanceDirectory.RejectReparseAncestors(path);
+            InstanceDirectory.RejectReparseAncestors(path + ".bak");
+            return File.Exists(path) || File.Exists(path + ".bak");
+        }
+    }
 
     public string GetInstanceLocalLowPath(string instanceId)
     {

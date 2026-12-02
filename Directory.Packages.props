@@ -3,6 +3,8 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
+    <PackageVersion Include="AssetsTools.NET.Texture" Version="3.0.2" />
+    <PackageVersion Include="AssetsTools.NET" Version="3.0.5" />
     <PackageVersion Include="Sentry" Version="6.11.1" />
     <PackageVersion Include="Avalonia" Version="12.1.0" />
     <PackageVersion Include="Avalonia.Desktop" Version="12.1.0" />

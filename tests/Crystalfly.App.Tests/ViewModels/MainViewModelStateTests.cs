@@ -1573,8 +1573,10 @@ public sealed class MainViewModelStateTests : IDisposable
         Assert.Equal("debugmod-test", id);
     }
 
-    [Fact]
-    public async Task Adopted_external_mod_prompts_when_multiple_catalog_candidates_match()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Adopted_external_mod_prompts_when_multiple_catalog_candidates_match(bool match)
     {
         using var test = new TestDirectory();
         var instanceRoot = test.CreateDirectory("versions", "1578");
@@ -1596,16 +1598,16 @@ public sealed class MainViewModelStateTests : IDisposable
         viewModel.CatalogMatchPrompt = (candidates, _) =>
         {
             prompted = true;
-            return Task.FromResult(candidates.FirstOrDefault(candidate => candidate.Id == "debugmod-test"));
+            return Task.FromResult(match ? candidates.First(candidate => candidate.Id == "debugmod-test") : null);
         };
 
         await InvokeLoadInstanceDetailsAsync(viewModel, record, 1);
-        await WaitUntilAsync(async () =>
-            (await LoadedReceiptIdsAsync(versionRoot, record)).SingleOrDefault() == "debugmod-test");
-
+        await GetPrivateAssignableField<Task>(viewModel, "externalContentAdoptionTask").WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(prompted);
-        string id = (await LoadedReceiptIdsAsync(versionRoot, record)).Single();
-        Assert.Equal("debugmod-test", id);
+        string id = Assert.Single(await LoadedReceiptIdsAsync(versionRoot, record));
+        if (match) Assert.Equal("debugmod-test", id);
+        else Assert.DoesNotContain(id, catalog.Mods.Select(mod => mod.Id));
+        Assert.Equal("debug", await File.ReadAllTextAsync(Path.Combine(modsRoot, "DebugMod.dll")));
     }
 
     [Fact]

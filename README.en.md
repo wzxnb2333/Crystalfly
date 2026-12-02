@@ -53,7 +53,7 @@ Choose a Windows x64 package from [Releases](https://github.com/wzxnb2333/Crysta
 
 | Package | Best for | How to use |
 | :--- | :--- | :--- |
-| `Crystalfly-<version>-win-x64-setup.exe` | A fixed installation | Run the installer; defaults to `D:\Program Files\Crystalfly` and requires administrator privileges |
+| `Crystalfly-<version>-win-x64-setup.exe` | A fixed installation | Run the installer with administrator privileges. It defaults to Crystalfly under the system Program Files directory |
 | `Crystalfly-<version>-win-x64-portable.zip` | A location of your choice | Extract fully into a writable folder, run `Crystalfly.App.exe`, and keep `portable.flag` |
 
 Release packages include the .NET runtime; no SDK is required. Steam downloads require an account that owns the selected game. Existing game installations can also be imported.

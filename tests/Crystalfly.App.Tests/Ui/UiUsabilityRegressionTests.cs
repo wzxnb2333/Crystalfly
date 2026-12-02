@@ -132,6 +132,66 @@ public sealed class UiUsabilityRegressionTests
         finally { Close(window); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Rename_enter_acts_on_the_focused_control(int tabs)
+    {
+        var window = new MainWindow { Width = 900, Height = 600 };
+        window.Show();
+        try
+        {
+            var vm = new TextInputDialogViewModel("修改实例名", "", "练习 A", "实例名称", "确认", "取消");
+            int submissions = 0;
+            vm.RequestClose += (_, value) => { if (value is string) submissions++; };
+            var result = OverlayDialog.ShowCustomAsync<TextInputDialogView, TextInputDialogViewModel, string?>(
+                vm, MainWindow.OverlayHostId, new OverlayDialogOptions { TopLevelHashCode = window.GetHashCode() });
+            UiInteraction.Layout(window);
+            var dialog = Assert.Single(window.GetVisualDescendants().OfType<TextInputDialogView>());
+            var input = Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>());
+            Assert.True(input.Focus());
+            input.Text = " ";
+            UiInteraction.Key(window, Key.Enter, PhysicalKey.Enter);
+            Assert.False(result.IsCompleted);
+            input.Text = "练习 B";
+            for (int i = 0; i < tabs; i++) UiInteraction.Key(window, Key.Tab, PhysicalKey.Tab);
+            if (tabs == 0) Assert.Same(input, window.FocusManager!.GetFocusedElement());
+            else Assert.Equal(tabs == 1 ? "取消" : "确认", Assert.IsType<Button>(window.FocusManager!.GetFocusedElement()).Content);
+            UiInteraction.Key(window, Key.Enter, PhysicalKey.Enter);
+            Assert.Equal(tabs == 1 ? null : "练习 B", await result.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.Equal(tabs == 1 ? 0 : 1, submissions);
+        }
+        finally { Close(window); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Catalog_match_selects_the_visible_unique_id_or_cancels(bool confirm)
+    {
+        var choices = new[] { "debugmod-test", "debugmod-alt" }.Select(id => new Crystalfly.Core.Models.ModManifest
+        { Name = "DebugMod", Id = id, Version = "1.5.78", LoaderId = "api", DownloadUrl = "", Sha256 = "" }).ToArray();
+        var model = new ModCatalogMatchDialogViewModel("匹配", "", choices, "确认", "取消");
+        var window = new MainWindow { Width = 900, Height = 600 };
+        window.Show();
+        try
+        {
+            var result = OverlayDialog.ShowCustomAsync<ModCatalogMatchDialogView, ModCatalogMatchDialogViewModel, Crystalfly.Core.Models.ModManifest?>(
+                model, MainWindow.OverlayHostId, new OverlayDialogOptions { TopLevelHashCode = window.GetHashCode() });
+            UiInteraction.Layout(window);
+            var view = Assert.Single(window.GetVisualDescendants().OfType<ModCatalogMatchDialogView>());
+            var second = Assert.Single(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "debugmod-alt" && t.IsEffectivelyVisible);
+            var row = second.GetVisualAncestors().OfType<ListBoxItem>().First();
+            Assert.Equal("debugmod-alt", AutomationProperties.GetName(row));
+            UiInteraction.Click(window, row, UiInteraction.Bounds(second, window).Center);
+            Assert.Same(choices[1], model.SelectedCandidate);
+            UiInteraction.Click(window, view.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, confirm ? "确认" : "取消")));
+            Assert.Equal(confirm ? choices[1] : null, await result);
+        }
+        finally { Close(window); }
+    }
+
     private static void Close(MainWindow window)
     {
         foreach (var dialog in window.GetVisualDescendants().OfType<CustomDialogControl>().ToArray()) dialog.Close();
@@ -146,7 +206,7 @@ public sealed class UiUsabilityRegressionTests
     {
         var root = Path.Combine(Path.GetTempPath(), "crystalfly-ui", Guid.NewGuid().ToString("N"));
         var vm = new MainViewModel(root);
-        vm.Loc.Apply(language);
+        vm.SelectedLanguage = new(language, language.ToString());
         vm.SpeedrunCommunityLinks.Load([new() { Id = "custom", Name = "Original", Url = "https://example.com/old" }]);
         var window = new MainWindow { Width = 900, Height = 600 };
         window.Show();

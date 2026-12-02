@@ -183,7 +183,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         string? sharedLocalLowPathOverride = null,
         Func<ProcessStartInfo, Process?>? startGameProcessOverride = null,
         Crystalfly.Core.Diagnostics.IErrorReporter? errorReporterOverride = null,
-        Action<string>? openLiveSplitOverride = null)
+        Action<string>? openLiveSplitOverride = null,
+        bool? discoverDirectoriesOnStartup = null)
     {
         openLiveSplitFile = openLiveSplitOverride ?? (path =>
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose());
@@ -205,7 +206,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         this.applicationUpdateCheckOverride = applicationUpdateCheckOverride;
         this.protocolRegistrationService = protocolRegistrationService
             ?? new WindowsProtocolRegistrationService();
-        autoRequestGameDirectoryDiscovery = applicationDataRoot is null;
+        autoRequestGameDirectoryDiscovery = discoverDirectoriesOnStartup ?? (applicationDataRoot is null);
         paths = applicationDataRoot is null
             ? CrystalflyPaths.Resolve(
                 AppContext.BaseDirectory,
@@ -827,6 +828,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(CanLaunch))]
     [NotifyPropertyChangedFor(nameof(CanAttemptLaunch))]
     [NotifyPropertyChangedFor(nameof(IsRuntimePatchesConfigurationEditable))]
+    [NotifyPropertyChangedFor(nameof(CanCreateMenuSnapshot))]
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
@@ -911,6 +913,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(CanLaunch))]
     [NotifyPropertyChangedFor(nameof(CanAttemptLaunch))]
     [NotifyPropertyChangedFor(nameof(IsRuntimePatchesConfigurationEditable))]
+    [NotifyPropertyChangedFor(nameof(CanCreateMenuSnapshot))]
     public partial bool IsGameRunning { get; set; }
 
     [ObservableProperty]
@@ -1056,6 +1059,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     public partial int? SelectedLoadNormaliserSeconds { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCreateMenuSnapshot))]
     public partial string SnapshotName { get; set; } = string.Empty;
 
     [ObservableProperty]
@@ -1105,6 +1109,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(OnboardingProgressText))]
     [NotifyPropertyChangedFor(nameof(HasOnboardingAction))]
     [NotifyPropertyChangedFor(nameof(OnboardingNextActionText))]
+    [NotifyPropertyChangedFor(nameof(CanCreateMenuSnapshot))]
     public partial InstanceItemViewModel? SelectedInstance { get; set; }
 
     public bool SupportsAccessibility =>
@@ -1622,6 +1627,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private void SelectPage(string? page)
     {
+        if (page != CurrentPage && BlockLeavingDirtySaveMenu()) return;
         if (CanNavigate && !string.IsNullOrWhiteSpace(page))
         {
             CurrentPage = page;
@@ -1631,6 +1637,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private void SelectManageTab(string? tab)
     {
+        if (tab != CurrentManageTab && BlockLeavingDirtySaveMenu()) return;
         if (CanNavigate && !string.IsNullOrWhiteSpace(tab))
         {
             CurrentManageTab = tab;
@@ -3184,12 +3191,16 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     }
 
     [RelayCommand]
-    private async Task EditSaveAsync(string? snapshotId)
+    private Task EditSaveAsync(string? snapshotId) => OpenSaveEditorAsync(snapshotId, null);
+
+    private async Task<SaveEditorViewModel?> OpenSaveEditorAsync(string? snapshotId, string? slot)
     {
         var selected = SelectedInstance;
-        if (selected is null || IsGameRunning)
+        if (SaveEditor?.IsDirty == true) { ErrorMessage = Loc["SaveBeforeGameSwitch"]; return null; }
+        var root = VersionRoot;
+        if (selected is null || IsGameRunning || string.IsNullOrWhiteSpace(root))
         {
-            return;
+            return null;
         }
 
         string? targetSnapshotId;
@@ -3208,7 +3219,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         }
 
         var editor = new SaveEditorViewModel(
-            CreateSnapshotService(),
+            CreateSnapshotService(root),
             selected.Id,
             targetSnapshotId,
             sourceLabel,
@@ -3224,8 +3235,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         SaveEditor = editor;
         try
         {
-            await editor.InitializeAsync(lifetimeCancellation.Token);
-            if (SelectedInstance?.Id != selected.Id || IsGameRunning)
+            await editor.InitializeAsync(lifetimeCancellation.Token, slot);
+            if (SelectedInstance?.Record != selected.Record || VersionRoot != root || IsGameRunning)
             {
                 if (ReferenceEquals(SaveEditor, editor))
                 {
@@ -3244,7 +3255,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             exception is IOException
                 or InvalidDataException
                 or UnauthorizedAccessException
-                or CryptographicException)
+                or CryptographicException or JsonException or FormatException)
         {
             errorReporter.Capture(exception, Crystalfly.Core.Diagnostics.ErrorOperation.SaveRead);
             if (ReferenceEquals(SaveEditor, editor))
@@ -3253,6 +3264,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 ErrorMessage = Loc.ErrorMessageFor(exception);
             }
         }
+        return ReferenceEquals(SaveEditor, editor) ? editor : null;
     }
 
     [RelayCommand]
@@ -3260,6 +3272,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         if (SaveEditor?.IsDirty == true) { ErrorMessage = Loc["SaveBeforeGameSwitch"]; return; }
         SaveEditor = null;
+        RefreshSaveGallery(force: true);
     }
 
     [RelayCommand]
@@ -3423,6 +3436,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         }
     }
 
+    [RelayCommand] private void ClearInstanceSearch() => SearchText = string.Empty;
+
     partial void OnSearchTextChanged(string value) => Instances.ApplyInstanceFilter();
 
     partial void OnMarketSearchTextChanged(string value) => ApplyMarketFilters();
@@ -3442,6 +3457,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         diagnostics?.Configure(settings.ErrorReportingEnabled, value, diagnosticSettingsLoaded);
         networkPolicy.SetOffline(value);
+        thunderstore?.RefreshInstallAction();
         if (value)
         {
             Volatile.Read(ref steamSignInCancellation)?.Cancel();
@@ -3522,14 +3538,15 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         previousLoadCancellation?.Cancel();
         previousLoadCancellation?.Dispose();
         GameConfig = null;
-        SaveEditor = null;
+        if (oldValue?.Record != value?.Record || SaveEditor?.IsDirty != true) SaveEditor = null;
         IsLoadingInstanceDetails = value is not null;
         AvailableLoaders.Clear();
         SelectedLoader = null;
         ModManagement.ClearAvailableMods();
         ModManagement.ClearInstalledMods();
         Snapshots.Clear();
-        SelectedSnapshot = null;
+        if (SaveEditor?.IsDirty != true) SelectedSnapshot = null;
+        RefreshSaveGallery(force: true);
         lock (presetCollectionGate)
         {
             ModPresets.Clear();
@@ -3850,6 +3867,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     partial void OnCurrentManageTabChanged(string value)
     {
         NotifyGameSurfacesChanged();
+        RefreshSaveGallery();
         if (IsSilksong && value is "Mods" or "Loader" or "Presets") _ = Thunderstore.EnsureLoadedAsync();
         if (value == "Config")
         {
@@ -4109,6 +4127,11 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Instances.RefreshGameDirectoryLabels();
         DownloadCenter.ApplyLanguage(Loc);
         SaveEditor?.RefreshLocalization(Loc);
+        SaveGallery?.RefreshLanguage();
+        OnPropertyChanged(nameof(SaveSourceName));
+        OnPropertyChanged(nameof(SaveSourceTime));
+        OnPropertyChanged(nameof(SaveEditorTitle));
+        OnPropertyChanged(nameof(SaveEditorSlotLabel));
         thunderstore?.RefreshLocalization();
         if (DownloadCenter.DownloadQueueGroups.Count > 0)
         {
@@ -5830,6 +5853,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             settingsSavesClosed = true;
         }
         lifetimeCancellation.Cancel();
+        var pendingSavePreview = SaveGallery?.Loading;
+        SaveGallery?.Dispose();
+        if (pendingSavePreview is not null) await pendingSavePreview;
         var pendingExternalProtocolCommand = protocolService.PendingExecution;
         var detailsCancellation = Interlocked.Exchange(ref detailsLoadCancellation, null);
         detailsCancellation?.Cancel();

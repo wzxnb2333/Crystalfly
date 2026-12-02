@@ -1,10 +1,14 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
+using Crystalfly.App.ViewModels.Dialogs;
 using Crystalfly.App.Views;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Saves;
@@ -15,6 +19,84 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed class SaveEditorRenderingTests
 {
+    [AvaloniaTheory]
+    [InlineData(false, "Save")]
+    [InlineData(false, "SaveDiscard")]
+    [InlineData(false, "Conflict")]
+    [InlineData(true, "Conflict")]
+    [InlineData(true, "SaveDiscard")]
+    public async Task Closing_dirty_save_waits_for_choice_and_stays_open_on_conflict(bool update, string choice)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "crystalfly-close-save", Guid.NewGuid().ToString("N"));
+        var live = Directory.CreateDirectory(Path.Combine(root, "instances/instance/local-low")).FullName;
+        var file = Path.Combine(live, "user1.dat");
+        await SaveFileCodec.EncryptAsync(file, """{"geo":10}""");
+        var model = new MainViewModel(root);
+        var editor = new SaveEditorViewModel(new NamedSnapshotService(root, $"Crystalfly.Close.{Guid.NewGuid():N}"), "instance", null, "Practice");
+        var window = new MainWindow();
+        window.Show();
+        window.DataContext = model;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        try
+        {
+            await editor.InitializeAsync();
+            model.SaveEditor = editor;
+            Assert.Single(editor.Entries).Value = "20";
+            window.Close();
+            window.Close();
+            await WaitForAsync(() => Dialogs().Length > 0);
+            Assert.Single(Dialogs());
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            await WaitForAsync(() => Dialogs().Length == 0 && window.IsExternalCommandReady);
+            Assert.True(window.IsVisible && editor.IsDirty);
+            if (choice == "Conflict") await SaveFileCodec.EncryptAsync(file, """{"geo":99}""");
+            var updaterStarted = false;
+            var updateTask = update ? window.StartApplicationUpdateAsync(model, _ =>
+            {
+                updaterStarted = true;
+                return Task.FromResult(true);
+            }) : null;
+            if (!update) window.Close();
+            await WaitForAsync(() => Dialogs().Length > 0);
+            var prompt = Assert.Single(Dialogs());
+            var button = prompt.GetVisualDescendants().OfType<Button>().Single(b =>
+                AutomationProperties.GetName(b) == model.Loc[choice == "Conflict" ? "Save" : choice]);
+            button.Command!.Execute(button.CommandParameter);
+            if (updateTask is not null) Assert.Equal(choice != "Conflict", await updateTask.WaitAsync(timeout.Token));
+            if (choice == "Conflict")
+            {
+                await WaitForAsync(() => window.IsExternalCommandReady);
+                Assert.True(window.IsVisible && editor.IsDirty);
+                Assert.Equal("""{"geo":99}""", await SaveFileCodec.DecryptAsync(file));
+            }
+            else
+            {
+                await WaitForAsync(() => !window.IsVisible);
+                Assert.Equal(choice == "Save" ? """{"geo":20}""" : """{"geo":10}""", await SaveFileCodec.DecryptAsync(file));
+            }
+            Assert.Equal(update && choice != "Conflict", updaterStarted);
+        }
+        finally
+        {
+            model.SaveEditor = null;
+            if (window.IsVisible) window.Close();
+            await model.DisposeAsync();
+            Directory.Delete(root, true);
+        }
+
+        CustomDialogControl[] Dialogs() => window.GetVisualDescendants().OfType<CustomDialogControl>()
+            .Where(d => d.DataContext is ConfirmationDialogViewModel { HasAlternate: true }).ToArray();
+        async Task WaitForAsync(Func<bool> condition)
+        {
+            while (!condition())
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+    }
+
     [AvaloniaFact]
     public async Task Save_fields_show_chinese_labels_and_switch_language_without_reloading_values()
     {
@@ -64,7 +146,7 @@ public sealed class SaveEditorRenderingTests
             viewModel.Settings.SelectedLanguage = new(UiLanguage.SimplifiedChinese, "简体中文");
             viewModel.Loc.Apply(UiLanguage.SimplifiedChinese);
             Dispatcher.UIThread.RunJobs();
-            var search = Assert.IsType<TextBox>(window.FindControl<TextBox>("SaveFieldSearchBox"));
+            var search = window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "SaveFieldSearchBox");
             search.Text = "吉欧";
             Dispatcher.UIThread.RunJobs();
             Assert.Same(geo, Assert.Single(editor.VisibleEntries));

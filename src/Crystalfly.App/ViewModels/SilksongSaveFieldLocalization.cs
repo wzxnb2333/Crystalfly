@@ -12,7 +12,7 @@ internal static class SilksongSaveFieldLocalization
             ["healthBlue"] = new("蓝色生命", "额外蓝色生命值。"),
             ["heartPieces"] = new("面具碎片进度", "已收集的面具碎片计数。"),
             ["geo"] = new("念珠", "当前持有的念珠数量；丝之歌中的 geo 不表示本体的吉欧。"),
-            ["ShellShards"] = new("贝壳碎片", "当前工具材料数量。"),
+            ["ShellShards"] = new("甲壳碎片", "当前工具材料数量。"),
             ["silk"] = new("当前丝线", "当前可用丝线量。"),
             ["silkMax"] = new("丝线上限", "丝线容量。"),
             ["silkRegenMax"] = new("丝线恢复上限", "游戏记录的丝线恢复上限。"),

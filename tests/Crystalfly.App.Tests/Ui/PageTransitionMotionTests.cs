@@ -60,7 +60,8 @@ public sealed class PageTransitionMotionTests : IDisposable
                 Assert.NotNull(transform.Transitions);
                 var transition = Assert.IsType<Avalonia.Animation.DoubleTransition>(Assert.Single(transform.Transitions));
                 Assert.Equal(TranslateTransform.XProperty, transition.Property);
-                Assert.Equal(TimeSpan.FromMilliseconds(280), transition.Duration);
+                Assert.Equal(TimeSpan.FromMilliseconds(340), transition.Duration);
+                Assert.IsType<SmoothDecelerateEasing>(transition.Easing);
                 Assert.False(indicator.IsHitTestVisible);
             }
             foreach (var preference in new[] { Crystalfly.Core.Configuration.UiMotionPreference.Reduced, Crystalfly.Core.Configuration.UiMotionPreference.Off })
@@ -127,6 +128,7 @@ public sealed class PageTransitionMotionTests : IDisposable
             {
                 var transform = Assert.IsType<TranslateTransform>(FindTranslate(downloads.RenderTransform));
                 Assert.InRange(transform.Y, 11.5d, 12.5d);
+                Assert.InRange(downloads.Opacity, 0.3d, 0.4d);
             }
             else
             {
@@ -587,7 +589,7 @@ public sealed class PageTransitionMotionTests : IDisposable
             host.Children.Add(row);
             Dispatcher.UIThread.RunJobs();
             Assert.Contains(row, entranceAnimationTargets(coordinator));
-            Assert.IsType<ScaleTransform>(button.RenderTransform);
+            Assert.IsType<ScaleTransform>(button.Presenter!.RenderTransform);
             host.Children.Remove(row);
             Dispatcher.UIThread.RunJobs();
             Assert.DoesNotContain(row, entranceAnimationTargets(coordinator));
@@ -614,6 +616,39 @@ public sealed class PageTransitionMotionTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Press_feedback_keeps_button_edges_clickable_and_release_outside_cancels()
+    {
+        var button = new Button { Classes = { "cfp-secondary" }, Width = 150, Height = 40, Content = "操作" };
+        var (window, coordinator) = CreateMotionWindow(button, true, false);
+        try
+        {
+            UiInteraction.Layout(window);
+            var bounds = UiInteraction.Bounds(button, window);
+            var edge = new Point(bounds.Right - 1, bounds.Center.Y);
+            var outside = new Point(bounds.Right + 1, bounds.Center.Y);
+            var clicks = 0;
+            button.Click += (_, _) => clicks++;
+
+            window.MouseMove(edge, RawInputModifiers.None);
+            UiInteraction.Hit(window, button, edge);
+            window.MouseDown(edge, MouseButton.Left, RawInputModifiers.None);
+            Assert.True(button.IsPressed);
+            await Task.Delay(120);
+            UiInteraction.Layout(window);
+            window.MouseUp(edge, MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal(1, clicks);
+
+            window.MouseMove(bounds.Center, RawInputModifiers.None);
+            window.MouseDown(bounds.Center, MouseButton.Left, RawInputModifiers.None);
+            Assert.True(button.IsPressed);
+            window.MouseMove(outside, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(outside, MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal(1, clicks);
+        }
+        finally { coordinator.Shutdown(); window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Directory_actions_get_keyboard_feedback_but_hover_frames_never_scale_and_detach_cleans_up()
     {
         var button = new Button { Classes = { "cfp-directory-action" }, Width = 40, Height = 40 };
@@ -624,7 +659,8 @@ public sealed class PageTransitionMotionTests : IDisposable
         {
             Assert.Null(frame.RenderTransform);
             Assert.Contains(frame.Transitions!, item => item is Avalonia.Animation.DoubleTransition);
-            var scale = Assert.IsType<ScaleTransform>(button.RenderTransform);
+            var presenter = Assert.IsType<Avalonia.Controls.Presenters.ContentPresenter>(button.Presenter);
+            var scale = Assert.IsType<ScaleTransform>(presenter.RenderTransform);
             Assert.Contains(button.Transitions!, item => item is Avalonia.Animation.BrushTransition);
             button.Focus();
             window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
@@ -634,7 +670,7 @@ public sealed class PageTransitionMotionTests : IDisposable
             var release = Assert.IsType<Avalonia.Animation.DoubleTransition>(scale.Transitions![0]);
             Assert.True(release.Easing.Ease(0.76) > 1);
             host.Children.Remove(frame);
-            Assert.True(button.RenderTransform is null || button.RenderTransform.Value.IsIdentity);
+            Assert.True(presenter.RenderTransform is null || presenter.RenderTransform.Value.IsIdentity);
             Assert.Null(frame.RenderTransform);
             Assert.False(((IDictionary)typeof(MotionCoordinator).GetField("microInteractionTransforms", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!).Contains(button));
         }

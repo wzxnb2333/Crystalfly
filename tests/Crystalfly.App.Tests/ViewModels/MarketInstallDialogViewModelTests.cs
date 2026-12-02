@@ -27,7 +27,7 @@ public sealed class MarketInstallDialogViewModelTests
             TaskCreationOptions.RunContinuationsAsynchronously);
         using var dialog = new MarketInstallDialogViewModel(
             main,
-            "Feature",
+            ["Feature"],
             async (target, cancellationToken) =>
             {
                 if (ReferenceEquals(target, firstTarget))
@@ -108,7 +108,7 @@ public sealed class MarketInstallDialogViewModelTests
             0));
         await main.PrepareMarketInstallTargetsCommand.ExecuteAsync(null);
 
-        using var dialog = new MarketInstallDialogViewModel(main, "Feature");
+        using var dialog = new MarketInstallDialogViewModel(main, ["Feature"]);
         await dialog.LoadPlanAsync();
 
         Assert.Equal(3, dialog.PlanItems.Count);

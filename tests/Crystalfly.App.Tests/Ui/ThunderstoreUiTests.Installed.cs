@@ -23,6 +23,77 @@ namespace Crystalfly.App.Tests.Ui;
 public sealed partial class ThunderstoreUiTests
 {
     [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Installed_row_action_and_preset_total_follow_their_own_scope(bool checkPin)
+    {
+        using var directory = Crystalfly.App.Tests.ViewModels.TempDirectory.Create();
+        var root = directory.DirectoryPath;
+        var target = new InstanceRecord { Id = "silk", Name = "Library", GameId = GameId.Silksong, RootPath = Path.Combine(root, "game"), BuildId = "test" };
+        await using var owner = new MainViewModel(root, sharedLocalLowPathOverride: Path.Combine(root, "saves"));
+        owner.SelectedLanguage = new(UiLanguage.English, "English");
+        using var client = new HttpClient(new InstalledIconHandler());
+        var statePath = Path.Combine(target.RootPath, ThunderstoreInstallService.MetadataDirectory, "installed.json");
+        await AtomicJsonStore.WriteAsync(statePath, new ThunderstoreInstallState
+        {
+            Packages = new[] { "Loader", "Alpha", "Beta" }.Select(name => new ThunderstoreInstalledPackage
+            {
+                FullName = name == "Loader" ? SilksongLoaderAdapter.PackageName : "Author-" + name, Version = "1.0.0", ArchiveSha256 = new string('A', 64), IsLoader = name == "Loader", Pinned = name == "Beta"
+            }).ToArray()
+        });
+        var model = new ThunderstoreViewModel(owner.Loc, new(client, Path.Combine(root, "catalog.json")), new(client, Path.Combine(root, "cache")),
+            () => target, () => true, _ => Task.CompletedTask, () => Task.CompletedTask);
+        typeof(MainViewModel).GetField("thunderstore", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(owner, model);
+        await model.SetContextAsync();
+        Assert.Null(model.Error);
+        model.SelectedInstalled = model.Installed.Single(p => p.FullName == "Author-Alpha");
+        var view = new ThunderstoreView { DataContext = model, Workspace = "Mods" };
+        var window = new Window { Width = 1000, Height = 720, Content = view };
+        window.Show();
+        try
+        {
+            UiInteraction.Layout(window);
+            if (checkPin)
+            {
+                Button BetaPin() => view.FindControl<ListBox>("InstalledList")!.GetVisualDescendants().OfType<Button>().Single(b =>
+                    b.DataContext is ThunderstoreInstalledDisplayItem { FullName: "Author-Beta" } &&
+                    (Equals(ToolTip.GetTip(b), owner.Loc["TsPin"]) || Equals(ToolTip.GetTip(b), owner.Loc["TsUnpin"])));
+                void AssertAction(string key)
+                {
+                    Assert.Equal(owner.Loc[key], ToolTip.GetTip(BetaPin()));
+                    Assert.Equal(owner.Loc[key], AutomationProperties.GetName(BetaPin()));
+                }
+                Assert.Equal("Author-Alpha", model.SelectedInstalled?.FullName);
+                AssertAction("TsUnpin");
+                UiInteraction.Click(window, BetaPin());
+                await UiInteraction.UntilAsync(() => model.Installed.Any(p => p.FullName == "Author-Beta" && !p.Pinned));
+                AssertAction("TsPin");
+                owner.SelectedLanguage = new(UiLanguage.SimplifiedChinese, "简体中文");
+                UiInteraction.Layout(window);
+                AssertAction("TsPin");
+                Assert.False((await new ThunderstoreInstallService(target, new(client, Path.Combine(root, "cache"))).ReadStateAsync()).Packages.Single(p => p.FullName == "Author-Beta").Pinned);
+            }
+            else
+            {
+                foreach (var (query, matches) in new[] { ("Alpha", 1), ("absent", 0), ("", 2) })
+                {
+                    view.Workspace = "Mods";
+                    model.InstalledSearchText = query;
+                    if (query.Length == 0) await model.SetContextAsync();
+                    Assert.Equal(matches, model.InstalledMods.Count);
+                    view.Workspace = "Presets";
+                    UiInteraction.Layout(window);
+                    var label = view.FindControl<ScrollViewer>("PresetsWorkspace")!.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == owner.Loc["ModCount"]);
+                    var value = ((Grid)label.Parent!).Children.OfType<TextBlock>().Single(t => Grid.GetRow(t) == Grid.GetRow(label) && Grid.GetColumn(t) == 1);
+                    Assert.True(value.IsEffectivelyVisible);
+                    Assert.Equal("2", value.Text);
+                }
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
     [InlineData(700, 600, UiLanguage.SimplifiedChinese, false)]
     [InlineData(1000, 720, UiLanguage.SimplifiedChinese, true)]
     [InlineData(700, 600, UiLanguage.English, true)]

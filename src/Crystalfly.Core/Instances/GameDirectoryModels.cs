@@ -31,6 +31,7 @@ public sealed record GameDirectoryIntegrityReport
     public bool IsReparsePoint { get; init; }
 
     public bool HasPendingDownload { get; init; }
+    public bool HasMultipleGames { get; init; }
 
     public bool UnityPlayerExists { get; init; }
 
@@ -40,6 +41,7 @@ public sealed record GameDirectoryIntegrityReport
         && IsAccessible
         && !IsReparsePoint
         && !HasPendingDownload
+        && !HasMultipleGames
         && MissingRequiredFiles.Count == 0;
 }
 

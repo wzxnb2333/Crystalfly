@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Saves;
 using Crystalfly.Core.Serialization;
 using Crystalfly.Core.Transactions;
 
@@ -7,6 +8,50 @@ namespace Crystalfly.Core.Tests.Transactions;
 
 public sealed class FileTransactionTests
 {
+    [Fact]
+    public async Task Save_commit_detects_a_cloud_replacement_after_staging_and_restores_its_exact_bytes()
+    {
+        using var test = new TestDirectory();
+        var staging = test.CreateDirectory("staging");
+        var target = test.CreateDirectory("target");
+        var journals = test.CreateDirectory("journals");
+        var slot = Path.Combine(target, "user1.dat");
+        await File.WriteAllTextAsync(Path.Combine(staging, "user1.dat"), "edited");
+        await File.WriteAllTextAsync(slot, "newer progress");
+        await Assert.ThrowsAsync<SaveChangedException>(() => FileTransaction.ApplySaveEditAsync(
+            staging, target, journals, "user1.dat", Sha256("opened"), default));
+        Assert.Equal("newer progress", await File.ReadAllTextAsync(slot));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(journals));
+    }
+
+    [Theory]
+    [InlineData(null, "cloud-before-commit", false)]
+    [InlineData("edit", "opened", false)]
+    [InlineData("cloud-after-commit", "opened", true)]
+    public async Task Interrupted_save_edit_preserves_the_displaced_file_and_any_new_progress(
+        string? current, string displaced, bool needsAttention)
+    {
+        using var test = new TestDirectory();
+        var target = test.CreateDirectory("target");
+        var slot = Path.Combine(target, "user1.dat");
+        var restore = test.CreateDirectory("journals", "save-edit");
+        var backup = Path.Combine(test.CreateDirectory("journals", "save-edit", "backup"), "user1.dat");
+        await File.WriteAllTextAsync(backup, displaced);
+        if (current is not null) await File.WriteAllTextAsync(slot, current);
+        var journalPath = Path.Combine(restore, "journal.json");
+        await AtomicJsonStore.WriteAsync(journalPath, new TransactionJournal
+        {
+            Id = "save-edit", Operation = "edit-save", State = TransactionState.Applying,
+            RootPath = target, RestorePointPath = restore,
+            Changes = [new TransactionFileChange { RelativePath = "user1.dat", BackupRelativePath = "backup/user1.dat",
+                MovedOriginal = true, OriginalSha256 = Sha256("opened"), AppliedSha256 = Sha256("edit") }]
+        });
+        var journal = await FileTransaction.RollBackLatestAsync(journalPath);
+        Assert.Equal(needsAttention ? TransactionState.NeedsAttention : TransactionState.RolledBack, journal.State);
+        Assert.Equal(needsAttention ? current : displaced, await File.ReadAllTextAsync(slot));
+        if (needsAttention) Assert.Equal(displaced, await File.ReadAllTextAsync(backup));
+    }
+
     [Fact]
     public async Task RollBackLatest_uses_persisted_changes_and_removed_directories()
     {

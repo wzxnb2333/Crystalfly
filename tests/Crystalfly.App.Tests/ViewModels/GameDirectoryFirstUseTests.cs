@@ -283,6 +283,23 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         Assert.False(string.IsNullOrWhiteSpace(viewModel.ErrorMessage));
     }
 
+    [Fact]
+    public async Task Manually_selecting_a_Steam_install_requests_the_same_choice_as_Steam_discovery()
+    {
+        var library = testDirectory.CreateDirectory("自定义 Steam 库", "steamapps", "common");
+        var game = CreateGameDirectory(Path.Combine(library, "Hollow Knight"));
+        await using var model = new MainViewModel(testDirectory.CreateDirectory("app"));
+        GameDirectoryCandidateItemViewModel? prompted = null;
+        model.Instances.SteamDirectoryRiskRequested += item => { prompted = item; return Task.CompletedTask; };
+        Assert.Equal(CustomGameDirectoryScanOutcome.CandidatesFound, await model.Instances.AddCustomGameDirectoryAsync(game));
+        var candidate = Assert.Single(model.Instances.GameDirectoryCandidates);
+        candidate.IsConfirmed = true;
+        await model.Instances.ConfirmGameDirectoryCandidatesCommand.ExecuteAsync(null);
+        Assert.Same(candidate, prompted);
+        Assert.Empty(model.Instances.GameDirectories);
+        Assert.False(File.Exists(InstanceSidecar.GetMarkerPath(game)));
+    }
+
     private static string CreateGameDirectory(string path, GameId gameId = GameId.HollowKnight)
     {
         var game = GameDefinition.Get(gameId);

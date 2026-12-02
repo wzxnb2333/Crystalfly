@@ -11,8 +11,8 @@ public partial class MainViewModel
     public string SelectedMarketModsText => string.Format(Loc.Culture, Loc["SelectedModCount"], SelectedMarketModCount);
     internal IReadOnlyList<string> GetMarketInstallModIds() => SelectedMarketMod is { } selected
         ? [selected.Id] : selectedMarketMods.Order(StringComparer.OrdinalIgnoreCase).ToArray();
-    internal string MarketInstallName => string.Join(" + ", marketInstallModIds.Select(id =>
-        MarketDisplayMods.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase))?.PrimaryName ?? id));
+    internal IReadOnlyList<string> GetMarketInstallNames(IReadOnlyList<string> requested) => requested.Select(id =>
+        MarketDisplayMods.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase))?.PrimaryName ?? id).ToArray();
 
     private void SetMarketModSelected(string id, bool selected)
     {

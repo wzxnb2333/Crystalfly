@@ -41,8 +41,8 @@ public partial class MainWindow : Window
     private bool toastManagerClosing;
     private bool toastManagerUninstalled;
     private readonly MotionCoordinator motionCoordinator;
+    internal TimeSpan SaveMenuTransition => motionCoordinator.SaveMenuTransition;
     private Task? disposeBeforeCloseTask;
-    private Task? closeConfirmationTask;
     private Task<bool>? marketInstallDialogTask;
     private Task<LaunchIssuesDialogResult?>? launchIssuesDialogTask;
     private int marketInstallDialogOpening;
@@ -52,7 +52,10 @@ public partial class MainWindow : Window
     private Action? graphModRemovalRequestedHandler;
     private Action? gameDirectoryDiscoveryRequestedHandler;
     private Action? onboardingRequestedHandler;
-    private Action<GameDirectoryCandidateItemViewModel>? steamDirectoryRiskRequestedHandler;
+    private Func<GameDirectoryCandidateItemViewModel, Task>? steamDirectoryRiskRequestedHandler;
+    private Task discoveryFlow = Task.CompletedTask;
+    private Task onboardingFlow = Task.CompletedTask;
+    private int directoryDialogGeneration;
     private MainViewModel? toastViewModel;
     private bool externalCommandReady;
     private Point? speedrunSwipeStart;
@@ -62,10 +65,19 @@ public partial class MainWindow : Window
     // Test hook: headless runners report client-area animations as disabled.
     internal static Func<bool>? ClientAreaAnimationsOverride { get; set; }
 
-    public MainWindow()
+    private readonly Func<string, Task<string?>> pickGameDirectory;
+
+    public MainWindow() : this(null) { }
+
+    internal MainWindow(Func<string, Task<string?>>? directoryPicker)
     {
+        pickGameDirectory = directoryPicker ?? PickGameDirectoryAsync;
         InitializeComponent();
-        SizeChanged += (_, _) => UpdateLaunchLayout();
+        SizeChanged += (_, _) =>
+        {
+            UpdateLaunchLayout();
+            SpeedrunWorkspace.Margin = Bounds.Height < 700 ? new Thickness(0, 0, 0, 64) : default;
+        };
         UpdateLaunchLayout();
         AddHandler(KeyDownEvent, OnGameSwitchKeyDown, RoutingStrategies.Tunnel);
         AddHandler(TextInputEvent, (_, e) =>
@@ -194,43 +206,11 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs eventArgs)
     {
+        directoryDialogGeneration++;
         Closed -= OnClosed;
         MainOverlayDialogHost.Children.CollectionChanged -= OnOverlayHostChildrenChanged;
         motionCoordinator.Shutdown();
     }
-    private async void OnSaveSlotSelectionChanged(
-        object? sender,
-        SelectionChangedEventArgs eventArgs)
-    {
-        if (sender is not ComboBox
-            {
-                DataContext: SaveEditorViewModel editor,
-                SelectedItem: string slot
-            })
-        {
-            return;
-        }
-
-        try
-        {
-            await editor.SelectSlotAsync(slot);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception exception) when (
-            exception is IOException
-                or InvalidDataException
-                or UnauthorizedAccessException
-                or System.Security.Cryptography.CryptographicException)
-        {
-            if (DataContext is MainViewModel viewModel)
-            {
-                viewModel.ErrorMessage = viewModel.Loc.ErrorMessageFor(exception);
-            }
-        }
-    }
-
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         if (closeForApplicationUpdate)
@@ -261,13 +241,15 @@ public partial class MainWindow : Window
             return;
         }
 
-        closeRequested = true;
-        SuspendExternalCommands();
         e.Cancel = true;
         base.OnClosing(e);
-        if (DataContext is MainViewModel { DownloadCenter.HasUnfinishedDownloads: true } viewModel)
+        if (closeRequested) return;
+        closeRequested = true;
+        SuspendExternalCommands();
+        if (DataContext is MainViewModel viewModel
+            && (viewModel.DownloadCenter.HasUnfinishedDownloads || viewModel.SaveEditor?.IsDirty == true))
         {
-            closeConfirmationTask ??= ConfirmCloseWithDownloadsAsync(viewModel);
+            _ = ConfirmCloseAsync(viewModel);
             return;
         }
         CloseOpenDialogs();
@@ -282,60 +264,71 @@ public partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
         ArgumentNullException.ThrowIfNull(startUpdate);
 
-        if (viewModel.DownloadCenter.HasUnfinishedDownloads)
+        if (closeRequested) return false;
+        closeRequested = true;
+        SuspendExternalCommands();
+        var started = false;
+        try
         {
-            bool confirmed = await ShowConfirmationAsync(
+            if (!await ConfirmPendingWorkAsync(viewModel)) return false;
+            started = await startUpdate(cancellationToken);
+            if (!started) return false;
+            closeForApplicationUpdate = true;
+            Close();
+            return true;
+        }
+        finally
+        {
+            if (!started) ResumeAfterCanceledClose();
+        }
+    }
+
+    private async Task<bool> ConfirmPendingWorkAsync(MainViewModel viewModel)
+    {
+        if (viewModel.DownloadCenter.HasUnfinishedDownloads
+            && !await ShowConfirmationAsync(
                 viewModel.Loc["ConfirmCloseDownloadsTitle"],
                 viewModel.Loc["ConfirmCloseDownloadsMessage"],
                 string.IsNullOrWhiteSpace(viewModel.DownloadCenter.ActiveDownloadSummary)
                     ? viewModel.Loc["DownloadQueue"]
                     : viewModel.DownloadCenter.ActiveDownloadSummary,
                 viewModel,
-                isDangerous: true);
-            if (!confirmed)
-            {
-                return false;
-            }
-        }
-
-        if (!await startUpdate(cancellationToken))
-        {
-            return false;
-        }
-
-        closeForApplicationUpdate = true;
-        Close();
-        return true;
+                isDangerous: true)) return false;
+        if (viewModel.SaveEditor is not { IsDirty: true } editor) return true;
+        if (editor.SaveCommand.ExecutionTask is { IsCompleted: false } pendingSave) await pendingSave;
+        if (!editor.IsDirty) return true;
+        var loc = viewModel.Loc;
+        var dialog = new ConfirmationDialogViewModel(loc["SaveCloseTitle"], loc["SaveCloseMessage"],
+            $"{editor.SourceLabel} · {editor.SelectedSlot}", loc["Save"], loc["Cancel"], editor.CanSave,
+            isDangerous: false, alternateText: loc["SaveDiscard"]);
+        if (!await OverlayDialog.ShowCustomAsync<ConfirmationDialogView, ConfirmationDialogViewModel, bool>(
+            dialog, OverlayHostId, CreateOverlayOptions())) return false;
+        if (!ReferenceEquals(viewModel.SaveEditor, editor)) return false;
+        if (dialog.ChoseAlternate) return true;
+        await editor.SaveCommand.ExecuteAsync(null);
+        return !editor.IsDirty;
     }
 
-    private async Task ConfirmCloseWithDownloadsAsync(MainViewModel viewModel)
+    private async Task ConfirmCloseAsync(MainViewModel viewModel)
     {
         var confirmed = false;
         try
         {
-            confirmed = await ShowConfirmationAsync(
-                viewModel.Loc["ConfirmCloseDownloadsTitle"],
-                viewModel.Loc["ConfirmCloseDownloadsMessage"],
-                string.IsNullOrWhiteSpace(viewModel.DownloadCenter.ActiveDownloadSummary)
-                    ? viewModel.Loc["DownloadQueue"]
-                    : viewModel.DownloadCenter.ActiveDownloadSummary,
-                viewModel,
-                isDangerous: true);
-            if (confirmed)
-            {
-                CloseOpenDialogs();
-                disposeBeforeCloseTask ??= DisposeBeforeCloseAsync();
-            }
+            confirmed = await ConfirmPendingWorkAsync(viewModel);
+            if (!confirmed) return;
+            CloseOpenDialogs();
+            disposeBeforeCloseTask ??= DisposeBeforeCloseAsync();
         }
         finally
         {
-            closeConfirmationTask = null;
-            if (!confirmed && !closeAfterDispose)
-            {
-                closeRequested = false;
-                ResumeExternalCommands();
-            }
+            if (!confirmed) ResumeAfterCanceledClose();
         }
+    }
+
+    private void ResumeAfterCanceledClose()
+    {
+        closeRequested = false;
+        ResumeExternalCommands();
     }
 
     private void CloseOpenDialogs()
@@ -405,8 +398,13 @@ public partial class MainWindow : Window
 
     private void OnDataContextChanged(object? sender, EventArgs eventArgs)
     {
+        directoryDialogGeneration++;
+        discoveryFlow = onboardingFlow = Task.CompletedTask;
         if (toastViewModel is not null)
         {
+            foreach (var overlay in this.GetVisualDescendants().OfType<CustomDialogControl>().Where(control =>
+                control.GetVisualDescendants().Any(view => view is GameDirectoryDiscoveryDialogView or SteamDirectoryRiskDialogView or OnboardingDialogView)).ToArray())
+                overlay.Close();
             if (toastRequestedHandler is not null)
             {
                 toastViewModel.ToastRequested -= toastRequestedHandler;
@@ -441,9 +439,15 @@ public partial class MainWindow : Window
             var owner = toastViewModel;
             toastRequestedHandler = message => ShowToast(owner, message, NotificationType.Success);
             graphModRemovalRequestedHandler = () => _ = ConfirmGraphModRemovalAsync(owner);
-            gameDirectoryDiscoveryRequestedHandler = () => _ = ShowGameDirectoryDiscoveryAsync(owner);
-            onboardingRequestedHandler = () => _ = ShowOnboardingAsync();
-            steamDirectoryRiskRequestedHandler = candidate => _ = ShowSteamDirectoryRiskAsync(owner, candidate);
+            gameDirectoryDiscoveryRequestedHandler = () =>
+            {
+                if (discoveryFlow.IsCompleted) discoveryFlow = ShowGameDirectoryDiscoveryAsync(owner);
+            };
+            onboardingRequestedHandler = () =>
+            {
+                if (onboardingFlow.IsCompleted) onboardingFlow = ShowOnboardingAsync(owner, directoryDialogGeneration);
+            };
+            steamDirectoryRiskRequestedHandler = candidate => ShowSteamDirectoryRiskAsync(owner, candidate);
             toastViewModel.ToastRequested += toastRequestedHandler;
             toastViewModel.PropertyChanged += OnToastViewModelPropertyChanged;
             toastViewModel.GraphModRemovalRequested += graphModRemovalRequestedHandler;
@@ -640,7 +644,8 @@ public partial class MainWindow : Window
         bool canConfirm = true,
         bool isDangerous = false,
         string? confirmText = null,
-        string? cancelText = null)
+        string? cancelText = null,
+        bool dismissOnContextChange = false)
     {
         var dialogViewModel = new ConfirmationDialogViewModel(
             title,
@@ -650,13 +655,17 @@ public partial class MainWindow : Window
             cancelText ?? viewModel.Loc["Cancel"],
             canConfirm,
             isDangerous);
-        return await OverlayDialog.ShowCustomAsync<
-            ConfirmationDialogView,
-            ConfirmationDialogViewModel,
-            bool>(
-            dialogViewModel,
-            OverlayHostId,
-            CreateOverlayOptions());
+        void CancelOldPrompt(object? sender, EventArgs args) => dialogViewModel.Close();
+        if (dismissOnContextChange) DataContextChanged += CancelOldPrompt;
+        try
+        {
+            return await OverlayDialog.ShowCustomAsync<ConfirmationDialogView, ConfirmationDialogViewModel, bool>(
+                dialogViewModel, OverlayHostId, CreateOverlayOptions());
+        }
+        finally
+        {
+            if (dismissOnContextChange) DataContextChanged -= CancelOldPrompt;
+        }
     }
 
     internal async Task<string?> PromptForSteamGuardCodeAsync(
@@ -897,13 +906,14 @@ public partial class MainWindow : Window
             await launchIssuesDialogTask;
             return;
         }
-        var canForce = viewModel.LaunchPreflight.CanForceLaunch;
+        var running = viewModel.IsSelectedInstanceRunning;
+        var canForce = !running && viewModel.LaunchPreflight.CanForceLaunch;
         var dialogViewModel = new LaunchIssuesDialogViewModel(
-            canForce ? viewModel.Loc["LaunchWarningTitle"] : viewModel.Loc["LaunchBlockedTitle"],
-            canForce ? viewModel.Loc["LaunchWarningMessage"] : viewModel.Loc["LaunchBlocked"],
+            viewModel.Loc[running ? "LaunchIssueGameAlreadyRunning" : canForce ? "LaunchWarningTitle" : "LaunchBlockedTitle"],
+            viewModel.Loc[running ? "InstanceAlreadyRunning" : canForce ? "LaunchWarningMessage" : "LaunchBlocked"],
             viewModel.CreateLaunchIssueItems(),
             viewModel.Loc["ForceLaunch"],
-            viewModel.Loc["Cancel"],
+            viewModel.Loc[running ? "WindowClose" : "Cancel"],
             viewModel.Loc["DoNotRemindLaunchWarnings"],
             canForce);
         try
@@ -916,7 +926,7 @@ public partial class MainWindow : Window
                 OverlayHostId,
                 CreateOverlayOptions());
             var result = await launchIssuesDialogTask;
-            if (result is null || !result.ForceLaunch)
+            if (result is null || !result.ForceLaunch || viewModel.IsSelectedInstanceRunning)
             {
                 return;
             }

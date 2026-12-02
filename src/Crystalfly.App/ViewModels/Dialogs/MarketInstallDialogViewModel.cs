@@ -16,19 +16,21 @@ public sealed partial class MarketInstallDialogViewModel : ViewModelBase, IDialo
     private bool isSubmitting;
     private long planGeneration;
 
-    public MarketInstallDialogViewModel(MainViewModel main, string modName)
-        : this(main, modName, main.CreateSelectedMarketInstallPlanAsync)
+    public MarketInstallDialogViewModel(MainViewModel main, IReadOnlyList<string> names)
+        : this(main, names, main.CreateSelectedMarketInstallPlanAsync)
     {
     }
 
     internal MarketInstallDialogViewModel(
         MainViewModel main,
-        string modName,
+        IReadOnlyList<string> names,
         Func<MarketInstallTargetViewModel, CancellationToken, Task<ModInstallPlan>> createPlan)
     {
         this.main = main;
         this.createPlan = createPlan ?? throw new ArgumentNullException(nameof(createPlan));
-        ModName = modName;
+        ModName = string.Join(" + ", names);
+        IsBatch = names.Count > 1;
+        SelectionSummary = IsBatch ? string.Format(main.Loc.Culture, main.Loc["SelectedModCount"], names.Count) : ModName;
         Targets = main.MarketInstallTargets
             .Select(target => new MarketInstallTargetOptionViewModel(this, target))
             .ToArray();
@@ -39,6 +41,8 @@ public sealed partial class MarketInstallDialogViewModel : ViewModelBase, IDialo
     public MainViewModel Main => main;
 
     public string ModName { get; }
+    public bool IsBatch { get; }
+    public string SelectionSummary { get; }
 
     public IReadOnlyList<MarketInstallTargetOptionViewModel> Targets { get; }
 

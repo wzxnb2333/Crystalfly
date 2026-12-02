@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 using Crystalfly.Core.LocalLow;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Runtime;
@@ -6,6 +8,8 @@ using Crystalfly.Core.Serialization;
 using Crystalfly.Core.Transactions;
 
 namespace Crystalfly.Core.Snapshots;
+
+public sealed record SaveEditSource(string Json, IReadOnlyList<SaveEntry> Entries, bool CanEdit, string Sha256);
 
 public sealed partial class NamedSnapshotService
 {
@@ -175,7 +179,11 @@ public sealed partial class NamedSnapshotService
     public Task<IReadOnlyList<string>> ListSaveSlotsAsync(
         string instanceId,
         string? snapshotId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(ListSaveInventory(instanceId, snapshotId, cancellationToken).Slots);
+
+    public (IReadOnlyList<string> Slots, IReadOnlyList<string> Profiles) ListSaveInventory(
+        string instanceId, string? snapshotId, CancellationToken cancellationToken = default)
     {
         ValidateSegment(instanceId, nameof(instanceId));
         if (snapshotId is not null)
@@ -188,7 +196,7 @@ public sealed partial class NamedSnapshotService
             : Path.Combine(GetSnapshotsRoot(instanceId), snapshotId, "data");
         if (!Directory.Exists(basePath))
         {
-            return Task.FromResult<IReadOnlyList<string>>([]);
+            return ([], [gameId == GameId.Silksong ? "default/" : ""]);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -196,7 +204,13 @@ public sealed partial class NamedSnapshotService
             .Where(slot => SaveSlotPath.IsEditable(gameId, slot))
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        return Task.FromResult<IReadOnlyList<string>>(slots);
+        if (gameId != GameId.Silksong) return (slots, [""]);
+        var profiles = Directory.EnumerateDirectories(basePath).Select(Path.GetFileName)
+            .OfType<string>().Where(SaveSlotPath.IsProfileName).Select(name => name + "/")
+            .Order(StringComparer.OrdinalIgnoreCase).ToList();
+        if (slots.Any(path => !path.Contains('/'))) profiles.Insert(0, "");
+        if (profiles.Count == 0) profiles.Add("default/");
+        return (slots, profiles);
     }
 
     public async Task<string> DecryptSaveAsync(
@@ -219,25 +233,39 @@ public sealed partial class NamedSnapshotService
         return await SaveFileCodec.DecryptAsync(filePath, cancellationToken);
     }
 
-    public async Task<bool> CanEditSaveAsync(string instanceId, string? snapshotId, string slotRelativePath, CancellationToken token = default)
+    public async Task<SaveEditSource> ReadSaveForEditingAsync(string instanceId, string? snapshotId, string slotRelativePath,
+        CancellationToken token = default, bool requirePlayerData = false)
     {
         ValidateSegment(instanceId, nameof(instanceId));
         if (snapshotId is not null) ValidateSegment(snapshotId, nameof(snapshotId));
         ValidateEditableSaveSlot(slotRelativePath);
         var basePath = snapshotId is null ? GetInstanceLocalLowPath(instanceId) : Path.Combine(GetSnapshotsRoot(instanceId), snapshotId, "data");
         var bytes = await File.ReadAllBytesAsync(ResolveUnderBase(basePath, slotRelativePath), token);
-        var json = SaveFileCodec.Decrypt(bytes);
-        var rebuilt = SaveGameEditor.Rebuild(json, SaveGameEditor.Flatten(json));
-        return bytes.AsSpan().SequenceEqual(SaveFileCodec.Encrypt(json))
-            && System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(json), System.Text.Json.Nodes.JsonNode.Parse(rebuilt));
+        return InspectSave(bytes, requirePlayerData);
     }
 
-    public async Task UpdateSaveAsync(
+    private static SaveEditSource InspectSave(byte[] bytes, bool requirePlayerData = false)
+    {
+        var json = SaveFileCodec.Decrypt(bytes);
+        var entries = SaveGameEditor.Flatten(json);
+        var root = JsonNode.Parse(json);
+        if (requirePlayerData && (root is not JsonObject playerSave || playerSave["playerData"] is not JsonObject))
+            throw new InvalidDataException("Missing playerData.");
+        var canEdit = bytes.AsSpan().SequenceEqual(SaveFileCodec.Encrypt(json))
+            && JsonNode.DeepEquals(root, JsonNode.Parse(SaveGameEditor.Rebuild(json, entries)));
+        return new(json, entries, canEdit, Convert.ToHexString(SHA256.HashData(bytes)));
+    }
+
+    public async Task<bool> CanEditSaveAsync(string instanceId, string? snapshotId, string slotRelativePath, CancellationToken token = default) =>
+        (await ReadSaveForEditingAsync(instanceId, snapshotId, slotRelativePath, token)).CanEdit;
+
+    public async Task<string> UpdateSaveAsync(
         string instanceId,
         string? snapshotId,
         string slotRelativePath,
         string json,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? expectedSha256 = null)
     {
         ValidateSegment(instanceId, nameof(instanceId));
         if (snapshotId is not null)
@@ -251,18 +279,24 @@ public sealed partial class NamedSnapshotService
             ? GetInstanceLocalLowPath(instanceId)
             : Path.Combine(GetSnapshotsRoot(instanceId), snapshotId, "data");
         var filePath = ResolveUnderBase(basePath, slotRelativePath);
-        if (!await CanEditSaveAsync(instanceId, snapshotId, slotRelativePath, cancellationToken))
-            throw new InvalidDataException("This save format cannot round-trip safely and is read-only.");
-        _ = SaveGameEditor.Flatten(json);
-        var backupRoot = ResolveUnderBase(storagePath, $"instances/{instanceId}/save-edit-backups");
-        Directory.CreateDirectory(backupRoot);
-        File.Copy(filePath, Path.Combine(backupRoot, $"{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}-{Path.GetFileName(filePath)}"));
         var transactionRoot = ResolveUnderBase(storagePath, "transactions");
         var recoveries = await FileTransaction.RecoverPendingAsync(transactionRoot, cancellationToken);
         if (recoveries.Any(recovery => recovery.State == TransactionState.NeedsAttention))
         {
             throw new InvalidOperationException("A pending file transaction needs attention.");
         }
+        byte[] original;
+        try { original = await File.ReadAllBytesAsync(filePath, cancellationToken); }
+        catch (IOException ex) when (expectedSha256 is not null && ex is FileNotFoundException or DirectoryNotFoundException)
+        { throw new SaveChangedException(); }
+        if (expectedSha256 is not null && !StringComparer.OrdinalIgnoreCase.Equals(expectedSha256, Convert.ToHexString(SHA256.HashData(original))))
+            throw new SaveChangedException();
+        var source = InspectSave(original);
+        if (!source.CanEdit) throw new InvalidDataException("This save format cannot round-trip safely and is read-only.");
+        _ = SaveGameEditor.Flatten(json);
+        var backupRoot = ResolveUnderBase(storagePath, $"instances/{instanceId}/save-edit-backups");
+        Directory.CreateDirectory(backupRoot);
+        await File.WriteAllBytesAsync(Path.Combine(backupRoot, $"{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}-{Path.GetFileName(filePath)}"), original, cancellationToken);
         var workspace = ResolveUnderBase(transactionRoot, $".save-edit-{Guid.NewGuid():N}");
         var staging = Path.Combine(workspace, "staging");
         try
@@ -296,12 +330,9 @@ public sealed partial class NamedSnapshotService
             var stagedSave = ResolveUnderBase(snapshotId is null ? staging : Path.Combine(staging, "data"), slotRelativePath);
             if (await SaveFileCodec.DecryptAsync(stagedSave, cancellationToken) != json)
                 throw new InvalidDataException("Save verification failed before commit.");
-            var journal = await FileTransaction.ApplyDirectoryAsync(staging, targetRoot, transactionRoot, "edit-save", cancellationToken);
-            if (await SaveFileCodec.DecryptAsync(filePath, CancellationToken.None) != json)
-            {
-                await FileTransaction.RollBackLatestAsync(Path.Combine(journal.RestorePointPath, "journal.json"), CancellationToken.None);
-                throw new InvalidDataException("Save verification failed; the previous file was restored.");
-            }
+            var relativeSlot = snapshotId is null ? slotRelativePath : $"data/{slotRelativePath}";
+            var journal = await FileTransaction.ApplySaveEditAsync(staging, targetRoot, transactionRoot, relativeSlot, source.Sha256, cancellationToken);
+            return journal.Changes.Single(change => StringComparer.OrdinalIgnoreCase.Equals(change.RelativePath, relativeSlot.Replace('\\', '/'))).AppliedSha256;
         }
         finally
         {

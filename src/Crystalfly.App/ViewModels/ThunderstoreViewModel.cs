@@ -47,6 +47,9 @@ public sealed partial class ThunderstoreViewModel(
         finally { suppressFilters = false; }
         ApplyPackageLocatorSearch(SearchText);
     }
+    private Func<InstanceRecord, ThunderstoreInstallPlan, bool, Task>? OfflineInstaller => isOffline() ? installOffline : null;
+    public string ConfirmInstallText => loc[OfflineInstaller is not null ? "TsInstallFromCache" : "TsConfirmInstall"];
+    internal void RefreshInstallAction() => OnPropertyChanged(nameof(ConfirmInstallText));
     public LocalizationViewModel Loc => loc;
     public ThunderstorePackageIconLoader? PackageIconLoader => packageIconLoader;
     public ObservableCollection<ThunderstorePackage> Packages { get; } = [];
@@ -74,6 +77,7 @@ public sealed partial class ThunderstoreViewModel(
     [ObservableProperty] public partial string? PendingUninstall { get; set; }
     public void RefreshLocalization()
     {
+        RefreshInstallAction();
         var index = SortOptions.ToList().IndexOf(Sort);
         SortOptions = [loc["TsSortUpdated"], loc["TsSortDownloads"], loc["TsSortName"]];
         OnPropertyChanged(nameof(SortOptions));
@@ -317,9 +321,9 @@ public sealed partial class ThunderstoreViewModel(
         if (ContextKey() != installContext || target.Id != pendingTarget || !GetAvailableInstallTargets().Any(item =>
             item.Id == target.Id && item.RootPath == target.RootPath && item.BuildId == target.BuildId))
             throw new InvalidOperationException(loc["TsTargetChanged"]);
-        if (isOffline() && installOffline is not null)
+        if (OfflineInstaller is { } installFromCache)
         {
-            await installOffline(target, plan, repairPlan);
+            await installFromCache(target, plan, repairPlan);
             ResetPlan();
             await RefreshInstalledAsync();
             await refreshInstance();

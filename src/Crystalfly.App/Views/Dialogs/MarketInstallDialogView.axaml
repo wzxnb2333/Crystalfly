@@ -20,11 +20,12 @@
         <TextBlock Grid.Row="1"
                    Classes="cfp-meta"
                    Margin="0,4,0,8"
-                   Text="{Binding ModName}"
+                   Text="{Binding SelectionSummary}"
+                   MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectionSummary}"
                    TextWrapping="Wrap" />
         <ScrollViewer Grid.Row="2"
                       VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="12">
+            <StackPanel Spacing="12" Margin="0,0,12,0">
                 <ItemsControl ItemsSource="{Binding Targets}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:MarketInstallTargetOptionViewModel">
@@ -66,6 +67,7 @@
                            TextAlignment="Center"
                            TextWrapping="Wrap"
                            IsVisible="{Binding HasTargets, Converter={x:Static converters:BoolConverters.Not}}" />
+                <TextBlock Classes="cfp-meta" Text="{Binding ModName}" TextWrapping="Wrap" IsVisible="{Binding IsBatch}" />
                 <StackPanel Spacing="8">
                     <TextBlock Classes="cfp-section-title"
                                Text="{Binding Main.Loc[InstallationPlan]}" />
@@ -76,7 +78,7 @@
                         <ItemsControl ItemsSource="{Binding PlanItems}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:MarketInstallPlanItemViewModel">
-                                    <Grid ColumnDefinitions="72,*,Auto"
+                                    <Grid ColumnDefinitions="84,*,Auto"
                                           ColumnSpacing="12"
                                           MinHeight="48"
                                           Margin="0,4">

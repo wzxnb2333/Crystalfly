@@ -6,7 +6,6 @@
              x:Class="Crystalfly.App.Views.Dialogs.CommunityLinkDialogView"
              x:DataType="vm:CommunityLinkDialogViewModel" Width="520" MaxHeight="520">
     <UserControl.KeyBindings>
-        <KeyBinding Gesture="Enter" Command="{Binding SaveCommand}" />
         <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
     </UserControl.KeyBindings>
     <Grid Margin="16" RowDefinitions="Auto,*,Auto" RowSpacing="12">
@@ -17,13 +16,21 @@
                     <TextBlock Text="{Binding Loc[SpeedrunCommunityName]}" />
                     <TextBox Text="{Binding Name, Mode=TwoWay}" MaxLength="120"
                              IsEnabled="{Binding CanEdit}" u:FocusHelper.DialogFocusHint="True"
-                             AutomationProperties.Name="{Binding Loc[SpeedrunCommunityName]}" />
+                             AutomationProperties.Name="{Binding Loc[SpeedrunCommunityName]}">
+                        <TextBox.KeyBindings>
+                            <KeyBinding Gesture="Enter" Command="{Binding SaveCommand}" />
+                        </TextBox.KeyBindings>
+                    </TextBox>
                 </StackPanel>
                 <StackPanel Spacing="6">
                     <TextBlock Text="{Binding Loc[SpeedrunCommunityUrl]}" />
                     <TextBox Text="{Binding Url, Mode=TwoWay}" MaxLength="2048"
                              IsEnabled="{Binding CanEdit}"
-                             AutomationProperties.Name="{Binding Loc[SpeedrunCommunityUrl]}" />
+                             AutomationProperties.Name="{Binding Loc[SpeedrunCommunityUrl]}">
+                        <TextBox.KeyBindings>
+                            <KeyBinding Gesture="Enter" Command="{Binding SaveCommand}" />
+                        </TextBox.KeyBindings>
+                    </TextBox>
                     <TextBlock Classes="cfp-meta" Text="{Binding Loc[SpeedrunCommunityUrlHint]}" TextWrapping="Wrap" />
                 </StackPanel>
                 <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource CfErrorBrush}"

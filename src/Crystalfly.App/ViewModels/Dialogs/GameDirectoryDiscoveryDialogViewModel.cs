@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Irihi.Avalonia.Shared.Contracts;
 
 namespace Crystalfly.App.ViewModels.Dialogs;
@@ -10,27 +12,45 @@ public enum GameDirectoryDiscoveryDialogResult
     Skip
 }
 
-public sealed class GameDirectoryDiscoveryDialogViewModel(
-    string title,
-    string message,
-    IReadOnlyList<GameDirectoryCandidateItemViewModel> candidates,
-    string scanText,
-    string addText,
-    string confirmText,
-    string skipText) : ViewModelBase, IDialogContext
+public sealed partial class GameDirectoryDiscoveryDialogViewModel : ViewModelBase, IDialogContext, IDisposable
 {
-    public string Title { get; } = title;
-    public string Message { get; } = message;
-    public IReadOnlyList<GameDirectoryCandidateItemViewModel> Candidates { get; } = candidates;
-    public string ScanText { get; } = scanText;
-    public string AddText { get; } = addText;
-    public string ConfirmText { get; } = confirmText;
-    public string SkipText { get; } = skipText;
+    public GameDirectoryDiscoveryDialogViewModel(string title, string message, IReadOnlyList<GameDirectoryCandidateItemViewModel> candidates,
+        string scanText, string addText, string confirmText, string skipText)
+    {
+        Title = title;
+        Message = message;
+        Candidates = candidates.ToArray();
+        ScanText = scanText;
+        AddText = addText;
+        ConfirmText = confirmText;
+        SkipText = skipText;
+        foreach (var item in Candidates) item.PropertyChanged += SelectionChanged;
+    }
+    public string Title { get; }
+    public string Message { get; }
+    public IReadOnlyList<GameDirectoryCandidateItemViewModel> Candidates { get; }
+    public string ScanText { get; }
+    public string AddText { get; }
+    public string ConfirmText { get; }
+    public string SkipText { get; }
     public bool HasCandidates => Candidates.Count > 0;
+    private bool CanConfirm => Candidates.Any(item => item.IsConfirmed);
     public event EventHandler<object?>? RequestClose;
-    public void Close() => RequestClose?.Invoke(this, GameDirectoryDiscoveryDialogResult.Skip);
-    public CommunityToolkit.Mvvm.Input.IRelayCommand ScanCommand => new CommunityToolkit.Mvvm.Input.RelayCommand(() => RequestClose?.Invoke(this, GameDirectoryDiscoveryDialogResult.StartScan));
-    public CommunityToolkit.Mvvm.Input.IRelayCommand AddCustomCommand => new CommunityToolkit.Mvvm.Input.RelayCommand(() => RequestClose?.Invoke(this, GameDirectoryDiscoveryDialogResult.AddCustom));
-    public CommunityToolkit.Mvvm.Input.IRelayCommand ConfirmCommand => new CommunityToolkit.Mvvm.Input.RelayCommand(() => RequestClose?.Invoke(this, GameDirectoryDiscoveryDialogResult.Confirm));
-    public CommunityToolkit.Mvvm.Input.IRelayCommand SkipCommand => new CommunityToolkit.Mvvm.Input.RelayCommand(Close);
+    public void Close() => Skip();
+    [RelayCommand] private void Scan() => RequestClose?.Invoke(this, GameDirectoryDiscoveryDialogResult.StartScan);
+    [RelayCommand] private void AddCustom() => RequestClose?.Invoke(this, GameDirectoryDiscoveryDialogResult.AddCustom);
+    [RelayCommand] private void Skip() => RequestClose?.Invoke(this, GameDirectoryDiscoveryDialogResult.Skip);
+    [RelayCommand(CanExecute = nameof(CanConfirm))]
+    private void Confirm()
+    {
+        if (CanConfirm) RequestClose?.Invoke(this, GameDirectoryDiscoveryDialogResult.Confirm);
+    }
+    private void SelectionChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(GameDirectoryCandidateItemViewModel.IsConfirmed)) ConfirmCommand.NotifyCanExecuteChanged();
+    }
+    public void Dispose()
+    {
+        foreach (var item in Candidates) item.PropertyChanged -= SelectionChanged;
+    }
 }

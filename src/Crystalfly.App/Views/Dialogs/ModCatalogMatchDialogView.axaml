@@ -8,7 +8,6 @@
              MinWidth="440"
              MaxWidth="640">
     <UserControl.KeyBindings>
-        <KeyBinding Gesture="Enter" Command="{Binding ConfirmCommand}" />
         <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
     </UserControl.KeyBindings>
 
@@ -24,12 +23,20 @@
                  SelectedItem="{Binding SelectedCandidate, Mode=TwoWay}"
                  MaxHeight="280"
                  AutomationProperties.Name="{Binding Title}">
+            <ListBox.Styles>
+                <Style Selector="ListBoxItem" x:DataType="models:ModManifest">
+                    <Setter Property="AutomationProperties.Name" Value="{Binding Id}" />
+                </Style>
+            </ListBox.Styles>
             <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="models:ModManifest">
-                    <StackPanel Spacing="2" Orientation="Horizontal">
-                        <TextBlock Text="{Binding Name}" />
-                        <TextBlock Classes="cfp-meta" Text="{Binding Version}" />
-                        <TextBlock Classes="cfp-meta" Text="{Binding LoaderId}" />
+                    <StackPanel Spacing="2">
+                        <WrapPanel>
+                            <TextBlock Text="{Binding Name}" Margin="0,0,8,0" />
+                            <TextBlock Classes="cfp-meta" Text="{Binding Version}" Margin="0,0,8,0" />
+                            <TextBlock Classes="cfp-meta" Text="{Binding LoaderId}" />
+                        </WrapPanel>
+                        <TextBlock Classes="cfp-meta" Text="{Binding Id}" TextWrapping="Wrap" />
                     </StackPanel>
                 </DataTemplate>
             </ListBox.ItemTemplate>

@@ -77,7 +77,8 @@ public sealed partial class NamedSnapshotService
         finally { LocalLowDirectory.DeleteIfExists(staging); }
     }
 
-    public async Task ExportSaveAsync(string instanceId, string? snapshotId, string slot, string destination, CancellationToken token = default)
+    public async Task ExportSaveAsync(string instanceId, string? snapshotId, string slot, string destination, CancellationToken token = default,
+        string? editedJson = null)
     {
         ValidateSegment(instanceId, nameof(instanceId));
         if (snapshotId is not null) ValidateSegment(snapshotId, nameof(snapshotId));
@@ -86,13 +87,25 @@ public sealed partial class NamedSnapshotService
         var source = ResolveUnderBase(snapshotId is null ? GetInstanceLocalLowPath(instanceId) : Path.Combine(GetSnapshotsRoot(instanceId), snapshotId, "data"), slot);
         var target = Path.GetFullPath(destination);
         Crystalfly.Core.Instances.InstanceDirectory.RejectReparseAncestors(target);
-        if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Choose a separate export file.");
+        var managedInstances = Path.Combine(storagePath, "instances") + Path.DirectorySeparatorChar;
+        if (target.StartsWith(managedInstances, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Choose an export file outside managed instances and snapshots.");
         var temporary = target + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            await using (var input = File.OpenRead(source))
             await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-                await input.CopyToAsync(output, token);
+            {
+                if (editedJson is null)
+                {
+                    await using var input = File.OpenRead(source);
+                    await input.CopyToAsync(output, token);
+                }
+                else
+                {
+                    _ = SaveGameEditor.Flatten(editedJson);
+                    await output.WriteAsync(SaveFileCodec.Encrypt(editedJson), token);
+                }
+            }
             File.Move(temporary, target, overwrite: true);
         }
         finally { File.Delete(temporary); }

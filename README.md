@@ -53,7 +53,7 @@
 
 | 下载项 | 适用场景 | 使用方式 |
 | :--- | :--- | :--- |
-| `Crystalfly-<版本>-win-x64-setup.exe` | 固定在这台电脑使用 | 运行安装包，默认安装至 `D:\Program Files\Crystalfly`，需要管理员权限 |
+| `Crystalfly-<版本>-win-x64-setup.exe` | 固定在这台电脑使用 | 运行安装包，默认安装至系统的 Program Files 目录下的 Crystalfly 文件夹，需要管理员权限 |
 | `Crystalfly-<版本>-win-x64-portable.zip` | 自选位置、便携使用 | 完整解压到可写目录，运行 `Crystalfly.App.exe`，保留 `portable.flag` |
 
 发行包已包含 .NET 运行时，无需另装 SDK。Steam 下载需要登录拥有对应游戏的账号；已有游戏也可以直接导入。

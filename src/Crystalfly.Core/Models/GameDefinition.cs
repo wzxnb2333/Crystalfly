@@ -31,7 +31,18 @@ public sealed record GameDefinition(
         GameId.Silksong => Silksong,
         _ => throw new ArgumentOutOfRangeException(nameof(id))
     };
-    public static GameDefinition? Detect(string root) => All.SingleOrDefault(game =>
-        File.Exists(Path.Combine(root, game.ExecutableName))
-        && File.Exists(Path.Combine(root, game.DataDirectoryName, "globalgamemanagers")));
+    public static GameDefinition? Detect(string root) => Detect(root, out _);
+
+    internal static GameDefinition? Detect(string root, out bool ambiguous)
+    {
+        ambiguous = false;
+        GameDefinition? match = null;
+        foreach (var game in All)
+        {
+            if (!File.Exists(Path.Combine(root, game.ExecutableName)) || !File.Exists(Path.Combine(root, game.GlobalGameManagersPath))) continue;
+            if (match is not null) { ambiguous = true; return null; }
+            match = game;
+        }
+        return match;
+    }
 }

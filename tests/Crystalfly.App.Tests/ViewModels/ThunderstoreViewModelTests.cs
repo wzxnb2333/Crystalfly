@@ -1,3 +1,9 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using Crystalfly.App.Tests.Ui;
+using Crystalfly.App.ViewModels.Dialogs;
+using Crystalfly.App.Views.Dialogs;
 using System.Net;
 using Crystalfly.App.ViewModels;
 using Crystalfly.Core.Configuration;
@@ -73,8 +79,12 @@ public sealed partial class ThunderstoreViewModelTests : IDisposable
         Assert.Equal(vm.Loc["TsTargetChanged"], vm.Error);
     }
 
-    [Fact]
-    public async Task Cached_catalog_filters_and_offline_confirmation_preserve_author_text_and_bind_target()
+    [AvaloniaTheory]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task Cached_catalog_filters_and_offline_confirmation_preserve_author_text_and_bind_target(bool offline, bool hasInstaller, bool cacheMissing)
     {
         var main = Package("Author", "Main", "1.0.0") with { Categories = ["Mods"] };
         var deprecated = Package("Author", "Old", "1.0.0") with { IsDeprecated = true };
@@ -85,11 +95,20 @@ public sealed partial class ThunderstoreViewModelTests : IDisposable
         using var client = new HttpClient(new Handler(() => networkCalls++));
         var target = new InstanceRecord { Id = "silk", GameId = GameId.Silksong, Name = "Silk", BuildId = "silksong-1.0.30000", RootPath = Path.Combine(root, "game") };
         ThunderstoreInstallPlan? installed = null;
-        var loc = new LocalizationViewModel();
-        loc.Apply(UiLanguage.SimplifiedChinese);
+        int queued = 0;
+        await using var owner = new MainViewModel(Path.Combine(root, "app"), sharedLocalLowPathOverride: Path.Combine(root, "saves"));
+        owner.IsOfflineMode = true;
+        owner.SelectedLanguage = new(UiLanguage.SimplifiedChinese, "简体中文");
+        var loc = owner.Loc;
         var vm = new ThunderstoreViewModel(loc, new(client, catalog), new(client, Path.Combine(root, "cache")), () => target,
-            () => true, _ => throw new InvalidOperationException("Offline install must not enqueue network work"), () => Task.CompletedTask,
-            (instance, plan, repair) => { Assert.Same(target, instance); Assert.False(repair); installed = plan; return Task.CompletedTask; });
+            () => owner.IsOfflineMode, _ => { queued++; return Task.CompletedTask; }, () => Task.CompletedTask,
+            hasInstaller ? (instance, plan, repair) =>
+            {
+                Assert.Same(target, instance);
+                Assert.False(repair);
+                installed = plan;
+                return cacheMissing ? Task.FromException(new IOException("fixture cache miss")) : Task.CompletedTask;
+            } : null);
         await vm.RefreshCommand.ExecuteAsync(null);
         Assert.Null(vm.Error);
         Assert.DoesNotContain(vm.Packages, item => item.IsDeprecated);
@@ -99,14 +118,36 @@ public sealed partial class ThunderstoreViewModelTests : IDisposable
         await vm.PreviewInstallCommand.ExecuteAsync(null);
         Assert.True(vm.HasPlan);
         Assert.True(vm.ConfirmInstallCommand.CanExecute(null));
-        await vm.ConfirmInstallCommand.ExecuteAsync(null);
-        Assert.NotNull(installed);
-        Assert.Equal(GameId.Silksong, installed.GameId);
-        Assert.Equal(2, installed.Packages.Count);
-        Assert.False(vm.HasPlan);
+        typeof(MainViewModel).GetField("thunderstore", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(owner, vm);
+        using var dialog = new ThunderstoreConfirmationDialogViewModel(vm);
+        var view = new ThunderstoreConfirmationDialogView { DataContext = dialog };
+        var window = new Window { Content = view, Width = 740, Height = 550 };
+        window.Show();
+        try
+        {
+            UiInteraction.Layout(window);
+            var action = view.GetVisualDescendants().OfType<Button>().Single(b => b.Command == vm.ConfirmInstallCommand);
+            owner.IsOfflineMode = offline;
+            UiInteraction.Layout(window);
+            Assert.Equal(offline && hasInstaller ? "从缓存安装" : loc["TsConfirmInstall"], action.Content);
+            owner.SelectedLanguage = new(UiLanguage.English, "English");
+            UiInteraction.Layout(window);
+            Assert.Equal(offline && hasInstaller ? "Install from cache" : loc["TsConfirmInstall"], action.Content);
+            UiInteraction.Click(window, action);
+            await vm.ConfirmInstallCommand.ExecutionTask!;
+            Assert.Equal(offline && hasInstaller ? 0 : 1, queued);
+            Assert.Equal(offline && hasInstaller, installed is not null);
+            if (installed is not null)
+            {
+                Assert.Equal(GameId.Silksong, installed.GameId);
+                Assert.Equal(2, installed.Packages.Count);
+            }
+            Assert.Equal(cacheMissing, vm.HasPlan);
+            Assert.Equal(cacheMissing, vm.Error is not null);
+            if (cacheMissing) Assert.NotEqual(loc["Complete"], vm.Status);
+        }
+        finally { window.Close(); }
         Assert.Equal(0, networkCalls);
-        loc.Apply(UiLanguage.English);
-        vm.RefreshLocalization();
         Assert.Equal(loc["TsAllCategories"], vm.Categories[0].Name);
     }
 

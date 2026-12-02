@@ -8,7 +8,6 @@
              MinWidth="400"
              MaxWidth="560">
     <UserControl.KeyBindings>
-        <KeyBinding Gesture="Enter" Command="{Binding ConfirmCommand}" />
         <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
     </UserControl.KeyBindings>
 
@@ -19,12 +18,20 @@
                  Text="{Binding ManifestId, Mode=TwoWay}"
                  PlaceholderText="{Binding ManifestPlaceholder}"
                  u:FocusHelper.DialogFocusHint="True"
-                 AutomationProperties.Name="{Binding ManifestPlaceholder}" />
+                 AutomationProperties.Name="{Binding ManifestPlaceholder}">
+            <TextBox.KeyBindings>
+                <KeyBinding Gesture="Enter" Command="{Binding ConfirmCommand}" />
+            </TextBox.KeyBindings>
+        </TextBox>
         <StackPanel Grid.Row="3" Spacing="6">
             <TextBlock Classes="cfp-meta" Text="{Binding ValidationMessage}" TextWrapping="Wrap" />
             <TextBox Text="{Binding InstanceName, Mode=TwoWay}"
                      PlaceholderText="{Binding InstanceNamePlaceholder}"
-                     AutomationProperties.Name="{Binding InstanceNamePlaceholder}" />
+                     AutomationProperties.Name="{Binding InstanceNamePlaceholder}">
+                <TextBox.KeyBindings>
+                    <KeyBinding Gesture="Enter" Command="{Binding ConfirmCommand}" />
+                </TextBox.KeyBindings>
+            </TextBox>
             <TextBlock Classes="cfp-caption" Text="{Binding DepotIdentity}" />
         </StackPanel>
         <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">

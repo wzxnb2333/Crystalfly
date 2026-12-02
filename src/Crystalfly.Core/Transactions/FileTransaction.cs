@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Saves;
 using Crystalfly.Core.Serialization;
 
 namespace Crystalfly.Core.Transactions;
@@ -17,13 +18,23 @@ public static class FileTransaction
         ReplaceDirectoryAsync(
             stagingRoot, targetRoot, journalRoot, operation, [], cancellationToken);
 
-    public static async Task<TransactionJournal> ReplaceDirectoryAsync(
+    public static Task<TransactionJournal> ReplaceDirectoryAsync(
         string stagingRoot,
         string targetRoot,
         string journalRoot,
         string operation,
         IEnumerable<string> removeRelativePaths,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ReplaceDirectoryCoreAsync(stagingRoot, targetRoot, journalRoot, operation, removeRelativePaths, null, cancellationToken);
+
+    internal static Task<TransactionJournal> ApplySaveEditAsync(
+        string stagingRoot, string targetRoot, string journalRoot, string slot, string expectedSha256, CancellationToken token) =>
+        ReplaceDirectoryCoreAsync(stagingRoot, targetRoot, journalRoot, "edit-save", [],
+            new KeyValuePair<string, string>(NormalizeRelativePath(slot), expectedSha256), token);
+
+    private static async Task<TransactionJournal> ReplaceDirectoryCoreAsync(
+        string stagingRoot, string targetRoot, string journalRoot, string operation, IEnumerable<string> removeRelativePaths,
+        KeyValuePair<string, string>? expectedOriginal, CancellationToken cancellationToken)
     {
         var staging = ExistingDirectory(stagingRoot, nameof(stagingRoot));
         var target = Path.GetFullPath(targetRoot);
@@ -45,6 +56,8 @@ public static class FileTransaction
             .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var stagedPaths = files.Select(file => file.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (expectedOriginal is { } expected && !stagedPaths.Contains(expected.Key))
+            throw new InvalidDataException("The expected save slot is missing from staging.");
         var removals = removeRelativePaths
             .Select(NormalizeRelativePath)
             .Where(path => !stagedPaths.Contains(path))
@@ -102,7 +115,9 @@ public static class FileTransaction
             foreach (var file in files)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                journal = await ApplyFileAsync(file, target, journal, journalPath, cancellationToken);
+                var expectedHash = expectedOriginal is { } original && StringComparer.OrdinalIgnoreCase.Equals(original.Key, file.RelativePath)
+                    ? original.Value : null;
+                journal = await ApplyFileAsync(file, target, journal, journalPath, expectedHash, cancellationToken);
             }
 
             journal = journal with { State = TransactionState.Committed };
@@ -205,6 +220,7 @@ public static class FileTransaction
         string targetRoot,
         TransactionJournal journal,
         string journalPath,
+        string? expectedHash,
         CancellationToken cancellationToken)
     {
         var targetPath = ResolveUnderRoot(targetRoot, file.RelativePath);
@@ -223,16 +239,17 @@ public static class FileTransaction
 
         string? backupRelativePath = null;
         string? originalHash = null;
-        if (File.Exists(targetPath))
+        if (expectedHash is not null || File.Exists(targetPath))
         {
-            originalHash = await HashFileAsync(targetPath, cancellationToken);
+            originalHash = expectedHash ?? await HashFileAsync(targetPath, cancellationToken);
             backupRelativePath = NormalizeRelativePath(Path.Combine("backup", file.RelativePath));
             var backupPath = ResolveUnderRoot(journal.RestorePointPath, backupRelativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(backupPath)!);
-            File.Copy(targetPath, backupPath, overwrite: false);
-            if (!StringComparer.OrdinalIgnoreCase.Equals(originalHash, await HashFileAsync(backupPath, cancellationToken)))
+            if (expectedHash is null)
             {
-                throw new IOException($"Backup verification failed for '{file.RelativePath}'.");
+                File.Copy(targetPath, backupPath, overwrite: false);
+                if (!StringComparer.OrdinalIgnoreCase.Equals(originalHash, await HashFileAsync(backupPath, cancellationToken)))
+                    throw new IOException($"Backup verification failed for '{file.RelativePath}'.");
             }
             backupPaths[targetPath] = backupPath;
         }
@@ -245,6 +262,7 @@ public static class FileTransaction
         {
             RelativePath = file.RelativePath,
             BackupRelativePath = backupRelativePath,
+            MovedOriginal = expectedHash is not null,
             OriginalSha256 = originalHash,
             AppliedSha256 = appliedHash
         });
@@ -261,11 +279,24 @@ public static class FileTransaction
         {
             Directory.CreateDirectory(directory);
         }
-        if (originalHash is not null)
+        if (expectedHash is not null)
         {
-            File.Delete(targetPath);
+            // Capture the actual directory entry. A cloud replacement between validation and here must survive.
+            var backup = backupPaths[targetPath];
+            try { File.Move(targetPath, backup); }
+            catch (FileNotFoundException) { throw new SaveChangedException(); }
+            using var original = File.OpenRead(backup);
+            var displacedHash = Convert.ToHexString(await SHA256.HashDataAsync(original, cancellationToken));
+            if (!StringComparer.OrdinalIgnoreCase.Equals(displacedHash, expectedHash))
+                throw new SaveChangedException();
+            try { File.Move(file.SourcePath, targetPath, overwrite: false); }
+            catch (IOException) when (File.Exists(targetPath)) { throw new SaveChangedException(); }
         }
-        File.Copy(file.SourcePath, targetPath, overwrite: false);
+        else
+        {
+            if (originalHash is not null) File.Delete(targetPath);
+            File.Copy(file.SourcePath, targetPath, overwrite: false);
+        }
         if (!StringComparer.OrdinalIgnoreCase.Equals(appliedHash, await HashFileAsync(targetPath, cancellationToken)))
         {
             throw new IOException($"Write verification failed for '{file.RelativePath}'.");
@@ -472,6 +503,19 @@ public static class FileTransaction
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var targetPath = ResolveUnderRoot(journal.RootPath, change.RelativePath);
+                if (change.MovedOriginal)
+                {
+                    var backup = ResolveUnderRoot(journal.RestorePointPath, change.BackupRelativePath!);
+                    // No backup means the move never happened, or an earlier recovery already restored it.
+                    if (File.Exists(backup))
+                    {
+                        if (!File.Exists(targetPath)) File.Move(backup, targetPath);
+                        else if (StringComparer.OrdinalIgnoreCase.Equals(change.AppliedSha256, await HashFileAsync(targetPath, cancellationToken)))
+                            File.Replace(backup, targetPath, null);
+                        else throw new IOException($"The save changed during recovery. Its original is preserved at '{backup}'.");
+                    }
+                    continue;
+                }
                 if (!File.Exists(targetPath)
                     || !StringComparer.OrdinalIgnoreCase.Equals(
                         change.OriginalSha256,
