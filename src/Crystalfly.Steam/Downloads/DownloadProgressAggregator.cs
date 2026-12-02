@@ -6,7 +6,8 @@ public sealed class DownloadProgressAggregator
     private readonly long _totalBytes;
     private readonly Action<SteamDownloadProgress>? _report;
     private readonly TimeProvider _timeProvider;
-    private readonly List<(long Timestamp, long Bytes)> _samples = [];
+    private readonly Queue<(long Timestamp, long Bytes)> _samples = new();
+    private (long Timestamp, long Bytes) _windowStart;
     private readonly object _sync = new();
     private long _completedBytes;
     private long _networkBytes;
@@ -26,7 +27,7 @@ public sealed class DownloadProgressAggregator
         _totalBytes = totalBytes;
         _report = report;
         _timeProvider = timeProvider;
-        _samples.Add((_timeProvider.GetTimestamp(), 0));
+        _windowStart = (_timeProvider.GetTimestamp(), 0);
     }
 
     public SteamDownloadProgress CompleteChunk(
@@ -45,15 +46,12 @@ public sealed class DownloadProgressAggregator
             if (includeInSpeed)
                 _networkBytes = checked(_networkBytes + byteCount);
             long now = _timeProvider.GetTimestamp();
-            _samples.Add((now, _networkBytes));
+            _samples.Enqueue((now, _networkBytes));
             long cutoff = now - checked((long)(SpeedWindow.TotalSeconds * _timeProvider.TimestampFrequency));
-            int removeCount = 0;
-            while (removeCount + 1 < _samples.Count && _samples[removeCount + 1].Timestamp <= cutoff)
-                removeCount++;
-            if (removeCount > 0)
-                _samples.RemoveRange(0, removeCount);
+            while (_samples.TryPeek(out var oldest) && oldest.Timestamp <= cutoff)
+                _windowStart = _samples.Dequeue();
 
-            (long timestamp, long bytes) = _samples[0];
+            (long timestamp, long bytes) = _windowStart;
             double elapsedSeconds = _timeProvider.GetElapsedTime(timestamp, now).TotalSeconds;
             double bytesPerSecond = elapsedSeconds > 0
                 ? (_networkBytes - bytes) / elapsedSeconds
