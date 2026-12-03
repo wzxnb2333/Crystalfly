@@ -8,7 +8,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Folder Include="Models\" />
     <AvaloniaResource Include="Assets\**" />
     <EmbeddedResource Include="Services\SaveArt\classdata.tpk" LogicalName="Crystalfly.SaveArt.ClassDatabase" />
     <EmbeddedResource Include="Services\SaveFields\zh-CN\*.json" LogicalName="Crystalfly.SaveFields.%(Filename)%(Extension)" />

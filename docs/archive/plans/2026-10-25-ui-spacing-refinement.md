@@ -1,7 +1,5 @@
 # 多页面 UI 精简与对齐实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans. 主代理执行修改；两个 Luna 6（max）子代理只扫描并提出方案。
-
 **Goal:** 减少重复简介与辅助按钮文字，统一间距，并保证存档保存操作首屏可见。
 
 **Architecture:** 沿用 Avalonia/Semi/Ursa、Lucide 图标和现有 `cfp-icon`；以 XAML 排布调整为主，不改变操作命令、确认流程或数据处理。
@@ -19,7 +17,7 @@
 
 ## 实施
 
-- [x] 捕获当前软件与 12 个源码页面，交给两个子代理分别审查。
+- [x] 截取并审查当前软件与 12 个源码页面的画面。
 - [x] 添加最小尺寸中英文保存按钮可见性回归，并确认原排布失败（按钮 Y=735，窗口高 600）。
 - [x] 调整 `MainWindow.axaml`：保存栏上移、整合包辅助工具图标化、下载工具栏收拢、设置对齐、网络测速重排、速通按钮间距。
 - [x] 调整 `ThunderstoreView.axaml`：辅助图标按钮与简介呈现方式统一。

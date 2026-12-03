@@ -1,7 +1,5 @@
 # 速通工作台重构 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** 将速通页重构为不遮挡、可扫描的工作台，并在启动首页增加可维护的 HK / Silksong 社区直达和自定义链接。
 
 **Architecture:** Core 只保存用户自定义链接的可序列化定义和规范化规则；App 层提供内置目录、合并后的 ViewModel 与对话框命令。MainWindow 使用现有 Avalonia/Semi.Avalonia/Lucide 组件，启动页社区栏和速通工作台均复用同一条目模板与 HTTPS 外链打开逻辑。

@@ -1,7 +1,5 @@
 # 下载中心大改造 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** 把下载队列从 `MainViewModel.DownloadQueue.cs`（partial）拆成完整独立的 `DownloadCenterViewModel`，并补齐批量操作、ETA/总览、完成通知、错误分类、时间/耗时与列表组织。
 
 **Architecture:** `DownloadCenterViewModel : ViewModelBase` 通过 `DownloadCenterDependencies` 构造注入依赖，持有 `DownloadQueueService` 与投影逻辑；MainViewModel 构造时创建并暴露 `DownloadCenter` 属性；UI 绑定迁移到 `DownloadCenter.xxx`。`DownloadQueueService` 新增 `ClearCompletedAsync`。

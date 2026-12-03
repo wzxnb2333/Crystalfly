@@ -1,7 +1,5 @@
 # 模组管理大改造 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** 把已安装模组管理从 MainViewModel 拆成 `ModManagementViewModel` + `DependencyGraphViewModel` 两个独立 VM，补齐文件冲突检测、依赖交互增强、检查全部可更新、右侧详情面板。
 
 **Architecture:** 沿用下载中心的领域 VM 模式（构造注入）。`ModManagementViewModel` 迁移已安装模组集合/过滤/命令，`DependencyGraphViewModel` 封装现有 `DependencyGraphModel`；Core 新增 `ModConflictDetector` 服务检测模组间文件冲突。

@@ -1,7 +1,5 @@
 # Speedrun Activity 赛况加载与刷新机制 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** 将 Speedrun Activity 赛况动态从"每次切页触发加载"改为"内存常驻 + 15 分钟后台定时刷新"，实现切页秒开、提醒去重、toast 仅限 Speedrun 页、离线兜底。
 
 **Architecture:** 数据常驻现有 `SpeedrunActivities` / `VisibleSpeedrunActivities` 集合；新增 `speedrunActivityLastLoadedAt` 记录缓存新鲜度；切页时 `EnsureSpeedrunActivityLoaded()` 只在无缓存时显示 loading、缓存过期时后台静默刷新；`InitializeAsync` 启动 15 分钟后台循环刷新；`SpeedrunActivityDetector` 合并文档已知 RunId 消除重复检测；toast 触发前检查当前页。

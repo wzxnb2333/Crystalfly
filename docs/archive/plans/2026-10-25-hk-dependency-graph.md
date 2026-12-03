@@ -1,7 +1,5 @@
 # HK 模组依赖图修复计划
 
-> **For agentic workers:** Use superpowers:executing-plans to implement this plan task-by-task.
-
 **Goal:** 补全可确定的依赖关系，让卡片可以越过坐标原点自由拖动，并将详情改为画布内的小窗。
 
 **Architecture:** 复用现有 Avalonia 图模型和安装记录。安装记录保留已安装版本的依赖；同版本目录补充遗漏，缺失依赖按目录递归展开。世界坐标允许负数，绘制坐标相对于图形边界归一化，拖动卡片不改变视口平移。

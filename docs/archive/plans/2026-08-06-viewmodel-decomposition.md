@@ -1,7 +1,5 @@
 # VM 拆分 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** 拆出 `SettingsViewModel`、`InstancesViewModel`、`ProtocolService` 三个领域单元，MainWindow 后置瘦身（`MotionCoordinator` + 交互分组），产出领域 VM 拆分规范文档与 `ViewModelBase` 基础设施。
 
 **Architecture:** 组合模式（MainViewModel 持有领域 VM，`CurrentPage` + `IsVisible` 绑定不变），构造注入（`XxxDependencies` record），共享状态由 MainViewModel 协调。`MotionCoordinator` 承接动画逻辑，交互处理器按区域分组 partial。

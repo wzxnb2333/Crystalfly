@@ -1,7 +1,5 @@
 # Crystalfly 0.6.1 补齐 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** 将遗漏的 UI、配置、存档编辑、动画和目录防护功能安全整合到最新 main，并作为 0.6.1 发布。
 
 **Architecture:** 保持 `origin/main` 作为唯一产品基线；从 `E:\AI_collection\crystalfly` 的未提交工作复制最小产品差异，而非回退整个旧工作树。新增的核心读写服务维持实例/快照范围、原子写入和进程互斥；UI 只绑定现有 MainViewModel 与实例选择状态。
