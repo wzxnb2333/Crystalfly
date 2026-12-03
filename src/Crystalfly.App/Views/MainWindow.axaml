@@ -33,9 +33,17 @@
         <x:Int32 x:Key="Zero">0</x:Int32>
         <ImageBrush x:Key="AmethystBackgroundBrush" Source="/Assets/amethyst-cavern.jpg" Stretch="UniformToFill" Opacity="0.9" />
         <Bitmap x:Key="AmethystSunlightMap">avares://Crystalfly.App/Assets/amethyst-sunlight.png</Bitmap>
+        <Bitmap x:Key="KnightGameIcon">avares://Crystalfly.App/Assets/knight-icon.png</Bitmap>
+        <Bitmap x:Key="HornetGameIcon">avares://Crystalfly.App/Assets/hornet-icon.png</Bitmap>
     </Window.Resources>
 
     <Window.Styles>
+        <Style Selector="Image.cfp-speedrun-game-logo">
+            <Setter Property="Source" Value="{StaticResource KnightGameIcon}" />
+        </Style>
+        <Style Selector="Image.cfp-speedrun-game-logo.silksong">
+            <Setter Property="Source" Value="{StaticResource HornetGameIcon}" />
+        </Style>
         <Style Selector="Grid#WorkspaceLayout.amethyst">
             <Setter Property="Background" Value="{DynamicResource AmethystBackgroundBrush}" />
         </Style>
@@ -266,10 +274,10 @@
                                     AutomationProperties.Name="{Binding GameAvatarHint}"
                                     HorizontalAlignment="Center">
                                 <Grid Width="64" Height="64" IsHitTestVisible="False">
-                                    <Image Name="KnightGameAvatar" Source="/Assets/knight-icon.png" Stretch="Uniform" RenderTransformOrigin="50%,50%">
+                                    <Image Name="KnightGameAvatar" Source="{StaticResource KnightGameIcon}" Stretch="Uniform" RenderTransformOrigin="50%,50%">
                                         <Image.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1" /></Image.RenderTransform>
                                     </Image>
-                                    <Image Name="HornetGameAvatar" Source="/Assets/hornet-icon.png" Stretch="Uniform" Opacity="0" RenderTransformOrigin="50%,50%">
+                                    <Image Name="HornetGameAvatar" Source="{StaticResource HornetGameIcon}" Stretch="Uniform" Opacity="0" RenderTransformOrigin="50%,50%">
                                         <Image.RenderTransform><ScaleTransform ScaleX="0.94" ScaleY="0.94" /></Image.RenderTransform>
                                     </Image>
                                 </Grid>
@@ -1977,16 +1985,22 @@
                         </Border>
                         <ScrollViewer x:Name="SpeedrunActivityList" Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                             <ItemsControl ItemsSource="{Binding VisibleSpeedrunActivities}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <VirtualizingStackPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Border Classes="cfp-speedrun-activity-row" Classes.wr="{Binding IsWorldRecord}" Margin="0,0,0,6" Padding="12,9">
                                             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
                                                 <Grid Width="50" Height="44" VerticalAlignment="Center" AutomationProperties.Name="{Binding KindText}">
-                                                    <Image Source="/Assets/knight-icon.png" IsVisible="{Binding !IsSilksongGame}" Width="40" Height="40" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" />
-                                                    <Image Source="/Assets/hornet-icon.png" IsVisible="{Binding IsSilksongGame}" Width="40" Height="40" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" />
-                                                    <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" MinWidth="26" MinHeight="17"
-                                                            Background="{DynamicResource CfSurfaceBrush}" BorderBrush="{DynamicResource CfBorderBrush}" BorderThickness="1" CornerRadius="5" Padding="4,1">
-                                                        <TextBlock Text="{Binding RankBadge}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource CfAccentTextBrush}" HorizontalAlignment="Center" />
+                                                    <Image Classes="cfp-speedrun-game-logo" Classes.silksong="{Binding IsSilksongGame}"
+                                                           Width="40" Height="40" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                    <Border Classes="cfp-rank-badge" Classes.gold="{Binding IsNewWorldRecord}"
+                                                            HorizontalAlignment="Right" VerticalAlignment="Bottom" MinWidth="26" MinHeight="17"
+                                                            BorderThickness="1" CornerRadius="5" Padding="4,1">
+                                                        <TextBlock Text="{Binding RankBadge}" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" />
                                                     </Border>
                                                 </Grid>
                                                 <StackPanel Grid.Column="1" Spacing="2">

@@ -530,6 +530,30 @@
         <Setter Property="BorderBrush" Value="{DynamicResource CfWarningBrush}" />
     </Style>
 
+    <Style Selector="Border.cfp-rank-badge">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+    </Style>
+
+    <Style Selector="Border.cfp-rank-badge > TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource CfAccentTextBrush}" />
+    </Style>
+
+    <Style Selector="Border.cfp-rank-badge.gold">
+        <Setter Property="Background">
+            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                <GradientStop Offset="0" Color="#FFF0AE" />
+                <GradientStop Offset="0.55" Color="#F4CA64" />
+                <GradientStop Offset="1" Color="#DCA044" />
+            </LinearGradientBrush>
+        </Setter>
+        <Setter Property="BorderBrush" Value="#85601C" />
+    </Style>
+
+    <Style Selector="Border.cfp-rank-badge.gold > TextBlock">
+        <Setter Property="Foreground" Value="#382708" />
+    </Style>
+
     <Style Selector="TextBlock.cfp-tabular">
         <Setter Property="FontFeatures" Value="tnum" />
     </Style>

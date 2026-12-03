@@ -5,17 +5,114 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Networking;
+using Crystalfly.Core.Serialization;
+using Crystalfly.Core.Speedrun;
 
 namespace Crystalfly.App.Tests.Ui;
 
 public sealed class SpeedrunWorkspaceLayoutTests
 {
+    [AvaloniaFact]
+    public async Task Activity_tab_renders_the_cached_viewport_and_keeps_its_refresh_when_reopened()
+    {
+        using var directory = ViewModels.TempDirectory.Create();
+        var checkedAt = DateTimeOffset.UtcNow.AddDays(-1);
+        var games = Enum.GetValues<SpeedrunGame>();
+        var ranks = new[] { (SpeedrunActivityKind.WorldRecord, 1), (SpeedrunActivityKind.TiedWorldRecord, 1),
+            (SpeedrunActivityKind.SecondPlace, 2), (SpeedrunActivityKind.ThirdPlace, 3) };
+        var entries = Enumerable.Range(0, 100).Select(index =>
+        {
+            var (kind, place) = ranks[index / 2 % ranks.Length];
+            var board = new SpeedrunBoardDescriptor(games[index % games.Length], "any", "Any%", null, null, []);
+            var run = new SpeedrunPodiumEntry($"run-{index}", place, $"Runner {index}", "PT32M16S", 1936, checkedAt, null);
+            return new SpeedrunActivityEntry(run.RunId, kind, board, run, checkedAt);
+        }).ToArray();
+        await AtomicJsonStore.WriteAsync(Path.Combine(directory.DirectoryPath, "speedrun-activity.json"),
+            new SpeedrunActivityDocument { Activities = entries });
+        using var policy = new NetworkPolicy();
+        using var handler = new PausedBoardHandler();
+        using var http = new HttpClient(handler);
+        var client = new SpeedrunComClient(http, Path.Combine(directory.DirectoryPath, "boards"), policy);
+        await using var model = new MainViewModel(directory.DirectoryPath, speedrunComClientOverride: client) { CurrentPage = "Speedrun" };
+        var window = new MainWindow { Width = 1100, Height = 720 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            var tabs = window.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("cfp-speedrun-tab-segment")).ToArray();
+            var activity = tabs.Single(b => Equals(b.CommandParameter, "Activity"));
+            var environment = tabs.Single(b => Equals(b.CommandParameter, "Environment"));
+            var list = window.FindControl<ScrollViewer>("SpeedrunActivityList")!;
+            var progress = window.FindControl<Grid>("SpeedrunActivityFooter")!.GetVisualDescendants().OfType<ProgressBar>().Single();
+            UiInteraction.Click(window, activity);
+            var first = await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            UiInteraction.Layout(window);
+            Assert.True(list.IsEffectivelyVisible && progress.IsEffectivelyVisible);
+            Assert.Equal(entries.Length, model.VisibleSpeedrunActivities.Count);
+            Border[] Rows() => list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("cfp-speedrun-activity-row")).ToArray();
+            var rows = Rows();
+            Assert.Contains(rows, row => row.DataContext is SpeedrunActivityItemViewModel { RunId: "run-0" });
+            int viewportRows = (int)Math.Ceiling(list.Bounds.Height / rows[0].Bounds.Height);
+            UiInteraction.Click(window, environment);
+            Assert.False(list.IsEffectivelyVisible);
+            UiInteraction.Click(window, activity);
+            Assert.True(progress.IsEffectivelyVisible);
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                $"Cached {entries.Length}, realized {rows.Length}, viewport fits {viewportRows}, refresh on UI {first.OnUi}, original request cancelled {first.Token.IsCancellationRequested}.");
+            Assert.InRange(rows.Length, 1, viewportRows * 2);
+            Assert.False(first.OnUi);
+            Assert.False(first.Token.IsCancellationRequested);
+
+            list.ScrollToEnd();
+            UiInteraction.Layout(window);
+            Assert.True(list.Offset.Y > 0);
+            var last = Assert.Single(Rows(), row => row.DataContext is SpeedrunActivityItemViewModel { RunId: "run-99" });
+            Assert.True(UiInteraction.Bounds(last, window).Intersects(UiInteraction.Bounds(list, window)));
+            var offsetAtEnd = list.Offset;
+            handler.Release.TrySetResult();
+            await UiInteraction.UntilAsync(() => !model.IsSpeedrunActivityLoading);
+            UiInteraction.Layout(window);
+            Assert.False(progress.IsEffectivelyVisible);
+            Assert.Equal(offsetAtEnd, list.Offset);
+            if (Environment.GetEnvironmentVariable("CRYSTALFLY_UI_SCAN_DIR") is { Length: > 0 } output)
+            {
+                Directory.CreateDirectory(output);
+                list.Offset = default;
+                foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
+                {
+                    window.RequestedThemeVariant = theme;
+                    UiInteraction.Capture(window, $"SpeedrunActivity-{theme.Key}");
+                }
+            }
+        }
+        finally
+        {
+            handler.Release.TrySetResult();
+            CloseImmediately(window);
+        }
+    }
+
+    private sealed class PausedBoardHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource<(bool OnUi, CancellationToken Token)> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Started.TrySetResult((Dispatcher.UIThread.CheckAccess(), cancellationToken));
+            await Release.Task.WaitAsync(cancellationToken);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("""{"data":[]}""") };
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(900, 0, UiLanguage.SimplifiedChinese)]
     [InlineData(900, 24, UiLanguage.English)]

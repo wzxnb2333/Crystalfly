@@ -161,7 +161,7 @@ public partial class MainViewModel
     partial void OnSpeedrunActivityFilterChanged(string value) => ApplySpeedrunActivityFilter();
 
     [RelayCommand]
-    private Task RefreshSpeedrunActivityAsync() => LoadSpeedrunActivityAsync(forceRefresh: true, showLoading: true);
+    private Task RefreshSpeedrunActivityAsync() => BeginSpeedrunActivityLoad(forceRefresh: true);
 
     [RelayCommand]
     private void SelectSpeedrunActivityFilter(string? filter)
@@ -184,24 +184,19 @@ public partial class MainViewModel
     [RelayCommand]
     private void DismissSpeedrunReminder() => SpeedrunReminderText = string.Empty;
 
-    private void BeginSpeedrunActivityLoad(bool forceRefresh, bool showLoading = true) =>
+    private Task BeginSpeedrunActivityLoad(bool forceRefresh, bool showLoading = true) =>
         speedrunLeaderboardLoadTask = LoadSpeedrunActivityAsync(forceRefresh, showLoading);
 
     private void EnsureSpeedrunActivityLoaded()
     {
-        if (speedrunActivityLastLoadedAt is { } lastLoaded
-            && speedrunComClient.UtcNow - lastLoaded < SpeedrunActivityCacheLifetime)
+        if (IsSpeedrunActivityLoading || (speedrunActivityLastLoadedAt is { } lastLoaded
+            && speedrunComClient.UtcNow - lastLoaded < SpeedrunActivityCacheLifetime))
         {
             return;
         }
 
-        if (speedrunActivityLastLoadedAt is null)
-        {
-            BeginSpeedrunActivityLoad(forceRefresh: false, showLoading: true);
-            return;
-        }
-
-        BeginSpeedrunActivityLoad(forceRefresh: true, showLoading: false);
+        bool firstLoad = speedrunActivityLastLoadedAt is null;
+        _ = BeginSpeedrunActivityLoad(forceRefresh: !firstLoad, showLoading: firstLoad);
     }
 
     internal Task StartSpeedrunActivityRefreshLoop() =>
@@ -221,8 +216,10 @@ public partial class MainViewModel
 
                 try
                 {
-                    BeginSpeedrunActivityLoad(forceRefresh: true, showLoading: false);
-                    await speedrunLeaderboardLoadTask;
+                    if (!IsSpeedrunActivityLoading)
+                    {
+                        await BeginSpeedrunActivityLoad(forceRefresh: true, showLoading: false);
+                    }
                 }
                 catch (OperationCanceledException) when (!lifetimeCancellation.IsCancellationRequested)
                 {
@@ -241,6 +238,7 @@ public partial class MainViewModel
 
     private async Task LoadSpeedrunActivityAsync(bool forceRefresh, bool showLoading)
     {
+        Task previousLoad = speedrunLeaderboardLoadTask;
         long generation = Interlocked.Increment(ref speedrunLeaderboardLoadGeneration);
         var replacement = new CancellationTokenSource();
         var previous = Interlocked.Exchange(ref speedrunLeaderboardLoadCancellation, replacement);
@@ -261,90 +259,47 @@ public partial class MainViewModel
 
         try
         {
-            SpeedrunActivityDocument document = await ReadSpeedrunActivityDocumentAsync(cancellationToken);
+            if (!previousLoad.IsCompleted)
+            {
+                // A manual refresh may replace a writer already committing the previous baseline.
+                await previousLoad.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+            }
+            SpeedrunActivityDocument document = await Task.Run(
+                () => ReadSpeedrunActivityDocumentAsync(cancellationToken), cancellationToken);
             if (!IsCurrentSpeedrunActivityLoad(generation))
             {
                 return;
             }
             if (SpeedrunActivities.Count == 0 && document.Activities.Count > 0)
             {
-                Replace(SpeedrunActivities, document.Activities.Select(ProjectActivity));
-                ApplySpeedrunActivityFilter();
+                ShowSpeedrunActivityEntries(document.Activities);
                 speedrunActivityStatuses = [SpeedrunDataStatus.Cached];
                 speedrunActivityFetchedAt = document.Boards.Values.MaxBy(board => board.LastSuccessfulCheck)?.LastSuccessfulCheck;
                 speedrunActivityShowLoading = false;
                 speedrunActivityStatusCleared = false;
                 UpdateSpeedrunActivityTexts();
             }
-            var successful = new List<SpeedrunBoardSnapshot>();
-            var failures = new List<string>();
-            var statuses = new List<SpeedrunDataStatus>();
-            DateTimeOffset? fetchedAt = null;
-            using var gate = new SemaphoreSlim(3, 3);
-            foreach (SpeedrunGame game in Enum.GetValues<SpeedrunGame>())
-            {
-                SpeedrunDataResult<IReadOnlyList<SpeedrunBoardDescriptor>> boards = await speedrunComClient
-                    .GetBoardsAsync(game, forceRefresh, cancellationToken);
-                statuses.Add(boards.Status);
-                fetchedAt = Latest(fetchedAt, boards.FetchedAt);
-                if (boards.Data is null)
-                {
-                    failures.Add(boards.Reason ?? Loc["SpeedrunActivityUnavailable"]);
-                    continue;
-                }
-                Task[] tasks = boards.Data.Select(async board =>
-                {
-                    await gate.WaitAsync(cancellationToken);
-                    try
-                    {
-                        SpeedrunDataResult<SpeedrunBoardSnapshot> result = await speedrunComClient
-                            .GetPodiumAsync(board, forceRefresh, cancellationToken);
-                        lock (successful)
-                        {
-                            statuses.Add(result.Status);
-                            fetchedAt = Latest(fetchedAt, result.FetchedAt);
-                            if (result.Data is not null)
-                            {
-                                successful.Add(result.Data);
-                            }
-                            else
-                            {
-                                failures.Add(result.Reason ?? board.DisplayName);
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        gate.Release();
-                    }
-                }).ToArray();
-                await Task.WhenAll(tasks);
-            }
+            var refresh = await Task.Run(
+                () => RefreshSpeedrunBoardsAsync(document, forceRefresh, cancellationToken), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!IsCurrentSpeedrunActivityLoad(generation))
             {
                 return;
             }
-
-            SpeedrunActivityDetectionResult detection = SpeedrunActivityDetector.Apply(
-                document,
-                successful,
-                speedrunComClient.UtcNow);
-            await AtomicJsonStore.WriteAsync(SpeedrunActivityPath, detection.Document, cancellationToken);
-            speedrunActivityStatuses = statuses;
-            speedrunActivityFailureCount = failures.Count;
-            speedrunActivityFetchedAt = fetchedAt;
+            speedrunActivityStatuses = refresh.Statuses;
+            speedrunActivityFailureCount = refresh.FailureCount;
+            speedrunActivityFetchedAt = refresh.FetchedAt;
             speedrunActivityShowLoading = false;
             speedrunActivityStatusCleared = false;
             speedrunActivityUnavailable = false;
             speedrunActivityErrorOverride = null;
             UpdateSpeedrunActivityTexts();
-            Replace(SpeedrunActivities, detection.Document.Activities.Select(ProjectActivity));
-            ApplySpeedrunActivityFilter();
+            ShowSpeedrunActivityEntries(refresh.Detection.Document.Activities);
             speedrunActivityLastLoadedAt = speedrunComClient.UtcNow;
 
             if (CurrentPage == "Speedrun")
             {
-                foreach (SpeedrunActivityEntry activity in detection.NewActivities)
+                foreach (SpeedrunActivityEntry activity in refresh.Detection.NewActivities)
                 {
                     NotifyToast(ActivityToastText(activity));
                 }
@@ -355,6 +310,7 @@ public partial class MainViewModel
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
+            if (!IsCurrentSpeedrunActivityLoad(generation)) return;
             speedrunActivityUnavailable = true;
             speedrunActivityErrorOverride = Loc.ErrorMessageFor(exception);
             speedrunActivityShowLoading = false;
@@ -369,6 +325,53 @@ public partial class MainViewModel
                 OnPropertyChanged(nameof(ShowSpeedrunActivityEmptyState));
             }
         }
+    }
+
+    private sealed record SpeedrunBoardRefresh(
+        SpeedrunActivityDetectionResult Detection, IReadOnlyList<SpeedrunDataStatus> Statuses,
+        int FailureCount, DateTimeOffset? FetchedAt);
+
+    private async Task<SpeedrunBoardRefresh> RefreshSpeedrunBoardsAsync(
+        SpeedrunActivityDocument document, bool forceRefresh, CancellationToken cancellationToken)
+    {
+        var successful = new List<SpeedrunBoardSnapshot>();
+        var statuses = new List<SpeedrunDataStatus>();
+        int failureCount = 0;
+        DateTimeOffset? fetchedAt = null;
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = cancellationToken };
+        foreach (SpeedrunGame game in Enum.GetValues<SpeedrunGame>())
+        {
+            var boards = await speedrunComClient.GetBoardsAsync(game, forceRefresh, cancellationToken);
+            statuses.Add(boards.Status);
+            fetchedAt = Latest(fetchedAt, boards.FetchedAt);
+            if (boards.Data is null)
+            {
+                failureCount++;
+                continue;
+            }
+            await Parallel.ForEachAsync(boards.Data, options, async (board, token) =>
+            {
+                var podium = await speedrunComClient.GetPodiumAsync(board, forceRefresh, token);
+                lock (successful)
+                {
+                    statuses.Add(podium.Status);
+                    fetchedAt = Latest(fetchedAt, podium.FetchedAt);
+                    if (podium.Data is { } snapshot) successful.Add(snapshot);
+                    else failureCount++;
+                }
+            });
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        var detection = SpeedrunActivityDetector.Apply(document, successful, speedrunComClient.UtcNow);
+        await AtomicJsonStore.WriteAsync(SpeedrunActivityPath, detection.Document, cancellationToken);
+        return new(detection, statuses, failureCount, fetchedAt);
+    }
+
+    private void ShowSpeedrunActivityEntries(IReadOnlyList<SpeedrunActivityEntry> entries)
+    {
+        if (SpeedrunActivities.Select(item => item.Entry).SequenceEqual(entries)) return;
+        Replace(SpeedrunActivities, entries.Select(ProjectActivity));
+        ApplySpeedrunActivityFilter();
     }
 
     // Re-renders the activity status line, error, checked-at text and the activity
@@ -521,6 +524,7 @@ public sealed record SpeedrunActivityItemViewModel(
     public string RunId => Entry.RunId;
     public SpeedrunPodiumEntry Run => Entry.Run;
     public bool IsWorldRecord => Entry.IsWorldRecord;
+    public bool IsNewWorldRecord => Entry.Kind == SpeedrunActivityKind.WorldRecord;
     public bool IsSilksongGame => Entry.Board.Game is SpeedrunGame.Silksong or SpeedrunGame.SilksongExtensions;
     public string RankBadge => Entry.Kind switch
     {
