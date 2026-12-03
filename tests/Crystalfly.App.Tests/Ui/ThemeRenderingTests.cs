@@ -277,7 +277,8 @@ public sealed class ThemeRenderingTests
             Assert.Equal(HorizontalAlignment.Stretch, loading.HorizontalContentAlignment);
             Assert.Equal(VerticalAlignment.Stretch, loading.VerticalContentAlignment);
 
-            var root = Assert.IsType<Grid>(window.Content);
+            var root = Assert.IsType<Grid>(window.FindControl<Grid>("WorkspaceLayout"));
+            Assert.True(root.IsVisualAncestorOf(loading));
             var overlay = Assert.Single(root.Children.OfType<OverlayDialogHost>());
             Assert.Same(overlay, root.Children[^1]);
             Assert.DoesNotContain(overlay, loading.GetLogicalDescendants());
@@ -292,6 +293,11 @@ public sealed class ThemeRenderingTests
             Assert.Equal("Working", loadingMessage.Text);
             var downloadProgress = Assert.IsType<ProgressBar>(
                 window.FindControl<ProgressBar>("SteamDownloadProgress"));
+            await UiInteraction.UntilAsync(() =>
+            {
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                return downloadProgress.Value == viewModel.DownloadProgress;
+            });
             Assert.Equal(0.4, downloadProgress.Value);
         }
         finally

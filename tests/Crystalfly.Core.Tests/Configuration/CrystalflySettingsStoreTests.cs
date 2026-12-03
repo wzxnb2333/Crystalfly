@@ -99,6 +99,7 @@ public sealed class CrystalflySettingsStoreTests : IDisposable
             expected with
             {
                 AccentColor = "#7E22CE",
+                UseCustomAccent = true,
                 GameWorkspaces = [],
                 CustomCatalogs = [],
                 GameDirectories = [],

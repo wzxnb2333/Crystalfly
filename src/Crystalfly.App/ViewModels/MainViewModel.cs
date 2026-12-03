@@ -1598,6 +1598,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             var catalogChanged = await Task.Run(() =>
                 !string.Equals(CrystalflyJson.Serialize(previousCatalog), CrystalflyJson.Serialize(refreshedCatalog),
                     StringComparison.Ordinal), lifetimeCancellation.Token);
+            await initialInstanceRefresh;
             catalog = refreshedCatalog;
             RebuildCustomModLinksOptions();
             ModManagement.RebuildStatusOptions();
@@ -1606,7 +1607,6 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             PopulateDownloadBuilds();
             if (catalogChanged && Directory.Exists(VersionRoot))
             {
-                await initialInstanceRefresh;
                 await RefreshInstancesAsync(showBusy: false);
             }
         }
@@ -2015,10 +2015,10 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                                 var loaderReceipt = await loaderManager.GetReceiptAsync(cancellationToken, state).ConfigureAwait(false);
                                 var loaderInspection = await LoaderStateDetector.InspectAsync(record.RootPath, loaderReceipt, cancellationToken).ConfigureAwait(false);
                                 var loaderState = loaderInspection.State;
-                                scanInspections[record.RootPath] = new(loaderInspection, loaderReceipt, state);
                                 var modCount = record.GameId == GameId.Silksong
                                     ? state!.Packages.Count(item => !item.IsLoader)
                                     : (await CreateModManager(record).DiscoverAsync(loaderInspection.PackageId ?? loaderState.ToString(), cancellationToken).ConfigureAwait(false)).Mods.Count;
+                                scanInspections[record.RootPath] = new(loaderInspection, loaderReceipt, state);
                                 return ((InstanceRecord Record, LoaderState LoaderState,
                                     InstalledPackageReceipt? LoaderReceipt, int ModCount)?)
                                     (record, loaderState, loaderReceipt, modCount);
@@ -2134,9 +2134,12 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         {
             suppressInstanceDetailsReload = false;
         }
-        UpdateSelectedInstanceDetails(previousSelection, SelectedInstance,
-            SelectedInstance is { } selected && inspections is not null ? inspections.GetValueOrDefault(selected.RootPath) : null,
-            deferLoading: deferLoading);
+        var inspection = SelectedInstance is { } selected ? inspections?.GetValueOrDefault(selected.RootPath) : null;
+        // A row retained after an I/O failure has no fresh inspection to authorize its details.
+        bool retainedAfterReadFailure = SelectedInstance is not null && inspections is not null && inspection is null;
+        UpdateSelectedInstanceDetails(previousSelection, SelectedInstance, inspection,
+            deferLoading: deferLoading || retainedAfterReadFailure);
+        if (retainedAfterReadFailure) IsLoadingInstanceDetails = false;
         PopulateSpeedrunInstances();
         PopulateDownloadBuilds();
         // Restore the speedrun selection only when the remembered instance actually is one.

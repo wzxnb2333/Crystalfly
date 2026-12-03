@@ -66,7 +66,9 @@ public sealed partial class ThunderstoreUiTests
                 Assert.Equal("Author-Alpha", model.SelectedInstalled?.FullName);
                 AssertAction("TsUnpin");
                 UiInteraction.Click(window, BetaPin());
-                await UiInteraction.UntilAsync(() => model.Installed.Any(p => p.FullName == "Author-Beta" && !p.Pinned));
+                await Assert.IsAssignableFrom<Task>(model.TogglePinnedCommand.ExecutionTask).WaitAsync(TimeSpan.FromSeconds(5));
+                UiInteraction.Layout(window);
+                Assert.False(Assert.Single(model.Installed, p => p.FullName == "Author-Beta").Pinned);
                 AssertAction("TsPin");
                 owner.SelectedLanguage = new(UiLanguage.SimplifiedChinese, "简体中文");
                 UiInteraction.Layout(window);

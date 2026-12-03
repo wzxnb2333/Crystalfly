@@ -64,7 +64,8 @@ public sealed class InstalledGameManagementTests : IDisposable
         await SaveSettingsAsync(appData, versions, gameId);
         await using var viewModel = CreateViewModel(appData);
         await InitializeAsync(viewModel);
-        await (Task)typeof(MainViewModel).GetField("detailsLoadTask", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewModel)!;
+        var detailsTask = typeof(MainViewModel).GetField("detailsLoadTask", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        await (Task)detailsTask.GetValue(viewModel)!;
         var selectedId = viewModel.SelectedInstance!.Id;
         Assert.Equal(game, viewModel.SelectedInstance.RootPath);
         var lockPath = lockMarker ? InstanceSidecar.GetMarkerPath(game) : Path.Combine(
@@ -80,7 +81,10 @@ public sealed class InstalledGameManagementTests : IDisposable
             Assert.Equal(selectedId, viewModel.SelectedInstance?.Id);
             Assert.Contains(viewModel.Instances.VisibleInstances, instance => instance.RootPath == game);
             Assert.Contains(viewModel.Instances.Instances, instance => instance.RootPath == healthy);
-            Assert.False(string.IsNullOrWhiteSpace(viewModel.ErrorMessage));
+            await (Task)detailsTask.GetValue(viewModel)!;
+            Assert.Contains(viewModel.Loc["ScanPartial"], viewModel.ErrorMessage ?? string.Empty);
+            Assert.False(viewModel.IsLoadingInstanceDetails);
+            Assert.False(viewModel.CanAttemptLaunch);
         }
         if (!lockMarker) File.Delete(lockPath);
 
