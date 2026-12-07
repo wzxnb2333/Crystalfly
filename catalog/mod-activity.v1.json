@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T11:29:56.0000000+00:00",
-  "sourceRevision": "029baedec3612ec674c5b77c8ed2b1d9414d7245",
+  "generatedAt": "2026-12-06T19:57:09.0000000+00:00",
+  "sourceRevision": "a129811b5711e19a8a36af13ddcd76554255ec9a",
   "entries": [
     {
       "id": "hkmod:AbsRad Configurable Attacks",
@@ -136,7 +136,7 @@
     {
       "id": "hkmod:Architect",
       "addedAt": "2025-06-17T15:45:52.0000000+00:00",
-      "updatedAt": "2026-11-28T02:37:20.0000000+00:00"
+      "updatedAt": "2026-12-06T10:54:08.0000000+00:00"
     },
     {
       "id": "hkmod:ArchitectLegacy",
@@ -197,6 +197,11 @@
       "id": "hkmod:BaldurRngConfig",
       "addedAt": "2025-07-31T15:15:07.0000000+00:00",
       "updatedAt": "2025-07-31T15:15:07.0000000+00:00"
+    },
+    {
+      "id": "hkmod:Baseball Minigame",
+      "addedAt": "2026-12-04T18:54:34.0000000+00:00",
+      "updatedAt": "2026-12-04T18:54:34.0000000+00:00"
     },
     {
       "id": "hkmod:BenchDeploy",
@@ -371,7 +376,7 @@
     {
       "id": "hkmod:BugPrince",
       "addedAt": "2025-06-11T19:04:42.0000000+00:00",
-      "updatedAt": "2026-09-29T04:24:13.0000000+00:00"
+      "updatedAt": "2026-12-04T17:46:21.0000000+00:00"
     },
     {
       "id": "hkmod:Bullshittery",
@@ -471,7 +476,7 @@
     {
       "id": "hkmod:Charm Rebalanced",
       "addedAt": "2026-05-15T17:48:07.0000000+00:00",
-      "updatedAt": "2026-09-26T06:11:34.0000000+00:00"
+      "updatedAt": "2026-12-04T17:47:50.0000000+00:00"
     },
     {
       "id": "hkmod:CharmPatch",
@@ -584,6 +589,11 @@
       "updatedAt": "2024-04-12T18:50:54.0000000+00:00"
     },
     {
+      "id": "hkmod:CosmicClone",
+      "addedAt": "2026-12-06T19:57:09.0000000+00:00",
+      "updatedAt": "2026-12-06T19:57:09.0000000+00:00"
+    },
+    {
       "id": "hkmod:CountDownForLife",
       "addedAt": "2022-06-26T14:13:51.0000000+00:00",
       "updatedAt": "2022-06-26T14:13:51.0000000+00:00"
@@ -682,6 +692,11 @@
       "id": "hkmod:CustomLogicInjector",
       "addedAt": "2022-01-17T18:45:30.0000000+00:00",
       "updatedAt": "2025-06-01T07:35:27.0000000+00:00"
+    },
+    {
+      "id": "hkmod:CustomMenuBackground",
+      "addedAt": "2026-12-06T10:59:06.0000000+00:00",
+      "updatedAt": "2026-12-06T10:59:06.0000000+00:00"
     },
     {
       "id": "hkmod:CustomPantheon",
@@ -1326,7 +1341,7 @@
     {
       "id": "hkmod:GodSeekerPlus",
       "addedAt": "2021-10-28T21:52:09.0000000+00:00",
-      "updatedAt": "2025-08-26T08:25:41.0000000+00:00"
+      "updatedAt": "2026-12-04T17:45:18.0000000+00:00"
     },
     {
       "id": "hkmod:Godhome Elo Counter",
@@ -1486,12 +1501,17 @@
     {
       "id": "hkmod:HKMP.MoreTeams",
       "addedAt": "2026-11-10T16:31:03.0000000+00:00",
-      "updatedAt": "2026-11-28T02:33:55.0000000+00:00"
+      "updatedAt": "2026-12-06T10:56:02.0000000+00:00"
     },
     {
       "id": "hkmod:HKMP.Rounds",
       "addedAt": "2026-10-06T19:03:11.0000000+00:00",
-      "updatedAt": "2026-11-28T02:34:42.0000000+00:00"
+      "updatedAt": "2026-12-06T10:55:07.0000000+00:00"
+    },
+    {
+      "id": "hkmod:HKMP.SharedGeo",
+      "addedAt": "2026-12-06T10:57:33.0000000+00:00",
+      "updatedAt": "2026-12-06T10:57:33.0000000+00:00"
     },
     {
       "id": "hkmod:HKMP.Spectator",
@@ -2451,7 +2471,7 @@
     {
       "id": "hkmod:ParryMod",
       "addedAt": "2026-11-21T18:28:02.0000000+00:00",
-      "updatedAt": "2026-11-28T02:40:15.0000000+00:00"
+      "updatedAt": "2026-12-04T17:42:55.0000000+00:00"
     },
     {
       "id": "hkmod:PathOfPureVessel",
@@ -3301,7 +3321,7 @@
     {
       "id": "hkmod:UltimateChickenKnight",
       "addedAt": "2026-05-21T16:31:44.0000000+00:00",
-      "updatedAt": "2026-11-29T11:29:56.0000000+00:00"
+      "updatedAt": "2026-12-04T17:44:24.0000000+00:00"
     },
     {
       "id": "hkmod:UnRando",
@@ -3347,6 +3367,11 @@
       "id": "hkmod:UnrestrictedSteelSoul",
       "addedAt": "2024-05-05T10:10:30.0000000+00:00",
       "updatedAt": "2024-05-05T10:10:30.0000000+00:00"
+    },
+    {
+      "id": "hkmod:Unsteady Body",
+      "addedAt": "2026-12-04T19:04:05.0000000+00:00",
+      "updatedAt": "2026-12-04T19:04:05.0000000+00:00"
     },
     {
       "id": "hkmod:Upgraded DreamShield",
