@@ -260,7 +260,14 @@ public sealed class SaveGalleryTests
                 Assert.Equal(replacement, details.Target);
                 Assert.Contains(damaged.Path, details.Message, StringComparison.Ordinal);
                 Assert.Equal(vm.Loc["SaveImport"], details.ConfirmText);
+                await UiInteraction.UntilAsync(() =>
+                {
+                    UiInteraction.Layout(window);
+                    return dialog.IsKeyboardFocusWithin;
+                });
                 vm.IsGameRunning = operation == "running";
+                UiInteraction.Layout(window);
+                Assert.True(dialog.IsKeyboardFocusWithin);
                 var cmd = operation == "cancel" ? details.CancelCommand : details.ConfirmCommand;
                 UiInteraction.Click(window, dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Command == cmd));
                 await import;
