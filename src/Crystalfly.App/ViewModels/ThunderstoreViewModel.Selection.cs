@@ -60,7 +60,8 @@ public sealed partial class ThunderstoreViewModel
     {
         await RunAsync(async () =>
         {
-            if (pendingPlan is null || !GetAvailableInstallTargets().Contains(target))
+            if (pendingPlan is null || !GetAvailableInstallTargets().Contains(target)
+                || launchRepairTarget is not null && target != launchRepairTarget)
                 throw new InvalidOperationException(loc["TsTargetChanged"]);
             var expected = generation;
             var requests = installRequests;

@@ -17,7 +17,7 @@ public sealed record LaunchIssueItemViewModel(
     public bool IsWarning => Severity == LaunchIssueSeverity.Warning;
 }
 
-public sealed record LaunchIssuesDialogResult(bool ForceLaunch, bool DoNotRemind);
+public sealed record LaunchIssuesDialogResult(bool ForceLaunch, bool DoNotRemind, bool RepairDependencies = false);
 
 public sealed partial class LaunchIssuesDialogViewModel : ViewModelBase, IDialogContext
 {
@@ -28,7 +28,9 @@ public sealed partial class LaunchIssuesDialogViewModel : ViewModelBase, IDialog
         string forceLaunchText,
         string cancelText,
         string doNotRemindText,
-        bool canForceLaunch)
+        bool canForceLaunch,
+        string repairDependenciesText = "",
+        bool canRepairDependencies = false)
     {
         Title = title;
         Message = message;
@@ -37,6 +39,8 @@ public sealed partial class LaunchIssuesDialogViewModel : ViewModelBase, IDialog
         CancelText = cancelText;
         DoNotRemindText = doNotRemindText;
         CanForceLaunch = canForceLaunch;
+        RepairDependenciesText = repairDependenciesText;
+        CanRepairDependencies = canRepairDependencies;
     }
 
     public string Title { get; }
@@ -52,6 +56,17 @@ public sealed partial class LaunchIssuesDialogViewModel : ViewModelBase, IDialog
     public string DoNotRemindText { get; }
 
     public bool CanForceLaunch { get; }
+
+    public string RepairDependenciesText { get; }
+
+    public bool CanRepairDependencies { get; }
+
+    [RelayCommand(CanExecute = nameof(CanRepairDependencies))]
+    private void RepairDependencies()
+    {
+        if (CanRepairDependencies)
+            RequestClose?.Invoke(this, new LaunchIssuesDialogResult(false, false, true));
+    }
 
     public bool ShowDoNotRemind => CanForceLaunch
         && Issues.Any(issue => issue.Severity == LaunchIssueSeverity.Warning);

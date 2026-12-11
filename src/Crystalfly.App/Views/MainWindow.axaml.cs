@@ -894,6 +894,8 @@ public partial class MainWindow : Window
             await launchIssuesDialogTask;
             return;
         }
+        var repairTarget = viewModel.SelectedInstance?.Record;
+        var repairIssues = viewModel.LaunchPreflight.Issues.ToArray();
         var running = viewModel.IsSelectedInstanceRunning;
         var canForce = !running && viewModel.LaunchPreflight.CanForceLaunch;
         var dialogViewModel = new LaunchIssuesDialogViewModel(
@@ -903,7 +905,9 @@ public partial class MainWindow : Window
             viewModel.Loc["ForceLaunch"],
             viewModel.Loc[running ? "WindowClose" : "Cancel"],
             viewModel.Loc["DoNotRemindLaunchWarnings"],
-            canForce);
+            canForce,
+            viewModel.Loc["RepairDependencies"],
+            viewModel.CanRepairLaunchDependencies(repairTarget, repairIssues));
         try
         {
             launchIssuesDialogTask = OverlayDialog.ShowCustomAsync<
@@ -914,6 +918,13 @@ public partial class MainWindow : Window
                 OverlayHostId,
                 CreateOverlayOptions());
             var result = await launchIssuesDialogTask;
+            if (result?.RepairDependencies == true)
+            {
+                if (DataContext == viewModel && !closeRequested
+                    && viewModel.CanRepairLaunchDependencies(repairTarget, repairIssues))
+                    await PreviewLaunchDependencyRepairAsync(viewModel, repairTarget!, repairIssues);
+                return;
+            }
             if (result is null || !result.ForceLaunch || viewModel.IsSelectedInstanceRunning)
             {
                 return;

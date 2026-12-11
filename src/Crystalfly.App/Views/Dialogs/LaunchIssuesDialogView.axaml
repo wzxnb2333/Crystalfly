@@ -64,6 +64,13 @@
                         MinWidth="96"
                         u:FocusHelper.DialogFocusHint="True"
                         AutomationProperties.Name="{Binding CancelText}" />
+                <Button Classes="cfp-primary"
+                        Name="RepairLaunchDependenciesButton"
+                        Command="{Binding RepairDependenciesCommand}"
+                        Content="{Binding RepairDependenciesText}"
+                        IsVisible="{Binding CanRepairDependencies}"
+                        MinWidth="112"
+                        AutomationProperties.Name="{Binding RepairDependenciesText}" />
                 <Button Classes="cfp-danger"
                         Command="{Binding ForceLaunchCommand}"
                         Content="{Binding ForceLaunchText}"

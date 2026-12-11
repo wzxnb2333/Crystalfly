@@ -57,7 +57,7 @@ public sealed partial class ThunderstoreViewModel(
         ApplyPackageLocatorSearch(SearchText);
     }
     private Func<InstanceRecord, ThunderstoreInstallPlan, bool, Task>? OfflineInstaller => isOffline() ? installOffline : null;
-    public string ConfirmInstallText => loc[OfflineInstaller is not null ? "TsInstallFromCache" : "TsConfirmInstall"];
+    public string ConfirmInstallText => loc[launchRepairTarget is null && OfflineInstaller is not null ? "TsInstallFromCache" : "TsConfirmInstall"];
     internal void RefreshInstallAction() => OnPropertyChanged(nameof(ConfirmInstallText));
     public LocalizationViewModel Loc => loc;
     public ThunderstorePackageIconLoader? PackageIconLoader => packageIconLoader;
@@ -222,7 +222,7 @@ public sealed partial class ThunderstoreViewModel(
             OnPropertyChanged(nameof(InstalledCount));
         }
     }
-    private void ResetPlan() { HasPlan = false; pendingPlan = null; pendingTarget = null; installTarget = null; installRequests = []; PreviewText = ""; NotifyActions(); }
+    private void ResetPlan() { launchRepairTarget = null; HasPlan = false; pendingPlan = null; pendingTarget = null; installTarget = null; installRequests = []; PreviewText = ""; NotifyActions(); }
     private void Filter(string? locatedPackage = null)
     {
         if (catalog is null || suppressFilters) return;
@@ -472,17 +472,19 @@ public sealed partial class ThunderstoreViewModel(
         var version = SelectedVersion ?? throw new InvalidOperationException(loc["SelectMod"]);
         await CreatePlanAsync(target, selected, version, repair);
     });
-    private void PresentPlan(InstanceRecord target, ThunderstoreInstallPlan plan, bool repair)
+    private void PresentPlan(InstanceRecord target, ThunderstoreInstallPlan plan, bool repair, bool launchDependencyRepair = false)
     {
         if (!GetAvailableInstallTargets().Contains(target)) return;
         PendingUninstall = null;
         pendingPlan = plan;
+        launchRepairTarget = launchDependencyRepair ? target : null;
+        RefreshInstallAction();
         pendingTarget = target.Id;
         installTarget = target;
         installContext = ContextKey();
         installRequests = plan.Packages.Select(item => (item.Package.FullName, (string?)item.Version.VersionNumber)).ToArray();
         InstallTargets.Clear();
-        foreach (var candidate in repair ? [target] : GetAvailableInstallTargets())
+        foreach (var candidate in repair || launchDependencyRepair ? [target] : GetAvailableInstallTargets())
             InstallTargets.Add(new(this, candidate));
         NotifyInstallTarget();
         repairPlan = repair;
@@ -498,7 +500,7 @@ public sealed partial class ThunderstoreViewModel(
         if (ContextKey() != installContext || target.Id != pendingTarget || !GetAvailableInstallTargets().Any(item =>
             item.Id == target.Id && item.RootPath == target.RootPath && item.BuildId == target.BuildId))
             throw new InvalidOperationException(loc["TsTargetChanged"]);
-        if (OfflineInstaller is { } installFromCache)
+        if (launchRepairTarget is null && OfflineInstaller is { } installFromCache)
         {
             await installFromCache(target, plan, repairPlan);
             ResetPlan();

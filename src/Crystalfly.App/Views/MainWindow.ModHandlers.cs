@@ -321,6 +321,13 @@ public partial class MainWindow
         {
             return;
         }
+        await ConfirmRepairDependenciesAsync(viewModel);
+    }
+
+    private async Task ConfirmRepairDependenciesAsync(MainViewModel viewModel)
+    {
+        var target = viewModel.SelectedInstance?.Record;
+        if (target is null || viewModel.IsSelectedInstanceRunning) return;
         try
         {
             var plan = viewModel.ModManagement.CreateModDependencyRepairPlan();
@@ -338,9 +345,9 @@ public partial class MainWindow
                 DependencyPlanDialogView,
                 DependencyPlanDialogViewModel,
                 bool>(dialog, OverlayHostId, CreateOverlayOptions());
-            if (confirmed)
+            if (confirmed && !closeRequested && DataContext == viewModel)
             {
-                await viewModel.ModManagement.RepairModDependenciesCommand.ExecuteAsync(null);
+                await viewModel.EnqueueModDependencyRepairAsync(plan, target);
             }
         }
         catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException)

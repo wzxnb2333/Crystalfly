@@ -139,11 +139,14 @@ public partial class MainViewModel
     }
 
 
-    private async Task EnqueueModDependencyRepairAsync(ModDependencyRepairPlan plan)
+    private Task EnqueueModDependencyRepairAsync(ModDependencyRepairPlan plan) =>
+        EnqueueModDependencyRepairAsync(plan, SelectedInstance?.Record);
+
+    internal async Task EnqueueModDependencyRepairAsync(ModDependencyRepairPlan plan, InstanceRecord? target)
     {
-        if (SelectedInstance is null)
+        if (target is null || SelectedInstance?.Record != target || IsSelectedInstanceRunning)
         {
-            ErrorMessage = Loc["NoInstance"];
+            ErrorMessage = Loc[target is null ? "NoInstance" : IsSelectedInstanceRunning ? "InstanceAlreadyRunning" : "TsTargetChanged"];
             return;
         }
 
@@ -151,7 +154,8 @@ public partial class MainViewModel
         try
         {
             await DownloadCenter.DownloadQueue.InitializeAsync(lifetimeCancellation.Token);
-            var group = ModDependencyRepairQueueGroupFactory.Create(plan, catalog, SelectedInstance.Record);
+            if (SelectedInstance?.Record != target || IsSelectedInstanceRunning) return;
+            var group = ModDependencyRepairQueueGroupFactory.Create(plan, catalog, target);
             var result = await DownloadCenter.EnqueueAsync(group, lifetimeCancellation.Token);
             NotifyToast(result.Added
                 ? Loc["AddedToDownloadQueue"]
