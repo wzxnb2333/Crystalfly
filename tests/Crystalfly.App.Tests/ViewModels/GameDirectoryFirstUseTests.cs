@@ -1,4 +1,6 @@
+using System.Reflection;
 using Crystalfly.App.ViewModels;
+using Crystalfly.Core.Catalog;
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
 
@@ -8,6 +10,26 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
 {
     private readonly TestDirectory testDirectory = new();
 
+    private MainViewModel CreateViewModel(string applicationDataRoot)
+    {
+        var viewModel = new MainViewModel(applicationDataRoot,
+            sharedLocalLowPathOverride: testDirectory.CreateDirectory("shared-saves"));
+        typeof(MainViewModel).GetField("catalogLoader", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(viewModel, new Func<CancellationToken, Task<GameCatalog>>(
+                _ => Task.FromResult(EmbeddedCatalog.Load())));
+        typeof(MainViewModel).GetField("steamReconnect", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(viewModel, new Func<Task>(() => Task.CompletedTask));
+        return viewModel;
+    }
+
+    private static async Task InitializeAsync(MainViewModel viewModel)
+    {
+        await viewModel.InitializeAsync();
+        var refresh = (Task)typeof(MainViewModel)
+            .GetField("catalogRefreshTask", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewModel)!;
+        await refresh.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
     [Fact]
     public async Task Adding_a_new_game_directory_creates_the_crystalfly_metadata_root()
     {
@@ -15,8 +37,8 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         var gameRoot = testDirectory.CreateDirectory("games");
         var gamePath = CreateGameDirectory(Path.Combine(gameRoot, "Hollow Knight"));
 
-        await using var viewModel = new MainViewModel(applicationDataRoot);
-        await viewModel.InitializeAsync();
+        await using var viewModel = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(viewModel);
 
         var outcome = await viewModel.Instances.AddCustomGameDirectoryAsync(gamePath);
         Assert.Equal(CustomGameDirectoryScanOutcome.CandidatesFound, outcome);
@@ -40,8 +62,8 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         var gameRoot = testDirectory.CreateDirectory("games");
         var gamePath = CreateGameDirectory(Path.Combine(gameRoot, "Hollow Knight"));
 
-        await using var viewModel = new MainViewModel(applicationDataRoot);
-        await viewModel.InitializeAsync();
+        await using var viewModel = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(viewModel);
 
         await viewModel.Instances.AddCustomGameDirectoryAsync(gamePath);
         var candidate = Assert.Single(viewModel.Instances.GameDirectoryCandidates);
@@ -65,8 +87,8 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         await File.WriteAllTextAsync(keptFile, "keep");
         var gamePath = CreateGameDirectory(Path.Combine(gameRoot, "Hollow Knight"));
 
-        await using var viewModel = new MainViewModel(applicationDataRoot);
-        await viewModel.InitializeAsync();
+        await using var viewModel = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(viewModel);
 
         await viewModel.Instances.AddCustomGameDirectoryAsync(gamePath);
         var candidate = Assert.Single(viewModel.Instances.GameDirectoryCandidates);
@@ -84,10 +106,11 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         var applicationDataRoot = testDirectory.CreateDirectory("app-data");
         var emptyRoot = testDirectory.CreateDirectory("empty-library");
 
-        await using var viewModel = new MainViewModel(applicationDataRoot);
-        await viewModel.InitializeAsync();
+        await using var viewModel = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(viewModel);
 
         await viewModel.SelectGameCommand.ExecuteAsync(gameId.ToString());
+        await viewModel.WaitForGameInstanceRefreshAsync();
         Assert.Equal(gameId, viewModel.SelectedGameId);
 
         var outcome = await viewModel.Instances.AddCustomGameDirectoryAsync(emptyRoot);
@@ -113,15 +136,16 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         var applicationDataRoot = testDirectory.CreateDirectory("app-data");
         var emptyRoot = testDirectory.CreateDirectory("empty-library");
 
-        await using (var first = new MainViewModel(applicationDataRoot))
+        await using (var first = CreateViewModel(applicationDataRoot))
         {
-            await first.InitializeAsync();
+            await InitializeAsync(first);
             await first.SelectGameCommand.ExecuteAsync(gameId.ToString());
+            await first.WaitForGameInstanceRefreshAsync();
             Assert.True(await first.Instances.AddGameDirectoryAsVersionRootAsync(emptyRoot));
         }
 
-        await using var reopened = new MainViewModel(applicationDataRoot);
-        await reopened.InitializeAsync();
+        await using var reopened = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(reopened);
 
         Assert.Equal(gameId, reopened.SelectedGameId);
         Assert.Equal(Path.GetFullPath(emptyRoot), reopened.VersionRoot);
@@ -137,9 +161,10 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         var applicationDataRoot = testDirectory.CreateDirectory("app-data");
         var emptyRoot = testDirectory.CreateDirectory("empty-library");
 
-        await using var viewModel = new MainViewModel(applicationDataRoot);
-        await viewModel.InitializeAsync();
+        await using var viewModel = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(viewModel);
         await viewModel.SelectGameCommand.ExecuteAsync(gameId.ToString());
+        await viewModel.WaitForGameInstanceRefreshAsync();
         Assert.True(await viewModel.Instances.AddGameDirectoryAsVersionRootAsync(emptyRoot));
         Assert.True(await viewModel.Instances.AddGameDirectoryAsVersionRootAsync(emptyRoot));
         Assert.Single(viewModel.Instances.GameDirectories);
@@ -166,8 +191,8 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         await File.WriteAllTextAsync(
             Path.Combine(silksongRoot, "Hollow Knight Silksong_Data", "globalgamemanagers"), "data");
 
-        await using var viewModel = new MainViewModel(applicationDataRoot);
-        await viewModel.InitializeAsync();
+        await using var viewModel = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(viewModel);
 
         var outcome = await viewModel.Instances.AddCustomGameDirectoryAsync(silksongRoot);
 
@@ -184,10 +209,11 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         var applicationDataRoot = testDirectory.CreateDirectory("app-data");
         var library = testDirectory.CreateDirectory("shared-library");
         string originalInstanceId;
-        await using (var viewModel = new MainViewModel(applicationDataRoot))
+        await using (var viewModel = CreateViewModel(applicationDataRoot))
         {
-            await viewModel.InitializeAsync();
+            await InitializeAsync(viewModel);
             await viewModel.SelectGameCommand.ExecuteAsync(originalGame.ToString());
+            await viewModel.WaitForGameInstanceRefreshAsync();
             Assert.True(await viewModel.Instances.AddGameDirectoryAsVersionRootAsync(library));
             var originalPath = CreateGameDirectory(Path.Combine(library, originalGame.ToString()), originalGame);
             await viewModel.RefreshCommand.ExecuteAsync(null);
@@ -196,6 +222,7 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
             await File.WriteAllTextAsync(keptFile, "keep");
 
             await viewModel.SelectGameCommand.ExecuteAsync(addedGame.ToString());
+            await viewModel.WaitForGameInstanceRefreshAsync();
             var outcome = await viewModel.Instances.AddCustomGameDirectoryAsync(library);
             Assert.Equal(CustomGameDirectoryScanOutcome.NoGameInstallation, outcome);
             Assert.Empty(viewModel.Instances.GameDirectoryCandidates);
@@ -211,14 +238,15 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
             Assert.Equal(addedGame, addedInstance.Record.GameId);
             Assert.Equal(addedPath, addedInstance.RootPath);
             await viewModel.SelectGameCommand.ExecuteAsync(originalGame.ToString());
+            await viewModel.WaitForGameInstanceRefreshAsync();
             var originalInstance = Assert.Single(viewModel.Instances.Instances);
             Assert.Equal(originalInstanceId, originalInstance.Id);
             Assert.Equal(originalPath, originalInstance.RootPath);
             await viewModel.SelectGameCommand.ExecuteAsync(addedGame.ToString());
         }
 
-        await using var reopened = new MainViewModel(applicationDataRoot);
-        await reopened.InitializeAsync();
+        await using var reopened = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(reopened);
         Assert.Equal(addedGame, reopened.SelectedGameId);
         Assert.Equal(library, reopened.VersionRoot);
         Assert.Equal(addedGame, Assert.Single(reopened.Instances.Instances).Record.GameId);
@@ -235,8 +263,8 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         var folder = testDirectory.CreateDirectory("not-empty");
         await File.WriteAllTextAsync(Path.Combine(folder, "keep.txt"), "keep");
 
-        await using var viewModel = new MainViewModel(applicationDataRoot);
-        await viewModel.InitializeAsync();
+        await using var viewModel = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(viewModel);
 
         var outcome = await viewModel.Instances.AddCustomGameDirectoryAsync(folder);
 
@@ -256,8 +284,8 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         Directory.CreateDirectory(Path.Combine(library, ".crystalfly"));
         var nested = testDirectory.CreateDirectory("library", "nested");
 
-        await using var viewModel = new MainViewModel(applicationDataRoot);
-        await viewModel.InitializeAsync();
+        await using var viewModel = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(viewModel);
 
         var outcome = await viewModel.Instances.AddCustomGameDirectoryAsync(nested);
 
@@ -274,8 +302,8 @@ public sealed class GameDirectoryFirstUseTests : IDisposable
         var gamePath = CreateGameDirectory(
             Path.Combine(testDirectory.CreateDirectory("games"), "Hollow Knight"));
 
-        await using var viewModel = new MainViewModel(applicationDataRoot);
-        await viewModel.InitializeAsync();
+        await using var viewModel = CreateViewModel(applicationDataRoot);
+        await InitializeAsync(viewModel);
 
         Assert.False(await viewModel.Instances.AddGameDirectoryAsVersionRootAsync(gamePath));
         Assert.Empty(viewModel.Instances.GameDirectories);

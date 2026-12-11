@@ -1572,8 +1572,7 @@ public sealed class MainViewModelStateTests : IDisposable
         viewModel.ExternalContentConfirmPrompt = (_, _, _) => Task.FromResult(true);
 
         await InvokeLoadInstanceDetailsAsync(viewModel, record, 1);
-        await WaitUntilAsync(async () =>
-            (await LoadedReceiptIdsAsync(versionRoot, record)).SingleOrDefault() == "debugmod-test");
+        await GetPrivateAssignableField<Task>(viewModel, "externalContentAdoptionTask").WaitAsync(TimeSpan.FromSeconds(5));
 
         string id = (await LoadedReceiptIdsAsync(versionRoot, record)).Single();
         Assert.Equal("debugmod-test", id);
