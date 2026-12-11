@@ -15,6 +15,15 @@ internal static partial class SaveFieldCatalog
     private static readonly Lazy<Catalog> HollowKnight = new(() => Read("HollowKnight"));
     private static readonly Lazy<Catalog> Silksong = new(() => Read("Silksong"));
 
+    internal static void Prewarm(GameId game)
+    {
+        var lazy = game == GameId.Silksong ? Silksong : HollowKnight;
+        if (!lazy.IsValueCreated)
+        {
+            _ = Task.Run(() => _ = lazy.Value);
+        }
+    }
+
     private static Catalog Read(string resource)
     {
         using var stream = typeof(SaveFieldCatalog).Assembly.GetManifestResourceStream($"Crystalfly.SaveFields.{resource}.json")

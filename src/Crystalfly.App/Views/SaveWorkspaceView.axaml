@@ -10,7 +10,7 @@
         <Style Selector="TextBlock.menuHeading">
             <Setter Property="FontFamily" Value="Georgia, SimSun, Microsoft YaHei UI" />
             <Setter Property="FontSize" Value="26" /><Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
-            <Setter Property="TextAlignment" Value="Center" /><Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="TextAlignment" Value="Left" /><Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
         <Style Selector="TextBlock.menuMeta"><Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}" /><Setter Property="FontSize" Value="12" /></Style>
         <Style Selector="Grid.saveHeader.hasArt"><Setter Property="Background" Value="#18202B" /></Style>
@@ -18,27 +18,56 @@
             <Setter Property="Foreground" Value="#F7F2E6" />
         </Style>
         <Style Selector="Button.menuTool">
-            <Setter Property="Height" Value="34" /><Setter Property="MinWidth" Value="34" /><Setter Property="Padding" Value="8,3" />
+            <Setter Property="Height" Value="36" /><Setter Property="MinWidth" Value="36" /><Setter Property="Padding" Value="8,5" />
             <Setter Property="CornerRadius" Value="8" /><Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" /><Setter Property="BorderThickness" Value="1" />
         </Style>
+        <Style Selector="Button.menuTool:pointerover">
+            <Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+        </Style>
+        <Style Selector="Button.menuTool:pressed">
+            <Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+        </Style>
+        <Style Selector="Button.menuTool:disabled">
+            <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}" />
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
+        <Style Selector="Button.menuTool:focus-visible">
+            <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
         <Style Selector="Button.menuTool.selected"><Setter Property="Background" Value="{DynamicResource CfAccentSoftBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource CfAccentBrush}" /></Style>
+        <Style Selector="Button.menuTool.selected:pointerover, Button.menuTool.selected:pressed">
+            <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CfAccentHoverBrush}" />
+        </Style>
         <Style Selector="Button.save-slot">
             <Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0" /><Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="VerticalAlignment" Value="Stretch" /><Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" /><Setter Property="Background" Value="Transparent" />
-            <Setter Property="Template"><ControlTemplate><ContentPresenter Content="{TemplateBinding Content}" Background="Transparent"
-                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" /></ControlTemplate></Setter>
+            <Setter Property="Template">
+                <ControlTemplate TargetType="Button">
+                    <Panel Name="PressFeedbackHitArea" UseLayoutRounding="False">
+                        <controls:ButtonPressHitArea UseLayoutRounding="False" />
+                        <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" Background="Transparent"
+                                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" UseLayoutRounding="False" />
+                    </Panel>
+                </ControlTemplate>
+            </Setter>
         </Style>
         <Style Selector="ListBox.cfp-save-entry-list"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /></Style>
         <Style Selector="ListBox.cfp-save-entry-list ListBoxItem">
-            <Setter Property="Padding" Value="8,3" /><Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="8,4" /><Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
         <Style Selector="ListBox.cfp-save-entry-list.common">
             <Setter Property="ItemsPanel"><ItemsPanelTemplate><UniformGrid Columns="2" VerticalAlignment="Top" /></ItemsPanelTemplate></Setter>
         </Style>
         <Style Selector="ListBox.common ListBoxItem">
-            <Setter Property="Padding" Value="9,8" /><Setter Property="Margin" Value="2,2,3,4" />
+            <Setter Property="Padding" Value="8" /><Setter Property="Margin" Value="4" />
             <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="10" />
         </Style>
@@ -47,19 +76,18 @@
         <Style Selector="TextBlock.rawKey"><Setter Property="IsVisible" Value="False" /></Style>
         <Style Selector="ListBox:not(.common) TextBlock.rawKey.translated"><Setter Property="IsVisible" Value="True" /></Style>
         <Style Selector="ListBox.common TextBlock.fieldKind"><Setter Property="IsVisible" Value="False" /></Style>
-        <Style Selector="TextBox.saveInput"><Setter Property="Background" Value="{DynamicResource CfInputBrush}" /><Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" /><Setter Property="CornerRadius" Value="6" /></Style>
+        <Style Selector="TextBox.saveInput"><Setter Property="MinHeight" Value="36" /><Setter Property="CornerRadius" Value="8" /></Style>
     </UserControl.Styles>
-    <Grid RowDefinitions="Auto,*" RowSpacing="4">
-        <Grid Margin="4,0" ColumnDefinitions="Auto,*,Auto">
+    <Grid RowDefinitions="Auto,*" RowSpacing="8">
+        <Grid ColumnDefinitions="Auto,*,Auto">
             <Button Grid.Column="0" Classes="menuTool" Margin="0,0,8,0" IsVisible="{Binding IsEditingSave}" Click="BackToGallery"
                     Content="{LucideIconContent ArrowLeft, 16}" ToolTip.Tip="{Binding Loc[Back]}" AutomationProperties.Name="{Binding Loc[Back]}" />
-            <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center" Spacing="1">
+            <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center" Spacing="2">
                 <TextBlock Text="{Binding SaveSourceName}" FontSize="14" Foreground="{DynamicResource CfTextBrush}" TextTrimming="CharacterEllipsis" />
                 <TextBlock Text="{Binding SaveSourceTime}" Classes="menuMeta" TextTrimming="CharacterEllipsis" />
             </StackPanel>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <ComboBox MaxWidth="250" Height="34" ItemsSource="{Binding SaveGallery.Profiles}"
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <ComboBox Classes="cfp-input" MaxWidth="250" ItemsSource="{Binding SaveGallery.Profiles}"
                           SelectedItem="{Binding SaveGallery.SelectedProfile, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[SaveAccount]}">
                     <ComboBox.IsVisible>
                         <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
@@ -81,17 +109,17 @@
                     <Button.Flyout>
                         <Flyout Placement="BottomEdgeAlignedRight">
                             <StackPanel Width="292" Spacing="8">
-                                <Button Click="ChooseCurrent" HorizontalAlignment="Stretch" Content="{Binding Loc[CurrentSave]}" />
+                                <Button Classes="cfp-secondary" Click="ChooseCurrent" HorizontalAlignment="Stretch" Content="{Binding Loc[CurrentSave]}" />
                                 <ListBox ItemsSource="{Binding Snapshots}" MaxHeight="180" Background="Transparent">
                                     <ListBox.ItemTemplate><DataTemplate x:DataType="models:NamedSnapshot">
-                                        <Button Click="ChooseSnapshot" Tag="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="5,2" Background="Transparent">
+                                        <Button Classes="cfp-instance-menu-item" Click="ChooseSnapshot" Tag="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,4" Background="Transparent">
                                             <StackPanel><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" /><TextBlock Classes="menuMeta" Text="{Binding CreatedAt, StringFormat={}{0:g}}" /></StackPanel>
                                         </Button>
                                     </DataTemplate></ListBox.ItemTemplate>
                                 </ListBox>
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                    <TextBox Text="{Binding SnapshotName, Mode=TwoWay}" PlaceholderText="{Binding Loc[SnapshotName]}" AutomationProperties.Name="{Binding Loc[SnapshotName]}" />
-                                    <Button Grid.Column="1" IsEnabled="{Binding CanCreateMenuSnapshot}" Command="{Binding CreateSnapshotCommand}" Content="{LucideIconContent Camera, 16}"
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBox Classes="cfp-input" Text="{Binding SnapshotName, Mode=TwoWay}" PlaceholderText="{Binding Loc[SnapshotName]}" AutomationProperties.Name="{Binding Loc[SnapshotName]}" />
+                                    <Button Grid.Column="1" Classes="cfp-icon" IsEnabled="{Binding CanCreateMenuSnapshot}" Command="{Binding CreateSnapshotCommand}" Content="{LucideIconContent Camera, 16}"
                                             ToolTip.Tip="{Binding Loc[CreateSnapshot]}" AutomationProperties.Name="{Binding Loc[CreateSnapshot]}" />
                                 </Grid>
                             </StackPanel>
@@ -100,7 +128,7 @@
                 </Button>
             </StackPanel>
         </Grid>
-        <Grid Grid.Row="1" IsVisible="{Binding !IsEditingSave}" IsEnabled="{Binding !IsGameRunning}">
+        <Grid Grid.Row="1" Classes="cfp-market-subpage" IsVisible="{Binding !IsEditingSave}" IsEnabled="{Binding !IsGameRunning}">
             <ItemsControl Name="SlotMenu" VerticalAlignment="Top" ItemsSource="{Binding Cards}" x:DataType="vm:SaveGalleryViewModel"
                           DataContext="{Binding $parent[views:SaveWorkspaceView].((vm:MainViewModel)DataContext).SaveGallery}"
                           AutomationProperties.Name="{Binding $parent[views:SaveWorkspaceView].((vm:MainViewModel)DataContext).Loc[SaveSlot]}">
@@ -117,38 +145,49 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
             <ProgressBar Height="3" Width="110" IsIndeterminate="True" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding SaveGallery.IsLoading, FallbackValue=False}" />
-            <TextBlock Classes="menuMeta" HorizontalAlignment="Center" VerticalAlignment="Center" Text="{Binding SaveGallery.LoadError}" />
-            <TextBlock Classes="menuMeta" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasInstance}" Text="{Binding Loc[SelectInstance]}" />
+            <TextBlock Classes="menuMeta" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" TextAlignment="Center" TextWrapping="Wrap"
+                       IsVisible="{Binding SaveGallery.LoadError, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}, FallbackValue=False}"
+                       Text="{Binding SaveGallery.LoadError}" />
+            <TextBlock Classes="menuMeta" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" TextAlignment="Center" TextWrapping="Wrap"
+                       Text="{Binding Loc[SelectInstance]}">
+                <TextBlock.IsVisible>
+                    <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                        <Binding Path="HasInstance" Converter="{x:Static converters:BoolConverters.Not}" />
+                        <Binding Path="SaveGallery.IsLoading" Converter="{x:Static converters:BoolConverters.Not}" FallbackValue="True" />
+                        <Binding Path="SaveGallery.LoadError" Converter="{x:Static converters:StringConverters.IsNullOrEmpty}" FallbackValue="True" />
+                    </MultiBinding>
+                </TextBlock.IsVisible>
+            </TextBlock>
         </Grid>
-        <Grid Name="EditorPane" Grid.Row="1" Margin="4,4,4,0" IsVisible="{Binding IsEditingSave}" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="7">
+        <Grid Name="EditorPane" Grid.Row="1" Classes="cfp-market-subpage" IsVisible="{Binding IsEditingSave}" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="8">
             <Grid Classes="saveHeader" Classes.hasArt="{Binding SaveGallery.ActiveCard.Artwork, Converter={x:Static converters:ObjectConverters.IsNotNull}, FallbackValue=False}" Height="62" ClipToBounds="True">
                 <Image Source="{Binding SaveGallery.ActiveCard.Artwork}" Stretch="UniformToFill" Opacity=".46" IsHitTestVisible="False" />
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0">
                     <TextBlock Classes="menuHeading" Text="{Binding SaveEditorTitle}" />
-                    <TextBlock Classes="menuMeta" HorizontalAlignment="Center" Text="{Binding SaveEditorSlotLabel}" />
+                    <TextBlock Classes="menuMeta" HorizontalAlignment="Left" Text="{Binding SaveEditorSlotLabel}" />
                 </StackPanel>
             </Grid>
-            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding !SaveEditor.IsUnreadable}">
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !SaveEditor.IsUnreadable}">
                     <Button Classes="menuTool" Classes.selected="{Binding !SaveEditor.ShowAllFields}" Click="ShowCommon" Content="{Binding Loc[SaveCommonFields]}" />
                     <Button Classes="menuTool" Classes.selected="{Binding SaveEditor.ShowAllFields}" Click="ShowAll" Content="{Binding Loc[SaveAllFields]}" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                     <Button Classes="menuTool" Click="ImportClick" IsEnabled="{Binding SaveEditor.CanImport}" Content="{LucideIconContent Import, 15}" ToolTip.Tip="{Binding Loc[SaveImport]}" AutomationProperties.Name="{Binding Loc[SaveImport]}" />
                     <Button Classes="menuTool" Click="ExportClick" IsEnabled="{Binding SaveEditor.SelectedSlot, Converter={x:Static converters:ObjectConverters.IsNotNull}}" Content="{LucideIconContent Download, 15}" ToolTip.Tip="{Binding SaveEditor.ExportLabel}" AutomationProperties.Name="{Binding SaveEditor.ExportLabel}" />
                     <Button Classes="menuTool" Command="{Binding SaveEditor.ResetCommand}" IsVisible="{Binding !SaveEditor.IsUnreadable}" IsEnabled="{Binding SaveEditor.IsDirty}" Content="{LucideIconContent RotateCcw, 15}" ToolTip.Tip="{Binding Loc[Reset]}" AutomationProperties.Name="{Binding Loc[Reset]}" />
                     <Button Classes="menuTool" Command="{Binding SaveEditor.SaveCommand}" IsVisible="{Binding !SaveEditor.IsUnreadable}" IsEnabled="{Binding SaveEditor.CanSave}" Content="{LucideIconContent Save, 15}" ToolTip.Tip="{Binding Loc[Save]}" AutomationProperties.Name="{Binding Loc[Save]}" />
                 </StackPanel>
             </Grid>
-            <StackPanel Grid.Row="2" Spacing="6">
-                <TextBox Name="SaveFieldSearchBox" Classes="saveInput" IsVisible="{Binding !SaveEditor.IsUnreadable}" Text="{Binding SaveEditor.SearchText, Mode=TwoWay}"
+            <StackPanel Grid.Row="2" Spacing="8">
+                <TextBox Name="SaveFieldSearchBox" Classes="cfp-input saveInput" IsVisible="{Binding !SaveEditor.IsUnreadable}" Text="{Binding SaveEditor.SearchText, Mode=TwoWay}"
                          PlaceholderText="{Binding Loc[SaveFieldSearch]}" AutomationProperties.Name="{Binding Loc[SaveFieldSearch]}" />
                 <TextBlock Classes="menuMeta" Text="{Binding SaveEditor.ReadOnlyReason}" IsVisible="{Binding SaveEditor.IsReadOnly}" TextWrapping="Wrap" />
             </StackPanel>
             <Grid Grid.Row="3">
                 <ListBox Classes="cfp-save-entry-list" Classes.common="{Binding SaveEditor.IsCommonView}" ItemsSource="{Binding SaveEditor.DisplayedEntries}" IsEnabled="{Binding !SaveEditor.IsReadOnly}">
-                    <ListBox.ItemTemplate><DataTemplate x:DataType="vm:SaveEntryViewModel">
-                        <Grid ColumnDefinitions="Auto,4*,5*,Auto" ColumnSpacing="7" MinHeight="40">
+                    <ListBox.ItemTemplate><DataTemplate x:DataType="vm:SaveEntryViewModel" x:CompileBindings="True">
+                        <Grid ColumnDefinitions="Auto,4*,5*,Auto" ColumnSpacing="8" MinHeight="40">
                             <Panel Classes="fieldEmblem" Width="30" Height="24" VerticalAlignment="Center" IsHitTestVisible="False">
                                 <Image Name="FieldArtwork" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="MediumQuality">
                                     <Image.Source>
@@ -166,10 +205,10 @@
                                 <TextBlock Text="{Binding DisplayName}" FontSize="14" Foreground="{DynamicResource CfTextBrush}" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="{Binding Path}" Classes="menuMeta rawKey" Classes.translated="{Binding HasLocalizedName}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <StackPanel Grid.Column="2" IsVisible="{Binding !IsBoolean}" VerticalAlignment="Center" Spacing="2">
+                            <StackPanel Grid.Column="2" IsVisible="{Binding !IsBoolean}" VerticalAlignment="Center" Spacing="4">
                                 <TextBlock Text="{Binding LocalizedValue}" IsVisible="{Binding HasLocalizedValue}"
                                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding LocalizedValue}" />
-                                <TextBox Classes="saveInput" Text="{Binding Value, Mode=TwoWay}"
+                                <TextBox Classes="cfp-input saveInput" Text="{Binding Value, Mode=TwoWay}"
                                          AutomationProperties.Name="{Binding DisplayName}" AutomationProperties.HelpText="{Binding LocalizedValue}" />
                             </StackPanel>
                             <CheckBox Grid.Column="2" IsVisible="{Binding IsBoolean}" VerticalAlignment="Center" IsChecked="{Binding BooleanValue, Mode=TwoWay}" Content="{Binding BooleanDisplayValue}" AutomationProperties.Name="{Binding DisplayName}" />
@@ -177,7 +216,7 @@
                         </Grid>
                     </DataTemplate></ListBox.ItemTemplate>
                 </ListBox>
-                <ProgressBar IsVisible="{Binding !SaveEditor.IsLoaded}" IsIndeterminate="True" Height="3" Width="100" VerticalAlignment="Center" />
+                <ProgressBar IsVisible="{Binding !SaveEditor.IsLoaded}" IsIndeterminate="True" Height="3" Width="110" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <TextBlock Classes="menuMeta" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding SaveEditor.HasNoSearchResults}" Text="{Binding Loc[SaveFieldNoResults]}" />
             </Grid>
         </Grid>

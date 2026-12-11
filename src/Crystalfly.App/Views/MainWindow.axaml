@@ -56,6 +56,12 @@
             <Setter Property="ToolTip.Tip"
                     Value="{Binding $parent[Window].((vm:MainViewModel)DataContext).Loc[WindowClose]}" />
         </Style>
+        <Style Selector="Window.cfp-window u|CustomDialogControl /template/ Button#PART_CloseButton">
+            <Setter Property="Margin" Value="0,15,16,0" />
+        </Style>
+        <Style Selector="u|CustomDialogControl">
+            <Setter Property="Transitions" Value="{x:Null}" />
+        </Style>
         <Style Selector="u|ToastCard /template/ Button#PART_CloseButton">
             <Setter Property="AutomationProperties.Name"
                     Value="{Binding $parent[Window].((vm:MainViewModel)DataContext).Loc[WindowClose]}" />
@@ -166,6 +172,22 @@
                             Orientation="Horizontal"
                             Spacing="4"
                             HorizontalAlignment="Right">
+                    <Button x:Name="TitleBarDownloadsButton"
+                            WindowDecorationProperties.ElementRole="User"
+                            Classes="cfp-accent cfp-download-indicator cfp-state-motion"
+                            Height="36"
+                            MinWidth="36"
+                            Padding="10,0"
+                            Margin="0,0,8,0"
+                            IsVisible="{Binding ShowTitleBarDownloads, FallbackValue=False}"
+                            Command="{Binding OpenDownloadQueueCommand}"
+                            ToolTip.Tip="{Binding DownloadCenter.ActiveDownloadSummary}"
+                            AutomationProperties.Name="{Binding Loc[DownloadQueue]}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <LucideIcon Kind="Download" Size="15" />
+                            <TextBlock Classes="cfp-tabular" Text="{Binding DownloadCenter.ActiveDownloadCount}" />
+                        </StackPanel>
+                    </Button>
                     <Button Classes="cfp-window-button cfp-window-minimize"
                             Click="OnWindowMinimizeClick"
                             ToolTip.Tip="{Binding Loc[WindowMinimize]}"
@@ -239,13 +261,29 @@
                             Height="72"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
-                            ClipToBounds="True">
+                            ClipToBounds="True"
+                            IsVisible="{Binding IsHollowKnight, FallbackValue=True}">
                         <Image Name="GlobalKnightWalkImage"
                                Width="180"
                                Height="72"
                                HorizontalAlignment="Left"
                                VerticalAlignment="Center"
                                Source="/Assets/knight-walk.png" />
+                    </Border>
+                    <Border Name="GlobalHornetLoadingViewport"
+                            Grid.Row="1"
+                            Width="60"
+                            Height="72"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            ClipToBounds="True"
+                            IsVisible="{Binding IsSilksong, FallbackValue=False}">
+                        <Image Name="GlobalHornetWalkImage"
+                               Width="600"
+                               Height="72"
+                               HorizontalAlignment="Left"
+                               VerticalAlignment="Center"
+                               Source="/Assets/hornet-walk.png" />
                     </Border>
                     <TextBlock Name="GlobalLoadingMessage"
                                Grid.Row="2"
@@ -428,7 +466,7 @@
                                 <StackPanel Spacing="12">
                                     <Grid ColumnDefinitions="*,160" ColumnSpacing="12">
                                         <StackPanel Grid.Column="0" Spacing="4">
-                                            <TextBlock Classes="cfp-section-title" Text="{Binding SelectedInstance.Name}" />
+                                            <TextBlock Classes="cfp-section-title" Text="{Binding SelectedInstance.Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedInstance.Name}" />
                                             <TextBlock Classes="cfp-meta" Text="{Binding SelectedInstance.RootPath}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedInstance.RootPath}" />
                                         </StackPanel>
                                         <Button Name="LaunchDetailsButton" Grid.Column="1"
@@ -443,7 +481,7 @@
                                         <TextBlock Margin="8,0" Text="·" />
                                         <TextBlock Text="{Binding SelectedInstance.LoaderDisplay}" TextWrapping="Wrap" />
                                         <TextBlock Margin="8,0" Text="·" />
-                                        <TextBlock Margin="0,0,8,0" Text="{Binding SelectedInstance.ModCount}" />
+                                        <TextBlock Margin="0,0,4,0" Classes="cfp-tabular" Text="{Binding SelectedInstance.ModCount}" />
                                         <TextBlock Text="{Binding Loc[ModsUnit]}" />
                                     </WrapPanel>
 
@@ -513,16 +551,15 @@
                                             ToolTip.Tip="{Binding Loc[SpeedrunCommunityAdd]}"
                                             AutomationProperties.Name="{Binding Loc[SpeedrunCommunityAdd]}"
                                             Content="{LucideIconContent Plus, 15}"
-                                            VerticalAlignment="Top" />
+                                            VerticalAlignment="Center" />
                                     <ToggleButton Name="LaunchCommunityToggle" Grid.Column="2" Margin="8,0,0,0"
                                                   Width="36" Height="36" MinHeight="36" Padding="0" CornerRadius="8"
                                                   IsChecked="{Binding Settings.IsLaunchCommunityExpanded, Mode=TwoWay}"
                                                   ToolTip.Tip="{Binding Loc[SpeedrunCommunityDisclosure]}"
                                                   AutomationProperties.Name="{Binding Loc[SpeedrunCommunityDisclosure]}">
-                                        <Grid>
-                                            <LucideIcon Kind="ChevronDown" Size="16" IsVisible="{Binding !Settings.IsLaunchCommunityExpanded}" />
-                                            <LucideIcon Kind="ChevronUp" Size="16" IsVisible="{Binding Settings.IsLaunchCommunityExpanded}" />
-                                        </Grid>
+                                        <LucideIcon Kind="ChevronDown" Size="16"
+                                                    Classes="cfp-community-chevron"
+                                                    Classes.expanded="{Binding Settings.IsLaunchCommunityExpanded}" />
                                     </ToggleButton>
                                 </Grid>
 
@@ -645,7 +682,7 @@
 
             <!-- Versions -->
             <Grid Classes="cfp-page" IsVisible="{Binding IsVersionsPage}">
-                <Grid Classes="cfp-game-directory-workspace" ColumnDefinitions="220,*">
+                <Grid Classes="cfp-game-directory-workspace" ColumnDefinitions="224,*">
                     <Border Grid.Column="0" Classes="cfp-rail" Padding="12,16">
                         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
                             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" Height="36">
@@ -675,7 +712,7 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CfBorderBrush}" Padding="0,10,0,0">
+                            <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CfDividerBrush}" Padding="0,10,0,0">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                     <TextBlock Margin="4,0" Classes="cfp-caption" VerticalAlignment="Center" Text="{Binding Instances.SelectedGameDirectory.ScanStatus}" TextWrapping="Wrap" />
                                     <Button Grid.Column="1" Classes="cfp-directory-action danger" Click="ConfirmRemoveGameDirectory" ToolTip.Tip="{Binding Loc[RemoveGameDirectory]}" AutomationProperties.Name="{Binding Loc[RemoveGameDirectory]}" Content="{LucideIconContent Trash2, 15}" />
@@ -685,10 +722,10 @@
                     </Border>
 
                     <Grid Grid.Column="1" Classes="cfp-workspace" RowDefinitions="Auto,Auto,Auto,*"
-                          Margin="20,16" MaxWidth="1600" HorizontalAlignment="Stretch">
+                          Margin="16" MaxWidth="1600" HorizontalAlignment="Stretch">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                 <StackPanel Spacing="4" VerticalAlignment="Center">
-                                    <TextBlock Classes="cfp-section-title" FontSize="20" Text="{Binding Loc[Instances]}" />
+                                    <TextBlock Classes="cfp-page-title" Text="{Binding Loc[Instances]}" />
                                 </StackPanel>
                                 <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="8" ToolTip.Tip="{Binding Loc[StorageScope]}">
                                     <StackPanel Spacing="3" VerticalAlignment="Center">
@@ -719,21 +756,21 @@
                                     <ListBox Classes="cfp-instance-list" ItemsSource="{Binding Instances.VisibleInstances}" SelectedItem="{Binding Instances.ListSelectedInstance, Mode=TwoWay}" SelectedItems="{Binding Instances.SelectedInstances}" SelectionMode="{Binding Instances.InstanceListSelectionMode}"
                                              ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" KeyDown="OnInstancesKeyDown">
                                         <ListBox.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:InstanceItemViewModel">
+                                            <DataTemplate x:DataType="vm:InstanceItemViewModel" x:CompileBindings="True">
                                                 <StackPanel>
                                                     <Grid Classes="cfp-instance-row" Height="64" HorizontalAlignment="Stretch">
                                                         <Border Classes="cfp-instance-surface" Margin="{Binding HierarchyMargin}" CornerRadius="10" BorderThickness="1" />
                                                         <Path Data="{Binding TreeGeometry}" Stroke="{DynamicResource CfEdgeBrush}" StrokeThickness="1" IsHitTestVisible="False" />
                                                         <Ellipse Width="6" Height="6" Margin="17,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource CfMutedTextBrush}" IsVisible="{Binding TreeGeometry, Converter={x:Static converters:ObjectConverters.IsNull}}" IsHitTestVisible="False" />
-                                                        <Button Classes="cfp-instance-main" Margin="{Binding HierarchyMargin}" Command="{Binding #Root.DataContext.Instances.SelectInstanceForLaunchCommand}" CommandParameter="{Binding}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="{Binding Name}" />
+                                                        <Button Classes="cfp-instance-main" Margin="{Binding HierarchyMargin}" Command="{Binding #Root.((vm:MainViewModel)DataContext).Instances.SelectInstanceForLaunchCommand}" CommandParameter="{Binding}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="{Binding Name}" />
                                                         <Grid Classes="cfp-instance-summary" Margin="{Binding HierarchyContentMargin}" ColumnDefinitions="30,*" ColumnSpacing="10" IsHitTestVisible="False">
                                                             <Border Width="30" Height="30" CornerRadius="7" Background="{DynamicResource CfSurfaceHoverBrush}">
                                                                 <Grid>
-                                                                    <Grid IsVisible="{Binding #Root.DataContext.Instances.IsSelectingInstances, Converter={x:Static converters:BoolConverters.Not}}">
+                                                                    <Grid IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).Instances.IsSelectingInstances, Converter={x:Static converters:BoolConverters.Not}}">
                                                                         <LucideIcon Kind="Box" Size="18" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource CfAccentTextBrush}" IsVisible="{Binding HasChildren, Converter={x:Static converters:BoolConverters.Not}}" />
                                                                         <LucideIcon Kind="Layers" Size="18" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource CfMutedTextBrush}" IsVisible="{Binding HasChildren}" />
                                                                     </Grid>
-                                                                    <CheckBox IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" IsVisible="{Binding #Root.DataContext.Instances.IsSelectingInstances}" IsHitTestVisible="False" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center" MinWidth="0" MinHeight="0" Padding="0" AutomationProperties.Name="{Binding Name}" />
+                                                                    <CheckBox IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).Instances.IsSelectingInstances}" IsHitTestVisible="False" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center" MinWidth="0" MinHeight="0" Padding="0" AutomationProperties.Name="{Binding Name}" />
                                                                 </Grid>
                                                             </Border>
                                                             <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
@@ -741,25 +778,26 @@
                                                                     <TextBlock FontSize="14" FontWeight="Medium" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                                                                     <LucideIcon Grid.Column="1" Kind="Star" Size="13" Foreground="{DynamicResource CfAccentBrush}" IsVisible="{Binding IsFavorite}" />
                                                                 </Grid>
-                                                                <Grid Classes="cfp-instance-metadata" ColumnDefinitions="Auto,*" ColumnSpacing="10" HorizontalAlignment="Stretch">
-                                                                    <TextBlock Classes="cfp-meta" Text="{Binding StorageSummary}" />
+                                                                <Grid Classes="cfp-instance-metadata" ColumnDefinitions="Auto,*" HorizontalAlignment="Stretch">
+                                                                    <TextBlock Classes="cfp-meta" Margin="0,0,10,0" Text="{Binding StorageSummary}"
+                                                                               IsVisible="{Binding StorageSummary, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
                                                                     <TextBlock Grid.Column="1" Classes="cfp-meta" Text="{Binding DisplayVersion}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayVersion}" />
                                                                 </Grid>
                                                             </StackPanel>
                                                         </Grid>
-                                                        <Border Classes="cfp-instance-action-frame" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" Padding="0" Background="Transparent" IsVisible="{Binding #Root.DataContext.Instances.IsSelectingInstances, Converter={x:Static converters:BoolConverters.Not}}">
+                                                        <Border Classes="cfp-instance-action-frame" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" Padding="0" Background="Transparent" IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).Instances.IsSelectingInstances, Converter={x:Static converters:BoolConverters.Not}}">
                                                         <StackPanel Classes="cfp-instance-actions" Orientation="Horizontal" Spacing="2">
-                                                            <Button Classes="cfp-instance-action" Click="CloneInstanceWithName" ToolTip.Tip="{Binding #Root.DataContext.Loc[CloneSharedInstance]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[CloneSharedInstance]}" Content="{LucideIconContent Layers, 16}" />
-                                                            <Button Classes="cfp-instance-action" Click="CloneIndependentInstanceWithName" ToolTip.Tip="{Binding #Root.DataContext.Loc[CloneIndependentInstance]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[CloneIndependentInstance]}" Content="{LucideIconContent Copy, 16}" />
-                                                            <Button Classes="cfp-instance-action" Command="{Binding #Root.DataContext.OpenInstanceSettingsCommand}" CommandParameter="{Binding}" ToolTip.Tip="{Binding #Root.DataContext.Loc[ManageInstance]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[ManageInstance]}" Content="{LucideIconContent Settings, 16}" />
-                                                            <Button Classes="cfp-instance-action" ToolTip.Tip="{Binding #Root.DataContext.Loc[InstanceStorageActions]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[InstanceStorageActions]}" Content="{LucideIconContent Ellipsis, 16}">
+                                                            <Button Classes="cfp-instance-action" Click="CloneInstanceWithName" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[CloneSharedInstance]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[CloneSharedInstance]}" Content="{LucideIconContent Layers, 16}" />
+                                                            <Button Classes="cfp-instance-action" Click="CloneIndependentInstanceWithName" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[CloneIndependentInstance]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[CloneIndependentInstance]}" Content="{LucideIconContent Copy, 16}" />
+                                                            <Button Classes="cfp-instance-action" Command="{Binding #Root.((vm:MainViewModel)DataContext).OpenInstanceSettingsCommand}" CommandParameter="{Binding}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[ManageInstance]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[ManageInstance]}" Content="{LucideIconContent Settings, 16}" />
+                                                            <Button Classes="cfp-instance-action" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[InstanceStorageActions]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[InstanceStorageActions]}" Content="{LucideIconContent Ellipsis, 16}">
                                                                 <Button.Flyout>
                                                                     <Flyout>
                                                                         <StackPanel Spacing="2" MinWidth="200">
-                                                                            <Button Classes="cfp-instance-menu-item" Command="{Binding #Root.DataContext.Instances.ToggleFavoriteInstanceCommand}" CommandParameter="{Binding}" Content="{Binding #Root.DataContext.Loc[FavoriteInstance]}" HorizontalAlignment="Stretch" />
-                                                                            <Button Classes="cfp-instance-menu-item" Click="OptimizeInstanceStorage" Content="{Binding #Root.DataContext.Loc[OptimizeInstanceStorage]}" HorizontalAlignment="Stretch" />
-                                                                            <Button Classes="cfp-instance-menu-item" Click="MaterializeInstanceStorage" Content="{Binding #Root.DataContext.Loc[MaterializeInstanceStorage]}" IsEnabled="{Binding Record.UsesSharedContent}" HorizontalAlignment="Stretch" />
-                                                                            <Button Classes="cfp-instance-menu-item" Foreground="{DynamicResource CfErrorBrush}" Click="ConfirmDeleteInstance" Content="{Binding #Root.DataContext.Loc[DeleteInstance]}" HorizontalAlignment="Stretch" />
+                                                                            <Button Classes="cfp-instance-menu-item" Command="{Binding #Root.((vm:MainViewModel)DataContext).Instances.ToggleFavoriteInstanceCommand}" CommandParameter="{Binding}" Content="{Binding #Root.((vm:MainViewModel)DataContext).Loc[FavoriteInstance]}" HorizontalAlignment="Stretch" />
+                                                                            <Button Classes="cfp-instance-menu-item" Click="OptimizeInstanceStorage" Content="{Binding #Root.((vm:MainViewModel)DataContext).Loc[OptimizeInstanceStorage]}" HorizontalAlignment="Stretch" />
+                                                                            <Button Classes="cfp-instance-menu-item" Click="MaterializeInstanceStorage" Content="{Binding #Root.((vm:MainViewModel)DataContext).Loc[MaterializeInstanceStorage]}" IsEnabled="{Binding Record.UsesSharedContent}" HorizontalAlignment="Stretch" />
+                                                                            <Button Classes="cfp-instance-menu-item" Foreground="{DynamicResource CfErrorBrush}" Click="ConfirmDeleteInstance" Content="{Binding #Root.((vm:MainViewModel)DataContext).Loc[DeleteInstance]}" HorizontalAlignment="Stretch" />
                                                                         </StackPanel>
                                                                     </Flyout>
                                                                 </Button.Flyout>
@@ -785,9 +823,9 @@
                                         </StackPanel>
                                     </StackPanel>
                                   </Grid>
-                                  <StackPanel Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding Instances.GameDirectories.Count, Converter={x:Static converters:ObjectConverters.Equal}, ConverterParameter={StaticResource Zero}}">
+                                  <StackPanel MinHeight="120" Margin="16" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding Instances.GameDirectories.Count, Converter={x:Static converters:ObjectConverters.Equal}, ConverterParameter={StaticResource Zero}}">
                                       <TextBlock Classes="cfp-meta" Text="{Binding Loc[NoGameDirectories]}" TextWrapping="Wrap" TextAlignment="Center" />
-                                      <Button Classes="cfp-accent" Command="{Binding Instances.RequestGameDirectoryDiscoveryCommand}" Content="{Binding Loc[ScanGameDirectories]}" />
+                                      <Button Classes="cfp-accent" HorizontalAlignment="Center" Command="{Binding Instances.RequestGameDirectoryDiscoveryCommand}" Content="{Binding Loc[ScanGameDirectories]}" />
                                       <TextBlock Classes="cfp-caption"
                                                  Text="{Binding Instances.GameDirectoryScanProgress}"
                                                  TextWrapping="Wrap"
@@ -882,7 +920,7 @@
                                         <Border Classes="cfp-divider-row">
                                             <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding Loc[Loader]}" /><TextBlock Grid.Column="1" Text="{Binding CurrentLoaderState}" FontWeight="SemiBold" /></Grid>
                                         </Border>
-                                        <Border Padding="12,10">
+                                        <Border Classes="cfp-divider-row">
                                             <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding Loc[Mods]}" /><TextBlock Grid.Column="1" Text="{Binding SelectedInstance.ModCount}" FontWeight="SemiBold" /></Grid>
                                         </Border>
                                     </StackPanel>
@@ -891,17 +929,17 @@
                                     <Border Classes="cfp-card">
                                         <StackPanel Spacing="12">
                                             <TextBlock Classes="cfp-section-title" Text="{Binding Loc[InstanceShortcuts]}" />
-                                            <WrapPanel Orientation="Horizontal">
+                                            <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
                                                 <Button AutomationProperties.Name="{Binding Loc[InstanceFolder]}"
-                                                        Classes="cfp-secondary" Margin="0,0,8,8" Click="OpenSelectedInstanceFolder">
+                                                        Classes="cfp-secondary" Click="OpenSelectedInstanceFolder">
                                                     <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="FolderOpen" Size="16" /><TextBlock Text="{Binding Loc[InstanceFolder]}" /></StackPanel>
                                                 </Button>
                                                 <Button AutomationProperties.Name="{Binding Loc[SaveFolder]}"
-                                                        Classes="cfp-secondary" Margin="0,0,8,8" Click="OpenSelectedSaveFolder">
+                                                        Classes="cfp-secondary" Click="OpenSelectedSaveFolder">
                                                     <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="ArchiveRestore" Size="16" /><TextBlock Text="{Binding Loc[SaveFolder]}" /></StackPanel>
                                                 </Button>
                                                 <Button AutomationProperties.Name="{Binding Loc[ModFolder]}"
-                                                        Classes="cfp-secondary" Margin="0,0,0,8" Click="OpenSelectedModFolder" IsEnabled="{Binding CanOpenModFolder}">
+                                                        Classes="cfp-secondary" Click="OpenSelectedModFolder" IsEnabled="{Binding CanOpenModFolder}">
                                                     <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="PackageOpen" Size="16" /><TextBlock Text="{Binding Loc[ModFolder]}" /></StackPanel>
                                                 </Button>
                                             </WrapPanel>
@@ -910,17 +948,17 @@
                                     <Border Grid.Column="1" Classes="cfp-card">
                                         <StackPanel Spacing="12">
                                             <TextBlock Classes="cfp-section-title" Text="{Binding Loc[InstanceActions]}" />
-                                            <WrapPanel Orientation="Horizontal">
+                                            <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
                                                 <Button AutomationProperties.Name="{Binding Loc[RenameInstance]}"
-                                                        Classes="cfp-secondary" Margin="0,0,8,8" Click="RenameSelectedInstance">
+                                                        Classes="cfp-secondary" Click="RenameSelectedInstance">
                                                     <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="Pencil" Size="16" /><TextBlock Text="{Binding Loc[RenameInstance]}" /></StackPanel>
                                                 </Button>
                                                 <Button AutomationProperties.Name="{Binding Loc[CompleteInstanceFiles]}"
-                                                        Classes="cfp-secondary" Margin="0,0,8,8" Click="ConfirmCompleteInstanceFiles">
+                                                        Classes="cfp-secondary" Click="ConfirmCompleteInstanceFiles">
                                                     <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="CircleCheck" Size="16" /><TextBlock Text="{Binding Loc[CompleteInstanceFiles]}" /></StackPanel>
                                                 </Button>
                                                 <Button AutomationProperties.Name="{Binding Loc[DeleteInstance]}"
-                                                        Classes="cfp-danger" Margin="0,0,0,8" Click="ConfirmDeleteSelectedInstance">
+                                                        Classes="cfp-danger" Click="ConfirmDeleteSelectedInstance">
                                                     <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="Trash2" Size="16" /><TextBlock Text="{Binding Loc[DeleteInstance]}" /></StackPanel>
                                                 </Button>
                                             </WrapPanel>
@@ -980,11 +1018,10 @@
                                                 </StackPanel>
                                             </Button>
                                         </StackPanel>
-                                        <WrapPanel Orientation="Horizontal">
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
                                             <Button AutomationProperties.Name="{Binding Loc[InstallOrSwitch]}"
                                                     Classes="cfp-accent"
-                                                    Command="{Binding InstallOrSwitchLoaderCommand}"
-                                                    Margin="0,0,8,8">
+                                                    Command="{Binding InstallOrSwitchLoaderCommand}">
                                                 <Button.IsEnabled>
                                                     <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
                                                         <Binding Path="SelectedLoader" Converter="{x:Static converters:ObjectConverters.IsNotNull}" />
@@ -999,8 +1036,7 @@
                                             </Button>
                                             <Button AutomationProperties.Name="{Binding Loc[Repair]}"
                                                     Classes="cfp-secondary"
-                                                    Command="{Binding RepairLoaderCommand}"
-                                                    Margin="0,0,8,8">
+                                                    Command="{Binding RepairLoaderCommand}">
                                                 <Button.IsEnabled>
                                                     <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
                                                         <Binding Path="HasInstance" />
@@ -1015,8 +1051,7 @@
                                             </Button>
                                             <Button AutomationProperties.Name="{Binding Loc[Uninstall]}"
                                                     Classes="cfp-secondary danger"
-                                                    Click="ConfirmUninstallLoader"
-                                                    Margin="0,0,8,8">
+                                                    Click="ConfirmUninstallLoader">
                                                 <Button.IsEnabled>
                                                     <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
                                                         <Binding Path="HasInstance" />
@@ -1081,7 +1116,7 @@
                                         Classes="cfp-tab-panel cfp-subpage"
                                         IsVisible="{Binding IsLegacyPresetsTab}">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                    <StackPanel Spacing="4">
+                                    <StackPanel Spacing="4" VerticalAlignment="Center">
                                         <TextBlock Classes="cfp-page-title" Text="{Binding Loc[ModPacks]}" ToolTip.Tip="{Binding Loc[ModPacksHint]}" />
                                     </StackPanel>
                                     <Button AutomationProperties.Name="{Binding Loc[RestorePresetState]}"
@@ -1101,8 +1136,8 @@
                                     <Grid Grid.Column="0" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
                                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                <TextBlock Classes="cfp-meta" Text="{Binding Loc[LocalModPacks]}" />
-                                                <TextBlock Classes="cfp-caption" Text="{Binding ModPresets.Count, StringFormat='({0})'}" />
+                                                <TextBlock Classes="cfp-meta" Text="{Binding Loc[LocalModPacks]}" VerticalAlignment="Center" />
+                                                <TextBlock Classes="cfp-caption" Text="{Binding ModPresets.Count, StringFormat='({0})'}" VerticalAlignment="Center" />
                                             </StackPanel>
                                             <Button Grid.Column="1"
                                                     Classes="cfp-icon"
@@ -1171,7 +1206,7 @@
                                         <Border Classes="cfp-card cfp-accent-frame cfp-state-motion" VerticalAlignment="Top" IsVisible="{Binding HasSelectedPreset}">
                                             <StackPanel Spacing="14">
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                                    <StackPanel Spacing="3">
+                                                    <StackPanel Spacing="3" VerticalAlignment="Center">
                                                         <TextBlock Classes="cfp-section-title" Text="{Binding SelectedPreset.Name}" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                     <Button AutomationProperties.Name="{Binding Loc[ApplyPreset]}"
@@ -1203,7 +1238,8 @@
                                                 <Button AutomationProperties.Name="{Binding Loc[ViewModPackContents]}"
                                                         Classes="cfp-secondary"
                                                         Command="{Binding ToggleSelectedPresetEntriesCommand}"
-                                                        HorizontalAlignment="Stretch">
+                                                        HorizontalAlignment="Stretch"
+                                                        HorizontalContentAlignment="Stretch">
                                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                                                         <LucideIcon Kind="List" Size="16" />
                                                         <TextBlock Grid.Column="1" Text="{Binding Loc[ViewModPackContents]}" HorizontalAlignment="Left" />
@@ -1219,8 +1255,13 @@
                                                     <Border Classes="cfp-list-frame" MaxHeight="260">
                                                         <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                                                             <ItemsControl ItemsSource="{Binding VisibleSelectedModPackEntries}">
+                                                                <ItemsControl.ItemsPanel>
+                                                                    <ItemsPanelTemplate>
+                                                                        <VirtualizingStackPanel />
+                                                                    </ItemsPanelTemplate>
+                                                                </ItemsControl.ItemsPanel>
                                                                 <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="models:ModPresetEntry">
+                                                                    <DataTemplate x:DataType="models:ModPresetEntry" x:CompileBindings="True">
                                                                         <Grid ColumnDefinitions="*,Auto" Margin="10,7" ColumnSpacing="10">
                                                                             <StackPanel Spacing="2">
                                                                                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
@@ -1249,65 +1290,6 @@
                                 </Grid>
                             </StackPanel>
 
-                            <StackPanel Spacing="12"
-                                        Classes="cfp-tab-panel cfp-subpage"
-                                        IsVisible="{Binding CurrentManageTab, Converter={x:Static converters:ObjectConverters.Equal}, ConverterParameter=Logs}">
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                    <TextBlock Grid.Column="0" Classes="cfp-page-title" Text="{Binding Loc[Logs]}" />
-                                    <Button AutomationProperties.Name="{Binding Loc[RefreshLogs]}"
-                                            Grid.Column="1"
-                                            Classes="cfp-secondary"
-                                            Command="{Binding RefreshLogsCommand}">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <LucideIcon Kind="RefreshCw" Size="16" />
-                                            <TextBlock Text="{Binding Loc[RefreshLogs]}" />
-                                        </StackPanel>
-                                    </Button>
-                                </Grid>
-                                <Grid ColumnDefinitions="240,16,*" MinHeight="360">
-                                    <Border Grid.Column="0" Classes="cfp-list-frame">
-                                        <Grid>
-                                            <ListBox Classes="cfp-list"
-                                                     ItemsSource="{Binding InstanceLogs}"
-                                                     SelectedItem="{Binding SelectedLogFile, Mode=TwoWay}">
-                                                <ListBox.ItemTemplate>
-                                                    <DataTemplate x:CompileBindings="False">
-                                                        <StackPanel Spacing="3">
-                                                            <TextBlock Classes="cfp-row-title" Text="{Binding Name}" />
-                                                            <TextBlock Classes="cfp-caption" Text="{Binding SizeBytes}" />
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </ListBox.ItemTemplate>
-                                            </ListBox>
-                                            <TextBlock Margin="20"
-                                                       Classes="cfp-meta"
-                                                       Text="{Binding Loc[NoLogs]}"
-                                                       TextWrapping="Wrap"
-                                                       TextAlignment="Center"
-                                                       VerticalAlignment="Center"
-                                                       IsVisible="{Binding InstanceLogs.Count, Converter={x:Static converters:ObjectConverters.Equal}, ConverterParameter={StaticResource Zero}}" />
-                                        </Grid>
-                                    </Border>
-                                    <Grid Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="8">
-                                        <TextBlock Grid.Row="0"
-                                                   Classes="cfp-caption"
-                                                   Text="{Binding SelectedLogFile.Path}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   ToolTip.Tip="{Binding SelectedLogFile.Path}" />
-                                        <TextBox Grid.Row="1"
-                                                 Classes="cfp-input"
-                                                 Text="{Binding LogContent}"
-                                                 IsReadOnly="True"
-                                                  AcceptsReturn="True"
-                                                  TextWrapping="NoWrap"
-                                                  FontFamily="Consolas"
-                                                  AutomationProperties.Name="{Binding Loc[Logs]}"
-                                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                                                 ScrollViewer.VerticalScrollBarVisibility="Auto" />
-                                    </Grid>
-                                </Grid>
-                            </StackPanel>
-
                             <StackPanel Name="GameConfigPanel"
                                         Spacing="12"
                                         Classes="cfp-tab-panel cfp-subpage"
@@ -1318,13 +1300,68 @@
                                                Text="{Binding Loc[ConfigHint]}"
                                                TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Border Classes="cfp-error cfp-state-motion" IsVisible="{Binding IsGameRunning}">
+                                <Border Classes="cfp-error cfp-state-motion" IsVisible="{Binding IsSelectedInstanceRunning}">
                                     <TextBlock Text="{Binding Loc[ConfigLocked]}" TextWrapping="Wrap" />
+                                </Border>
+                                <Border Classes="cfp-card" IsVisible="{Binding GameConfig, Converter={x:Static converters:ObjectConverters.IsNotNull}}">
+                                    <StackPanel Spacing="12" IsEnabled="{Binding IsSelectedInstanceRunning, Converter={x:Static converters:BoolConverters.Not}}">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <TextBlock Classes="cfp-section-title" Text="{Binding Loc[GameDisplay]}" VerticalAlignment="Center" />
+                                            <CheckBox Name="UseDisplaySettingsToggle" Grid.Column="1"
+                                                          Content="{Binding Loc[ApplyDisplayOnLaunch]}"
+                                                          IsChecked="{Binding GameConfig.UseDisplaySettings, Mode=TwoWay}"
+                                                          AutomationProperties.Name="{Binding Loc[ApplyDisplayOnLaunch]}" />
+                                        </Grid>
+                                        <Grid ColumnDefinitions="180,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12"
+                                              IsEnabled="{Binding GameConfig.UseDisplaySettings}">
+                                            <TextBlock Text="{Binding Loc[GameResolution]}" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                                <NumericUpDown Name="DisplayWidthInput" Width="126" Minimum="64" Maximum="16384" Increment="1" FormatString="0"
+                                                               Value="{Binding GameConfig.DisplayWidth, Mode=TwoWay}"
+                                                               AutomationProperties.Name="{Binding Loc[ResolutionWidth]}" />
+                                                <TextBlock Text="×" VerticalAlignment="Center" />
+                                                <NumericUpDown Name="DisplayHeightInput" Width="126" Minimum="64" Maximum="16384" Increment="1" FormatString="0"
+                                                               Value="{Binding GameConfig.DisplayHeight, Mode=TwoWay}"
+                                                               AutomationProperties.Name="{Binding Loc[ResolutionHeight]}" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Row="1" Text="{Binding Loc[GameWindowMode]}" VerticalAlignment="Center" />
+                                            <ComboBox Name="WindowModeSelector" Grid.Row="1" Grid.Column="1" Width="180" HorizontalAlignment="Left"
+                                                      SelectedIndex="{Binding GameConfig.WindowModeIndex, Mode=TwoWay}"
+                                                      AutomationProperties.Name="{Binding Loc[GameWindowMode]}">
+                                                <ComboBoxItem Content="{Binding Loc[WindowBorderless]}" />
+                                                <ComboBoxItem Content="{Binding Loc[WindowFullscreen]}" />
+                                                <ComboBoxItem Content="{Binding Loc[WindowWindowed]}" />
+                                            </ComboBox>
+                                            <TextBlock Grid.Row="2" Text="{Binding Loc[GameFrameRate]}" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                                <ComboBox Name="FrameRateModeSelector" Width="180"
+                                                          SelectedIndex="{Binding GameConfig.FrameRateModeIndex, Mode=TwoWay}"
+                                                          AutomationProperties.Name="{Binding Loc[GameFrameRate]}">
+                                                    <ComboBoxItem Content="{Binding Loc[FrameRateLimited]}" />
+                                                    <ComboBoxItem Content="{Binding Loc[FrameRateUnlimited]}" />
+                                                    <ComboBoxItem Content="{Binding Loc[FrameRateVSync]}" />
+                                                </ComboBox>
+                                                <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding GameConfig.IsLimitedFrameRate}">
+                                                    <NumericUpDown Name="FrameRateLimitInput" Width="112" Minimum="1" Maximum="10000" Increment="1" FormatString="0"
+                                                                   IsVisible="{Binding GameConfig.IsCustomFrameRate}"
+                                                                   Value="{Binding GameConfig.FrameRateLimit, Mode=TwoWay}"
+                                                                   AutomationProperties.Name="{Binding Loc[FrameRateLimited]}" />
+                                                    <ComboBox Name="SilksongFrameRateSelector" Width="112" IsVisible="{Binding GameConfig.IsSilksong}"
+                                                              ItemsSource="{Binding GameConfig.SilksongFrameRates}"
+                                                              SelectedItem="{Binding GameConfig.FrameRateLimit, Mode=TwoWay}"
+                                                              AutomationProperties.Name="{Binding Loc[FrameRateLimited]}" />
+                                                    <TextBlock Text="FPS" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Classes="cfp-meta" Text="{Binding Loc[DisplayOnLaunchHint]}" TextWrapping="Wrap" />
+                                        <TextBlock Classes="cfp-meta" Text="{Binding Loc[SilksongFrameRateHint]}" TextWrapping="Wrap" IsVisible="{Binding GameConfig.IsSilksong}" />
+                                    </StackPanel>
                                 </Border>
                                 <Border Classes="cfp-card"
                                         IsVisible="{Binding GameConfig, Converter={x:Static converters:ObjectConverters.IsNotNull}}">
                                     <StackPanel Spacing="12"
-                                                IsEnabled="{Binding IsGameRunning, Converter={x:Static converters:BoolConverters.Not}}">
+                                                IsEnabled="{Binding IsSelectedInstanceRunning, Converter={x:Static converters:BoolConverters.Not}}">
                                         <StackPanel Spacing="10">
                                             <TextBlock Classes="cfp-section-title" Text="{Binding Loc[Accessibility]}" />
                                             <Grid ColumnDefinitions="220,*,64"
@@ -1341,6 +1378,7 @@
                                                         VerticalAlignment="Center"
                                                         AutomationProperties.Name="{Binding Loc[ReducedCameraShake]}" />
                                                 <TextBlock Grid.Column="2"
+                                                           Classes="cfp-tabular"
                                                            Text="{Binding GameConfig.ReducedCameraShake, StringFormat={}{0:0.00}}"
                                                            VerticalAlignment="Center"
                                                            HorizontalAlignment="Right" />
@@ -1357,6 +1395,7 @@
                                                         VerticalAlignment="Center"
                                                         AutomationProperties.Name="{Binding Loc[ReducedControllerRumble]}" />
                                                 <TextBlock Grid.Column="2"
+                                                           Classes="cfp-tabular"
                                                            Text="{Binding GameConfig.ReducedControllerRumble, StringFormat={}{0:0.00}}"
                                                            VerticalAlignment="Center"
                                                            HorizontalAlignment="Right" />
@@ -1415,13 +1454,12 @@
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
                                         </StackPanel>
-                                        <WrapPanel Orientation="Horizontal">
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
                                             <Button AutomationProperties.Name="{Binding Loc[SaveConfig]}"
                                                     Name="ConfigSaveButton"
                                                     Classes="cfp-accent"
                                                     Command="{Binding GameConfig.SaveCommand}"
-                                                    IsEnabled="{Binding GameConfig.IsDirty}"
-                                                    Margin="0,0,8,8">
+                                                    IsEnabled="{Binding GameConfig.IsDirty}">
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <LucideIcon Kind="Save" Size="16" />
                                                     <TextBlock Text="{Binding Loc[SaveConfig]}" />
@@ -1430,8 +1468,7 @@
                                             <Button AutomationProperties.Name="{Binding Loc[ResetConfig]}"
                                                     Name="ConfigResetButton"
                                                     Classes="cfp-secondary"
-                                                    Command="{Binding GameConfig.ResetCommand}"
-                                                    Margin="0,0,8,8">
+                                                    Command="{Binding GameConfig.ResetCommand}">
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <LucideIcon Kind="RotateCcw" Size="16" />
                                                     <TextBlock Text="{Binding Loc[ResetConfig]}" />
@@ -1443,6 +1480,70 @@
                             </StackPanel>
                         </Grid>
                     </ScrollViewer>
+                    <Grid Grid.Column="1"
+                          Classes="cfp-workspace cfp-tab-panel cfp-subpage"
+                          Margin="16"
+                          MaxWidth="1920"
+                          HorizontalAlignment="Stretch"
+                          RowDefinitions="Auto,*"
+                          RowSpacing="12"
+                          IsVisible="{Binding CurrentManageTab, Converter={x:Static converters:ObjectConverters.Equal}, ConverterParameter=Logs}">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <TextBlock Grid.Column="0" Classes="cfp-page-title" Text="{Binding Loc[Logs]}" VerticalAlignment="Center" />
+                            <Button AutomationProperties.Name="{Binding Loc[RefreshLogs]}"
+                                    Grid.Column="1"
+                                    Classes="cfp-secondary"
+                                    Command="{Binding RefreshLogsCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <LucideIcon Kind="RefreshCw" Size="16" />
+                                    <TextBlock Text="{Binding Loc[RefreshLogs]}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <Grid Grid.Row="1" ColumnDefinitions="240,16,*">
+                            <Border Grid.Column="0" Classes="cfp-list-frame">
+                                <Grid>
+                                    <ListBox Classes="cfp-list"
+                                             ItemsSource="{Binding InstanceLogs}"
+                                             SelectedItem="{Binding SelectedLogFile, Mode=TwoWay}"
+                                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate x:CompileBindings="False">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Classes="cfp-row-title" Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                                                    <TextBlock Classes="cfp-caption" Text="{Binding SizeBytes}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Margin="20"
+                                               Classes="cfp-meta"
+                                               Text="{Binding Loc[NoLogs]}"
+                                               TextWrapping="Wrap"
+                                               TextAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               IsVisible="{Binding InstanceLogs.Count, Converter={x:Static converters:ObjectConverters.Equal}, ConverterParameter={StaticResource Zero}}" />
+                                </Grid>
+                            </Border>
+                            <Grid Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="8">
+                                <TextBlock Grid.Row="0"
+                                           Classes="cfp-caption"
+                                           Text="{Binding SelectedLogFile.Path}"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding SelectedLogFile.Path}" />
+                                <TextBox Grid.Row="1"
+                                         Classes="cfp-input"
+                                         Text="{Binding LogContent}"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         TextWrapping="NoWrap"
+                                         FontFamily="Consolas"
+                                         AutomationProperties.Name="{Binding Loc[Logs]}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                            </Grid>
+                        </Grid>
+                    </Grid>
                     <views:SaveWorkspaceView Classes="cfp-subpage" Grid.Column="1" Margin="16" MaxWidth="1920" IsEnabled="{Binding IsWorkspaceEnabled}" IsVisible="{Binding CurrentManageTab, Converter={x:Static converters:ObjectConverters.Equal}, ConverterParameter=Snapshots}" />
                     <views:ThunderstoreView Name="ThunderstoreManager" Grid.Column="1" IsEnabled="{Binding #Root.DataContext.IsWorkspaceEnabled}" Workspace="{Binding #Root.DataContext.CurrentManageTab}" IsVisible="{Binding #Root.DataContext.IsSilksongModsTab}" DataContext="{Binding Thunderstore}" />
                     <Grid Grid.Column="1"
@@ -1456,12 +1557,12 @@
                           ColumnSpacing="12"
                           RowSpacing="0"
                           IsVisible="{Binding IsLegacyModsTab}">
-                        <Grid Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,0,10" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,0,12" ColumnDefinitions="*,Auto" ColumnSpacing="12">
                             <StackPanel Spacing="4">
                                 <TextBlock Classes="cfp-page-title" Text="{Binding Loc[InstalledMods]}" />
                                 <TextBlock Classes="cfp-meta" Text="{Binding ModManagement.InstalledMods.Count}" />
                             </StackPanel>
-                            <WrapPanel Grid.Column="1" Classes="cfp-mod-quick-actions" Orientation="Horizontal" HorizontalAlignment="Right">
+                            <WrapPanel Grid.Column="1" Classes="cfp-mod-quick-actions" Orientation="Horizontal" HorizontalAlignment="Right" ItemSpacing="4" LineSpacing="4">
                                 <Button Classes="cfp-icon cfp-quick-action cfp-graph-toggle"
                                         Classes.active="{Binding ModManagement.IsInstalledModListVisible}"
                                         Command="{Binding ModManagement.ShowInstalledModListCommand}"
@@ -1486,14 +1587,14 @@
                                 </Button>
                             </WrapPanel>
                         </Grid>
-                        <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,10" ColumnDefinitions="*,Auto" ColumnSpacing="8"
+                        <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,12" ColumnDefinitions="*,Auto" ColumnSpacing="8"
                               IsVisible="{Binding ModManagement.IsInstalledModListVisible}">
                             <TextBox Classes="cfp-input" Text="{Binding ModManagement.ModSearchText, Mode=TwoWay}" PlaceholderText="{Binding Loc[FilterMods]}" AutomationProperties.Name="{Binding Loc[FilterMods]}" />
                             <ComboBox Grid.Column="1" Width="160" Classes="cfp-input" ItemsSource="{Binding ModManagement.ModStatusOptions}" SelectedItem="{Binding ModManagement.SelectedModStatusOption, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[FilterAll]}">
                                 <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
                             </ComboBox>
                         </Grid>
-                        <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="6" Margin="0,0,0,10"
+                        <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="6" Margin="0,0,0,12"
                                     IsVisible="{Binding HasModDependencyProblems}">
                             <Border Classes="cfp-error cfp-state-motion" IsVisible="{Binding HasModDependencyProblems}">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -1507,12 +1608,12 @@
                                 Classes="cfp-list-frame cfp-dependency-graph-frame cfp-graph-selection-viewport"
                                 Classes.has-selection="{Binding ModManagement.IsInstalledModBulkBarVisible}"
                                 IsVisible="{Binding ModManagement.IsInstalledModGraphVisible}">
-                            <Grid>
+                            <Grid x:Name="InstalledModGraphHost">
                                 <controls:DependencyGraphView Margin="8"
                                                               MinHeight="340"
                                                               Localization="{Binding #Root.DataContext.Loc}"
                                                               DataContext="{Binding DependencyGraph.Graph}" />
-                                <Border Classes="cfp-card cfp-state-motion" Width="276" MaxHeight="280" Margin="16" Padding="10"
+                                <Border x:Name="InstalledModGraphInspector" Classes="cfp-card cfp-state-motion" Width="276" MaxHeight="280" Margin="16" Padding="10"
                                         HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                         IsVisible="{Binding DependencyGraph.Graph.SelectedNode, Converter={x:Static converters:ObjectConverters.IsNotNull}}">
                                     <Expander Name="InstalledModGraphDetails"
@@ -1524,7 +1625,7 @@
                                                 <TextBlock Classes="cfp-meta" Text="{Binding DependencyGraph.Graph.SelectedNode.Status}" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                         </Expander.Header>
-                                        <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+                                        <ScrollViewer x:Name="InstalledModGraphInspectorScroll" MaxHeight="180" VerticalScrollBarVisibility="Auto">
                                             <StackPanel Spacing="10" Margin="0,8,0,0">
                                                 <TextBlock Classes="cfp-meta" Text="{Binding DependencyGraph.SelectedMod.Version}"
                                                            IsVisible="{Binding DependencyGraph.SelectedMod, Converter={x:Static converters:ObjectConverters.IsNotNull}}" />
@@ -1544,36 +1645,38 @@
                                 </Border>
                             </Grid>
                         </Border>
-                        <Border Grid.Row="3" Classes="cfp-list-frame"
+                        <Border Grid.Row="3" Classes="cfp-list-frame cfp-state-motion"
                                 IsVisible="{Binding ModManagement.IsInstalledModListVisible}">
                             <ListBox x:Name="InstalledModsList" Classes="cfp-list cfp-installed-mod-list" ItemsSource="{Binding ModManagement.VisibleInstalledMods}" SelectedItem="{Binding ModManagement.SelectedInstalledMod, Mode=TwoWay}" KeyDown="OnInstalledModsKeyDown">
                                 <ListBox.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:InstalledModItemViewModel">
-                                        <Grid Classes="cfp-installed-mod-row" Classes.selected="{Binding IsSelected}" Classes.disabled="{Binding IsEnabled, Converter={x:Static converters:BoolConverters.Not}}" Classes.conflict="{Binding HasConflicts}" Background="Transparent" ColumnDefinitions="3,*,Auto" ColumnSpacing="8">
+                                    <DataTemplate x:DataType="vm:InstalledModItemViewModel" x:CompileBindings="True">
+                                        <Grid Classes="cfp-installed-mod-row" Classes.selected="{Binding IsSelected}" Classes.disabled="{Binding IsEnabled, Converter={x:Static converters:BoolConverters.Not}}" Classes.conflict="{Binding HasConflicts}" Background="Transparent" ColumnDefinitions="3,*" ColumnSpacing="8">
                                             <Border Classes="cfp-installed-mod-accent" Width="3" CornerRadius="2" Background="{DynamicResource CfAccentBrush}" />
                                             <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                                <TextBlock Classes="cfp-installed-mod-name" Text="{Binding PrimaryName}" Classes.disabled="{Binding IsEnabled, Converter={x:Static converters:BoolConverters.Not}}" TextTrimming="CharacterEllipsis" />
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Classes="cfp-installed-mod-name" Text="{Binding PrimaryName}" ToolTip.Tip="{Binding PrimaryName}" Classes.disabled="{Binding IsEnabled, Converter={x:Static converters:BoolConverters.Not}}" TextTrimming="CharacterEllipsis" />
+                                                <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="2">
                                                     <TextBlock Classes="cfp-meta" Text="{Binding SecondaryName}" IsVisible="{Binding HasSecondaryName}" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Classes="cfp-meta" Text="{Binding Version}" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Classes="cfp-meta" Text="{Binding OwnershipDisplayName}" />
                                                     <TextBlock Classes="cfp-meta" Text="{Binding HealthDisplayName}" />
-                                                    <TextBlock Classes="cfp-meta" Text="{Binding #Root.DataContext.Loc[Pinned]}" IsVisible="{Binding IsPinned}" />
+                                                    <TextBlock Classes="cfp-meta" Text="{Binding #Root.((vm:MainViewModel)DataContext).Loc[Pinned]}" IsVisible="{Binding IsPinned}" />
                                                     <TextBlock Classes="cfp-caption cfp-mod-conflict" Text="{Binding ConflictWithText}" IsVisible="{Binding HasConflicts}" Foreground="{DynamicResource CfErrorBrush}" TextTrimming="CharacterEllipsis" />
+                                                </WrapPanel>
+                                            </StackPanel>
+                                            <Border Grid.Column="1" Classes="cfp-installed-mod-actions" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="8" Padding="4,2">
+                                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                                    <Button Classes="cfp-icon cfp-mod-action" Click="OpenInstalledModInfo" IsVisible="{Binding HasCatalogManifest}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[Information]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[Information]}" Content="{LucideIconContent Info, 15}" />
+                                                    <Button Classes="cfp-icon cfp-mod-action" Click="OpenInstalledModFolder" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[OpenFolder]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[OpenFolder]}" Content="{LucideIconContent FolderOpen, 15}" />
+                                                    <Button Classes="cfp-icon cfp-mod-action" Click="ShowInstalledModHealth" IsVisible="{Binding HasHealthIssue}" ToolTip.Tip="{Binding HealthDisplayName}" AutomationProperties.Name="{Binding HealthDisplayName}" Content="{LucideIconContent ShieldAlert, 15}" />
+                                                    <Button Classes="cfp-icon cfp-mod-action" Click="TakeOverHoveredInstalledMod" IsVisible="{Binding CanTakeOver}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[TakeOverMod]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[TakeOverMod]}" Content="{LucideIconContent Import, 15}" />
+                                                    <Button Classes="cfp-icon cfp-mod-action" Click="RepairHoveredInstalledMod" IsVisible="{Binding CanRepair}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[RepairMod]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[RepairMod]}" Content="{LucideIconContent Wrench, 15}" />
+                                                    <Button Classes="cfp-icon cfp-mod-action" Click="AcceptHoveredLocalModFiles" IsVisible="{Binding CanAcceptCurrent}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[AcceptCurrentFiles]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[AcceptCurrentFiles]}" Content="{LucideIconContent FileCheck, 15}" />
+                                                    <Button Classes="cfp-icon cfp-mod-action" Click="ReimportHoveredLocalMod" IsVisible="{Binding CanReimport}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[ReimportLocalMod]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[ReimportLocalMod]}" Content="{LucideIconContent PackageOpen, 15}" />
+                                                    <Button Classes="cfp-icon cfp-mod-action" Click="ToggleHoveredModPinned" IsVisible="{Binding CanPin}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[PinMod]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[PinMod]}" Content="{LucideIconContent Pin, 15}" />
+                                                    <Button Classes="cfp-icon cfp-mod-action" Click="ToggleHoveredInstalledMod" IsVisible="{Binding CanToggle}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[EnableDisable]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[EnableDisable]}" Content="{LucideIconContent Power, 15}" />
+                                                    <Button Classes="cfp-icon cfp-mod-action danger" Click="ConfirmHoveredModUninstall" IsVisible="{Binding CanUninstall}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[Uninstall]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[Uninstall]}" Content="{LucideIconContent Trash2, 15}" />
                                                 </StackPanel>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="2" Classes="cfp-installed-mod-actions" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                                                <Button Classes="cfp-icon cfp-mod-action" Click="OpenInstalledModInfo" IsVisible="{Binding HasCatalogManifest}" ToolTip.Tip="{Binding #Root.DataContext.Loc[Information]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[Information]}" Content="{LucideIconContent Info, 15}" />
-                                                <Button Classes="cfp-icon cfp-mod-action" Click="OpenInstalledModFolder" ToolTip.Tip="{Binding #Root.DataContext.Loc[OpenFolder]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[OpenFolder]}" Content="{LucideIconContent FolderOpen, 15}" />
-                                                <Button Classes="cfp-icon cfp-mod-action" Click="ShowInstalledModHealth" IsVisible="{Binding HasHealthIssue}" ToolTip.Tip="{Binding HealthDisplayName}" AutomationProperties.Name="{Binding HealthDisplayName}" Content="{LucideIconContent ShieldAlert, 15}" />
-                                                <Button Classes="cfp-icon cfp-mod-action" Click="TakeOverHoveredInstalledMod" IsVisible="{Binding CanTakeOver}" ToolTip.Tip="{Binding #Root.DataContext.Loc[TakeOverMod]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[TakeOverMod]}" Content="{LucideIconContent Import, 15}" />
-                                                <Button Classes="cfp-icon cfp-mod-action" Click="RepairHoveredInstalledMod" IsVisible="{Binding CanRepair}" ToolTip.Tip="{Binding #Root.DataContext.Loc[RepairMod]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[RepairMod]}" Content="{LucideIconContent Wrench, 15}" />
-                                                <Button Classes="cfp-icon cfp-mod-action" Click="AcceptHoveredLocalModFiles" IsVisible="{Binding CanAcceptCurrent}" ToolTip.Tip="{Binding #Root.DataContext.Loc[AcceptCurrentFiles]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[AcceptCurrentFiles]}" Content="{LucideIconContent FileCheck, 15}" />
-                                                <Button Classes="cfp-icon cfp-mod-action" Click="ReimportHoveredLocalMod" IsVisible="{Binding CanReimport}" ToolTip.Tip="{Binding #Root.DataContext.Loc[ReimportLocalMod]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[ReimportLocalMod]}" Content="{LucideIconContent PackageOpen, 15}" />
-                                                <Button Classes="cfp-icon cfp-mod-action" Click="ToggleHoveredModPinned" IsVisible="{Binding CanPin}" ToolTip.Tip="{Binding #Root.DataContext.Loc[PinMod]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[PinMod]}" Content="{LucideIconContent Pin, 15}" />
-                                                <Button Classes="cfp-icon cfp-mod-action" Click="ToggleHoveredInstalledMod" IsVisible="{Binding CanToggle}" ToolTip.Tip="{Binding #Root.DataContext.Loc[EnableDisable]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[EnableDisable]}" Content="{LucideIconContent Power, 15}" />
-                                                <Button Classes="cfp-icon cfp-mod-action danger" Click="ConfirmHoveredModUninstall" IsVisible="{Binding CanUninstall}" ToolTip.Tip="{Binding #Root.DataContext.Loc[Uninstall]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[Uninstall]}" Content="{LucideIconContent Trash2, 15}" />
-                                            </StackPanel>
+                                            </Border>
                                         </Grid>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
@@ -1582,7 +1685,7 @@
                         <Border Grid.Row="3"
                                 Grid.Column="1"
                                 Grid.RowSpan="2"
-                                Classes="cfp-mod-detail-panel cfp-card cfp-accent-frame"
+                                Classes="cfp-mod-detail-panel cfp-card cfp-accent-frame cfp-state-motion"
                                 Width="320">
                             <Border.IsVisible>
                                 <MultiBinding Converter="{x:Static BoolConverters.And}">
@@ -1624,12 +1727,12 @@
                                     <StackPanel Spacing="2" IsVisible="{Binding ModManagement.SelectedInstalledMod.HasCatalogManifest}">
                                         <TextBlock Classes="cfp-section-title" Text="{Binding Loc[Authors]}" />
                                         <TextBlock Classes="cfp-meta" Text="{Binding ModManagement.SelectedInstalledMod.AuthorsText}" TextWrapping="Wrap" />
-                                        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding ModManagement.SelectedInstalledMod.HasRepositoryUrl}">
-                                            <TextBlock Classes="cfp-section-title" Text="{Binding Loc[Repository]}" />
-                                            <Button Classes="cfp-link" Tag="{Binding ModManagement.SelectedInstalledMod.RepositoryUrl}" Click="OpenExternalUrl" AutomationProperties.Name="{Binding Loc[Repository]}">
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" IsVisible="{Binding ModManagement.SelectedInstalledMod.HasRepositoryUrl}">
+                                            <TextBlock Classes="cfp-section-title" Text="{Binding Loc[Repository]}" VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Classes="cfp-link" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Tag="{Binding ModManagement.SelectedInstalledMod.RepositoryUrl}" ToolTip.Tip="{Binding ModManagement.SelectedInstalledMod.RepositoryUrl}" Click="OpenExternalUrl" AutomationProperties.Name="{Binding Loc[Repository]}">
                                                 <TextBlock Text="{Binding ModManagement.SelectedInstalledMod.RepositoryUrl}" TextTrimming="CharacterEllipsis" />
                                             </Button>
-                                        </StackPanel>
+                                        </Grid>
                                     </StackPanel>
                                     <StackPanel Spacing="2" IsVisible="{Binding ModManagement.SelectedInstalledMod.HasModifiedFilesText}">
                                         <TextBlock Classes="cfp-section-title" Text="{Binding Loc[ModifiedFiles]}" />
@@ -1644,17 +1747,21 @@
                         </Border>
                         <Border Classes="cfp-mod-bulk-bar" Classes.graph-overlay="{Binding ModManagement.IsInstalledModGraphVisible}" IsVisible="{Binding ModManagement.IsInstalledModBulkBarVisible}">
                             <Border.Styles>
-                                <Style Selector="Border"><Setter Property="Grid.Row" Value="4" /></Style>
+                                <Style Selector="Border">
+                                    <Setter Property="Grid.Row" Value="4" />
+                                    <Setter Property="Margin" Value="0,12,0,0" />
+                                </Style>
                                 <Style Selector="Border.graph-overlay">
                                     <Setter Property="Grid.Row" Value="3" />
                                     <Setter Property="Grid.ColumnSpan" Value="2" />
+                                    <Setter Property="Margin" Value="0" />
                                     <Setter Property="VerticalAlignment" Value="Bottom" />
                                 </Style>
                             </Border.Styles>
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                                 <TextBlock Classes="cfp-row-title" Text="{Binding ModManagement.SelectedModCount}" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1" Classes="cfp-meta" Text="{Binding Loc[SelectedMods]}" VerticalAlignment="Center" />
-                                <WrapPanel Grid.Column="2" Orientation="Horizontal">
+                                <WrapPanel Grid.Column="2" Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
                                     <Button Classes="cfp-icon" Command="{Binding ModManagement.EnableSelectedModsCommand}" ToolTip.Tip="{Binding Loc[Enable]}" AutomationProperties.Name="{Binding Loc[Enable]}" Content="{LucideIconContent CirclePlay, 15}" />
                                     <Button Classes="cfp-icon" Command="{Binding ModManagement.DisableSelectedModsCommand}" ToolTip.Tip="{Binding Loc[Disable]}" AutomationProperties.Name="{Binding Loc[Disable]}" Content="{LucideIconContent CirclePause, 15}" />
                                     <Button Classes="cfp-icon" Command="{Binding ModManagement.UpdateSelectedModsCommand}" ToolTip.Tip="{Binding Loc[Update]}" AutomationProperties.Name="{Binding Loc[Update]}" Content="{LucideIconContent RefreshCw, 15}" />
@@ -1670,12 +1777,17 @@
             <!-- Speedrun -->
             <Grid Classes="cfp-page" IsVisible="{Binding IsSpeedrunPage}">
                 <Grid RowDefinitions="*">
-                    <Border Grid.Row="0" Classes="cfp-speedrun-tab-switch" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16"
+                    <Border Grid.Row="0"
+                            Classes="cfp-speedrun-tab-switch"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,0,16"
                             ZIndex="10">
                         <Grid Width="240" ColumnDefinitions="*,*">
                             <Border x:Name="SpeedrunTabIndicator"
                                     Grid.Column="0"
-                                    Classes="cfp-speedrun-tab-indicator">
+                                    Classes="cfp-speedrun-tab-indicator"
+                                    IsHitTestVisible="False">
                                 <Border.RenderTransform>
                                     <TranslateTransform />
                                 </Border.RenderTransform>
@@ -1696,7 +1808,7 @@
                         </Grid>
                     </Border>
                     <Grid Grid.Row="0" ColumnDefinitions="Auto,*">
-                    <Border Grid.Column="0" x:Name="SpeedrunEnvironmentRail" Classes="cfp-rail cfp-speedrun-rail" Width="216" Padding="16" IsVisible="{Binding IsSpeedrunEnvironmentTab}">
+                    <Border Grid.Column="0" x:Name="SpeedrunEnvironmentRail" Classes="cfp-rail cfp-speedrun-rail" Width="224" Padding="12" IsVisible="{Binding IsSpeedrunEnvironmentTab}">
                         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
                             <TextBlock Classes="cfp-section-title" Text="{Binding SpeedrunEnvironmentTitle}" TextWrapping="Wrap" ToolTip.Tip="{Binding SpeedrunEnvironmentHint}" />
                             <ListBox Grid.Row="1"
@@ -1706,12 +1818,10 @@
                                      AutomationProperties.Name="{Binding Loc[SpeedrunInstances]}">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Padding="8,6" Classes="cfp-list-row">
-                                            <StackPanel Spacing="3">
-                                                <TextBlock Classes="cfp-row-title" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Classes="cfp-meta" Text="{Binding DisplayVersion}" />
-                                            </StackPanel>
-                                        </Border>
+                                        <StackPanel Spacing="3">
+                                            <TextBlock Classes="cfp-row-title" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Classes="cfp-meta" Text="{Binding DisplayVersion}" />
+                                        </StackPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
@@ -1745,7 +1855,7 @@
                             </Border>
                         </Grid>
                     </Border>
-                    <Grid Grid.Column="1" x:Name="SpeedrunEnvironmentWorkspace" ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="16"
+                    <Grid Grid.Column="1" x:Name="SpeedrunEnvironmentWorkspace" Classes="cfp-subpage" ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="16"
                           IsVisible="{Binding IsSpeedrunEnvironmentTab}">
                     <ScrollViewer
                                       x:Name="SpeedrunWorkspace"
@@ -1753,10 +1863,10 @@
                                       HorizontalScrollBarVisibility="Disabled"
                                       PointerPressed="OnSpeedrunWorkspacePointerPressed"
                                       PointerReleased="OnSpeedrunWorkspacePointerReleased">
-                        <Border x:Name="SpeedrunScrollContent">
-                        <StackPanel Classes="cfp-workspace cfp-subpage" Spacing="12">
+                        <Border x:Name="SpeedrunScrollContent" Padding="0,0,12,0">
+                        <StackPanel Classes="cfp-workspace" Spacing="12">
                             <Border x:Name="SpeedrunEnvironmentSummary" Classes="cfp-card cfp-speedrun-summary"
-                                    Padding="14"
+                                    Padding="12"
                                     IsVisible="{Binding HasSelectedSpeedrunInstance}">
                                 <StackPanel Spacing="12">
                                     <StackPanel Spacing="3">
@@ -1829,7 +1939,7 @@
                                 </StackPanel>
                             </Border>
                             <Border x:Name="SpeedrunEnvironmentEmptyState" Classes="cfp-card"
-                                    Padding="14"
+                                    Padding="12"
                                     IsVisible="{Binding HasSelectedSpeedrunInstance, Converter={x:Static converters:BoolConverters.Not}}">
                                 <StackPanel Spacing="6">
                                     <TextBlock Classes="cfp-section-title" Text="{Binding SpeedrunEnvironmentTitle}" />
@@ -1838,18 +1948,21 @@
                             </Border>
                             <Border
                                     Classes="cfp-card cfp-speedrun-config"
-                                    Padding="14"
+                                    Padding="12"
                                     IsVisible="{Binding HasRuntimePatchesEnvironment}"
                                     IsEnabled="{Binding IsRuntimePatchesConfigurationEditable}">
+                                <Border.Resources>
+                                    <Thickness x:Key="ToggleSwitchOnContentMargin">0</Thickness>
+                                </Border.Resources>
                                 <StackPanel Spacing="10">
                                     <TextBlock Classes="cfp-section-title" Text="{Binding Loc[SpeedrunConfiguration]}" />
                                     <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
                                         <Border Classes="cfp-speedrun-option">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                                <TextBlock Text="{Binding Loc[SpeedrunScreenShakeModifier]}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding Loc[SpeedrunScreenShakeModifier]}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Classes="cfp-meta" Text="{Binding Loc[SpeedrunFeatureUnavailable]}" IsVisible="{Binding IsScreenShakeModifierAvailable, Converter={x:Static converters:BoolConverters.Not}}" />
-                                                    <ToggleSwitch IsChecked="{Binding RuntimePatchesScreenShakeModifier}" IsVisible="{Binding IsScreenShakeModifierAvailable}" AutomationProperties.Name="{Binding Loc[SpeedrunScreenShakeModifier]}" />
+                                                    <ToggleSwitch IsChecked="{Binding RuntimePatchesScreenShakeModifier}" IsVisible="{Binding IsScreenShakeModifierAvailable}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="{Binding Loc[SpeedrunScreenShakeModifier]}" />
                                                 </StackPanel>
                                             </Grid>
                                         </Border>
@@ -1859,7 +1972,7 @@
                                                     <TextBlock Text="{Binding Loc[SpeedrunSaveStates]}" VerticalAlignment="Center" />
                                                     <TextBlock Classes="cfp-meta" Text="{Binding Loc[SpeedrunSaveStatesSwitchHint]}" TextWrapping="Wrap" />
                                                 </StackPanel>
-                                                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                                <WrapPanel Grid.Row="1" Orientation="Horizontal" ItemSpacing="12" LineSpacing="4" VerticalAlignment="Center">
                                                     <RadioButton GroupName="speedrun-save-states-mode"
                                                                  Content="{Binding Loc[MotionOff]}"
                                                                  IsChecked="{Binding IsNoSaveStatesModeSelected, Mode=TwoWay}"
@@ -1872,33 +1985,33 @@
                                                                  Content="{Binding Loc[SpeedrunMultiSaveStates]}"
                                                                  IsChecked="{Binding IsMultiSaveStatesModeSelected, Mode=TwoWay}"
                                                                  AutomationProperties.Name="{Binding Loc[SpeedrunMultiSaveStates]}" />
-                                                </StackPanel>
+                                                </WrapPanel>
                                             </Grid>
                                         </Border>
                                         <Border Grid.Row="1" Classes="cfp-speedrun-option" IsVisible="{Binding IsMultiSaveStatesAvailable, Converter={x:Static converters:BoolConverters.Not}}">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                                <TextBlock Text="{Binding Loc[SpeedrunMiniSaveStates]}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding Loc[SpeedrunMiniSaveStates]}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Classes="cfp-meta" Text="{Binding Loc[SpeedrunFeatureUnavailable]}" IsVisible="{Binding IsMiniSaveStatesAvailable, Converter={x:Static converters:BoolConverters.Not}}" />
-                                                    <ToggleSwitch IsChecked="{Binding RuntimePatchesMiniSaveStates}" IsVisible="{Binding IsMiniSaveStatesAvailable}" IsEnabled="{Binding IsMiniSaveStatesToggleEnabled}" AutomationProperties.Name="{Binding Loc[SpeedrunMiniSaveStates]}" />
+                                                    <ToggleSwitch IsChecked="{Binding RuntimePatchesMiniSaveStates}" IsVisible="{Binding IsMiniSaveStatesAvailable}" IsEnabled="{Binding IsMiniSaveStatesToggleEnabled}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="{Binding Loc[SpeedrunMiniSaveStates]}" />
                                                 </StackPanel>
                                             </Grid>
                                         </Border>
                                         <Border Grid.Row="2" Classes="cfp-speedrun-option">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                                <TextBlock Text="{Binding Loc[SpeedrunFasterIntroSkip]}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding Loc[SpeedrunFasterIntroSkip]}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Classes="cfp-meta" Text="{Binding Loc[SpeedrunFeatureUnavailable]}" IsVisible="{Binding IsFasterIntroSkipAvailable, Converter={x:Static converters:BoolConverters.Not}}" />
-                                                    <ToggleSwitch IsChecked="{Binding RuntimePatchesFasterIntroSkip}" IsVisible="{Binding IsFasterIntroSkipAvailable}" AutomationProperties.Name="{Binding Loc[SpeedrunFasterIntroSkip]}" />
+                                                    <ToggleSwitch IsChecked="{Binding RuntimePatchesFasterIntroSkip}" IsVisible="{Binding IsFasterIntroSkipAvailable}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="{Binding Loc[SpeedrunFasterIntroSkip]}" />
                                                 </StackPanel>
                                             </Grid>
                                         </Border>
                                         <Border Grid.Row="3" Classes="cfp-speedrun-option">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                                <TextBlock Text="{Binding Loc[SpeedrunTextMasher]}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding Loc[SpeedrunTextMasher]}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Classes="cfp-meta" Text="{Binding Loc[SpeedrunFeatureUnavailable]}" IsVisible="{Binding IsTextMasherAvailable, Converter={x:Static converters:BoolConverters.Not}}" />
-                                                    <ToggleSwitch IsChecked="{Binding RuntimePatchesTextMasher}" IsVisible="{Binding IsTextMasherAvailable}" AutomationProperties.Name="{Binding Loc[SpeedrunTextMasher]}" />
+                                                    <ToggleSwitch IsChecked="{Binding RuntimePatchesTextMasher}" IsVisible="{Binding IsTextMasherAvailable}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="{Binding Loc[SpeedrunTextMasher]}" />
                                                 </StackPanel>
                                             </Grid>
                                         </Border>
@@ -1908,7 +2021,7 @@
                             </Border>
                             <Border
                                     Classes="cfp-card"
-                                    Padding="14"
+                                    Padding="12"
                                     IsVisible="{Binding IsSelectedSpeedrunLegacy}">
                                 <StackPanel Spacing="6">
                                     <TextBlock Classes="cfp-section-title" Text="{Binding Loc[SpeedrunTemplateExpired]}" />
@@ -1919,11 +2032,11 @@
                         </Border>
                     </ScrollViewer>
                     <Border Grid.Column="1" x:Name="LiveSplitFavoritesPanel" Width="240"
-                            Classes="cfp-card cfp-speedrun-favorites" Padding="14"
+                            Classes="cfp-card cfp-speedrun-favorites" Padding="12"
                             IsVisible="{Binding IsSelectedSpeedrunLegacy, Converter={x:Static converters:BoolConverters.Not}}">
                         <Grid RowDefinitions="Auto,*" RowSpacing="12">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                <TextBlock Classes="cfp-section-title" Text="{Binding Loc[LiveSplitFavorites]}" VerticalAlignment="Top" />
+                                <TextBlock Classes="cfp-section-title" Text="{Binding Loc[LiveSplitFavorites]}" VerticalAlignment="Center" />
                                 <Button Grid.Column="1" Click="AddLiveSplitFavorite"
                                         Classes="cfp-icon" Content="{LucideIconContent Plus, 16}"
                                         ToolTip.Tip="{Binding Loc[LiveSplitFavoriteAdd]}"
@@ -1935,6 +2048,7 @@
                             <ScrollViewer Grid.Row="1" x:Name="LiveSplitFavoritesScroll" HorizontalScrollBarVisibility="Disabled"
                                           IsVisible="{Binding HasLiveSplitFavorites}">
                                 <ItemsControl x:Name="LiveSplitFavoritesItems"
+                                              Margin="0,0,12,0"
                                               ItemsSource="{Binding LiveSplitFavorites}"
                                               AutomationProperties.Name="{Binding Loc[LiveSplitFavorites]}">
                                     <ItemsControl.ItemTemplate>
@@ -1964,7 +2078,7 @@
                     <Grid x:Name="SpeedrunActivityWorkspace" Grid.Column="1" Classes="cfp-workspace cfp-speedrun-activity cfp-subpage" Margin="16" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12" IsVisible="{Binding IsSpeedrunActivityTab}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                             <StackPanel Spacing="3" VerticalAlignment="Center">
-                                <TextBlock Classes="cfp-section-title" Text="{Binding Loc[SpeedrunActivityTitle]}" ToolTip.Tip="{Binding Loc[SpeedrunActivityHint]}" />
+                                <TextBlock Classes="cfp-page-title" Text="{Binding Loc[SpeedrunActivityTitle]}" ToolTip.Tip="{Binding Loc[SpeedrunActivityHint]}" />
                             </StackPanel>
                             <Button Grid.Column="1"
                                     Classes="cfp-icon"
@@ -1984,16 +2098,16 @@
                             </Grid>
                         </Border>
                         <ScrollViewer x:Name="SpeedrunActivityList" Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding VisibleSpeedrunActivities}">
+                            <ItemsControl Margin="0,0,12,0" ItemsSource="{Binding VisibleSpeedrunActivities}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <VirtualizingStackPanel />
                                     </ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
+                                    <DataTemplate x:DataType="vm:SpeedrunActivityItemViewModel" x:CompileBindings="True">
                                         <Border Classes="cfp-speedrun-activity-row" Classes.wr="{Binding IsWorldRecord}" Margin="0,0,0,6" Padding="12,9">
-                                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                            <Grid ColumnDefinitions="Auto,*,Auto,36" ColumnSpacing="10">
                                                 <Grid Width="50" Height="44" VerticalAlignment="Center" AutomationProperties.Name="{Binding KindText}">
                                                     <Image Classes="cfp-speedrun-game-logo" Classes.silksong="{Binding IsSilksongGame}"
                                                            Width="40" Height="40" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" />
@@ -2003,15 +2117,15 @@
                                                         <TextBlock Text="{Binding RankBadge}" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" />
                                                     </Border>
                                                 </Grid>
-                                                <StackPanel Grid.Column="1" Spacing="2">
+                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock Classes="cfp-row-title" Text="{Binding Run.PlayerName}" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Classes="cfp-meta" Text="{Binding BoardName}" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
-                                                <StackPanel Grid.Column="2" Spacing="2" HorizontalAlignment="Right">
+                                                <StackPanel Grid.Column="2" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Center">
                                                     <TextBlock Classes="cfp-tabular" Text="{Binding Run.DisplayTime}" HorizontalAlignment="Right" />
                                                     <TextBlock Classes="cfp-meta cfp-tabular" Text="{Binding DisplayVerifiedAt}" HorizontalAlignment="Right" />
                                                 </StackPanel>
-                                                <Button Grid.Column="3" Classes="cfp-icon" Tag="{Binding Run.RunUrl}" Click="OpenSpeedrunRun" IsVisible="{Binding Run.RunUrl, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" ToolTip.Tip="{Binding #Root.DataContext.Loc[SpeedrunOpenRun]}" AutomationProperties.Name="{Binding #Root.DataContext.Loc[SpeedrunOpenRun]}" Content="{LucideIconContent ExternalLink, 14}" />
+                                                <Button Grid.Column="3" Classes="cfp-icon" Tag="{Binding Run.RunUrl}" Click="OpenSpeedrunRun" IsVisible="{Binding Run.RunUrl, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunOpenRun]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunOpenRun]}" Content="{LucideIconContent ExternalLink, 14}" />
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
@@ -2050,7 +2164,7 @@
                                     AutomationProperties.Name="{Binding Loc[GameVersions]}">
                                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                     <LucideIcon Kind="HardDriveDownload" Size="16" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Loc[GameVersions]}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Loc[GameVersions]}" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </Button>
                             <Button Classes="cfp-local-nav"
@@ -2060,7 +2174,7 @@
                                     AutomationProperties.Name="{Binding Loc[ModMarket]}">
                                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                     <LucideIcon Kind="Store" Size="16" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Loc[ModMarket]}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Loc[ModMarket]}" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </Button>
                             <Button Classes="cfp-local-nav"
@@ -2070,7 +2184,7 @@
                                     AutomationProperties.Name="{Binding Loc[DownloadQueue]}">
                                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                     <LucideIcon Kind="ListTodo" Size="16" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Loc[DownloadQueue]}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Loc[DownloadQueue]}" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </Button>
                         </StackPanel>
@@ -2196,26 +2310,40 @@
                                             </StackPanel>
                                         </Button>
                                     </Grid>
-                                    <ListBox x:Name="DownloadBuildList" Classes="cfp-download-build-list" ItemsSource="{Binding VisibleDownloadBuilds}" SelectedItem="{Binding SelectedDownloadBuild, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[GameVersions]}" IsVisible="{Binding VisibleDownloadBuilds.Count, Converter={x:Static converters:ObjectConverters.NotEqual}, ConverterParameter={StaticResource Zero}}">
+                                    <ListBox x:Name="DownloadBuildList" Classes="cfp-download-build-list" MaxHeight="420" ScrollViewer.VerticalScrollBarVisibility="Auto" ItemsSource="{Binding VisibleDownloadBuilds}" SelectedItem="{Binding SelectedDownloadBuild, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[GameVersions]}" IsVisible="{Binding VisibleDownloadBuilds.Count, Converter={x:Static converters:ObjectConverters.NotEqual}, ConverterParameter={StaticResource Zero}}">
+                                        <ListBox.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <VirtualizingStackPanel />
+                                            </ItemsPanelTemplate>
+                                        </ListBox.ItemsPanel>
                                         <ListBox.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:DownloadBuildOption">
-                                                <Grid Classes="cfp-download-build-row" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="2" ToolTip.Tip="{Binding BuildId}">
-                                                    <Border Classes="cfp-download-build-icon" Grid.RowSpan="2" VerticalAlignment="Center">
+                                            <DataTemplate x:DataType="vm:DownloadBuildOption" x:CompileBindings="True">
+                                                <Grid Classes="cfp-download-build-row" ColumnDefinitions="Auto,*" ColumnSpacing="12" ToolTip.Tip="{Binding BuildId}">
+                                                    <Border Classes="cfp-download-build-icon" VerticalAlignment="Center">
                                                         <LucideIcon Kind="HardDriveDownload" Size="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
-                                                    <TextBlock Grid.Column="1" Classes="cfp-row-title" Text="{Binding DisplayName}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                    <WrapPanel Grid.Row="1" Grid.Column="1">
-                                                        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,10,2"
-                                                                    IsVisible="{Binding ReleaseDateText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
-                                                            <TextBlock Classes="cfp-caption" Text="{Binding #Root.DataContext.Loc[DownloadBuildReleaseDate]}" />
-                                                            <TextBlock Classes="cfp-caption" Text="{Binding ReleaseDateText}" />
-                                                        </StackPanel>
-                                                        <TextBlock Classes="cfp-caption" Margin="0,0,10,2" Text="{Binding FirstSeenDateText}"
-                                                                   IsVisible="{Binding FirstSeenDateText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
-                                                        <TextBlock Classes="cfp-caption" Margin="0,0,10,2"
-                                                                   Text="{Binding VerificationText}"
-                                                                   IsVisible="{Binding VerificationText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
-                                                    </WrapPanel>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Classes="cfp-row-title" Text="{Binding DisplayName}" TextWrapping="Wrap" />
+                                                        <WrapPanel>
+                                                            <WrapPanel.IsVisible>
+                                                                <MultiBinding Converter="{x:Static converters:BoolConverters.Or}">
+                                                                    <Binding Path="ReleaseDateText" Converter="{x:Static converters:StringConverters.IsNotNullOrEmpty}" />
+                                                                    <Binding Path="FirstSeenDateText" Converter="{x:Static converters:StringConverters.IsNotNullOrEmpty}" />
+                                                                    <Binding Path="VerificationText" Converter="{x:Static converters:StringConverters.IsNotNullOrEmpty}" />
+                                                                </MultiBinding>
+                                                            </WrapPanel.IsVisible>
+                                                            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,10,2"
+                                                                        IsVisible="{Binding ReleaseDateText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
+                                                                <TextBlock Classes="cfp-caption" Text="{Binding #Root.((vm:MainViewModel)DataContext).Loc[DownloadBuildReleaseDate]}" />
+                                                                <TextBlock Classes="cfp-caption" Text="{Binding ReleaseDateText}" />
+                                                            </StackPanel>
+                                                            <TextBlock Classes="cfp-caption" Margin="0,0,10,2" Text="{Binding FirstSeenDateText}"
+                                                                       IsVisible="{Binding FirstSeenDateText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
+                                                            <TextBlock Classes="cfp-caption" Margin="0,0,10,2"
+                                                                       Text="{Binding VerificationText}"
+                                                                       IsVisible="{Binding VerificationText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
+                                                        </WrapPanel>
+                                                    </StackPanel>
                                                 </Grid>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
@@ -2268,9 +2396,9 @@
                         </StackPanel>
                     </ScrollViewer>
 
-                    <views:ThunderstoreView Name="ThunderstoreMarket" Grid.Column="1" IsEnabled="{Binding #Root.DataContext.IsWorkspaceEnabled}" IsVisible="{Binding #Root.DataContext.IsSilksongMarket}" DataContext="{Binding Thunderstore}" />
+                    <views:ThunderstoreView Name="ThunderstoreMarket" Grid.Column="1" Classes="cfp-subpage" IsEnabled="{Binding #Root.DataContext.IsWorkspaceEnabled}" IsVisible="{Binding #Root.DataContext.IsSilksongMarket}" DataContext="{Binding Thunderstore}" />
                     <Grid Grid.Column="1" Classes="cfp-subpage" IsVisible="{Binding IsHollowKnightMarket}">
-                        <Grid IsVisible="{Binding IsMarketList}" RowDefinitions="Auto,*">
+                        <Grid Classes="cfp-subpage" IsVisible="{Binding IsMarketList}" RowDefinitions="Auto,*">
                             <StackPanel Grid.Row="0" Margin="16,16,16,8" Spacing="8">
                                 <StackPanel Spacing="2">
                                     <TextBlock Classes="cfp-page-title" Text="{Binding Loc[MarketTitle]}" ToolTip.Tip="{Binding Loc[MarketHint]}" />
@@ -2284,43 +2412,43 @@
                                     <Button Classes="cfp-primary" Content="{Binding Loc[InstallSelectedMods]}" Click="OpenMarketInstallDialog"/>
                                     <Button Classes="cfp-icon" Content="{LucideIconContent X, 16}" Command="{Binding ClearMarketSelectionCommand}" ToolTip.Tip="{Binding Loc[ClearSelection]}" AutomationProperties.Name="{Binding Loc[ClearSelection]}"/>
                                 </StackPanel>
-                                <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="8" Margin="0,4,0,-4">
-                                    <TextBlock Grid.Column="0" Classes="cfp-caption" Text="{Binding Loc[MarketBuild]}" />
-                                    <TextBlock Grid.Column="1" Classes="cfp-caption" Text="{Binding Loc[MarketLoader]}" />
-                                    <TextBlock Grid.Column="2" Classes="cfp-caption" Text="{Binding Loc[MarketSource]}" />
-                                    <TextBlock Grid.Column="3" Classes="cfp-caption" Text="{Binding Loc[MarketTag]}" />
-                                    <TextBlock Grid.Column="4" Classes="cfp-caption" Text="{Binding Loc[MarketActivity]}" />
+                                <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Classes="cfp-caption" Text="{Binding Loc[MarketBuild]}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" Classes="cfp-caption" Text="{Binding Loc[MarketLoader]}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Classes="cfp-caption" Text="{Binding Loc[MarketSource]}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="3" Classes="cfp-caption" Text="{Binding Loc[MarketTag]}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="4" Classes="cfp-caption" Text="{Binding Loc[MarketActivity]}" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                                 <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="8">
                                     <ComboBox Grid.Column="0" Classes="cfp-input" HorizontalAlignment="Stretch"
                                               ItemsSource="{Binding MarketBuildOptions}"
                                               SelectedItem="{Binding SelectedMarketBuildOption, Mode=TwoWay}"
                                               AutomationProperties.Name="{Binding Loc[MarketBuild]}">
-                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
                                     </ComboBox>
                                     <ComboBox Grid.Column="1" Classes="cfp-input" HorizontalAlignment="Stretch"
                                               ItemsSource="{Binding MarketLoaderOptions}"
                                               SelectedItem="{Binding SelectedMarketLoaderOption, Mode=TwoWay}"
                                               AutomationProperties.Name="{Binding Loc[MarketLoader]}">
-                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
                                     </ComboBox>
                                     <ComboBox Grid.Column="2" Classes="cfp-input" HorizontalAlignment="Stretch"
                                               ItemsSource="{Binding MarketSourceOptions}"
                                               SelectedItem="{Binding SelectedMarketSourceOption, Mode=TwoWay}"
                                               AutomationProperties.Name="{Binding Loc[MarketSource]}">
-                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
                                     </ComboBox>
                                     <ComboBox Grid.Column="3" Classes="cfp-input" HorizontalAlignment="Stretch"
                                               ItemsSource="{Binding MarketTagOptions}"
                                               SelectedItem="{Binding SelectedMarketTagOption, Mode=TwoWay}"
                                               AutomationProperties.Name="{Binding Loc[MarketTag]}">
-                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
                                     </ComboBox>
                                     <ComboBox Grid.Column="4" Classes="cfp-input" HorizontalAlignment="Stretch"
                                               ItemsSource="{Binding MarketActivityOptions}"
                                               SelectedItem="{Binding SelectedMarketActivityOption, Mode=TwoWay}"
                                               AutomationProperties.Name="{Binding Loc[ActivityAll]}">
-                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+                                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
                                     </ComboBox>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -2341,24 +2469,25 @@
                                         </ItemsPanelTemplate>
                                     </ListBox.ItemsPanel>
                                     <ListBox.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:MarketModItemViewModel" x:CompileBindings="False">
+                                        <DataTemplate x:DataType="vm:MarketModItemViewModel" x:CompileBindings="True">
                                             <Button Classes="cfp-market-item cfp-catalog-item" Classes.cfp-batch-selected="{Binding IsSelected}"
                                                     HorizontalAlignment="Stretch"
                                                     HorizontalContentAlignment="Stretch"
-                                                    Command="{Binding #Root.DataContext.OpenMarketModCommand}"
+                                                    Command="{Binding #Root.((vm:MainViewModel)DataContext).OpenMarketModCommand}"
                                                     CommandParameter="{Binding Manifest}"
                                                     AutomationProperties.Name="{Binding PrimaryName}">
                                                 <Grid ColumnDefinitions="40,*" ColumnSpacing="10" Height="44">
                                                     <Border Width="40" Height="40" CornerRadius="6" Classes="cfp-icon-tile" VerticalAlignment="Center">
                                                         <LucideIcon Kind="Package" Size="18" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
-                                                    <Grid Grid.Column="1" RowDefinitions="*,*" RowSpacing="1" VerticalAlignment="Center">
+                                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                                             <TextBlock Text="{Binding PrimaryName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PrimaryName}"/>
                                                             <TextBlock Grid.Column="1" Classes="cfp-meta" FontWeight="Normal" Text="{Binding Version}"/>
                                                         </Grid>
-                                                        <TextBlock Grid.Row="1" Classes="cfp-meta" FontWeight="Normal" Text="{Binding ListDescription}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ListDescription}"/>
-                                                    </Grid>
+                                                        <TextBlock Classes="cfp-meta" FontWeight="Normal" Text="{Binding ListDescription}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ListDescription}"
+                                                                   IsVisible="{Binding ListDescription, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
+                                                    </StackPanel>
                                                 </Grid>
                                             </Button>
                                         </DataTemplate>
@@ -2413,9 +2542,10 @@
 
                                 <WrapPanel Classes="cfp-mod-detail-actions"
                                            Orientation="Horizontal"
+                                           ItemSpacing="8"
+                                           LineSpacing="8"
                                            IsVisible="{Binding HasSelectedMarketModInstallation}">
                                     <Button Classes="cfp-secondary"
-                                            Margin="0,0,8,8"
                                             Command="{Binding RepairSelectedMarketModCommand}"
                                             IsVisible="{Binding CanReinstallSelectedMarketMod}"
                                             AutomationProperties.Name="{Binding Loc[ReinstallMod]}">
@@ -2425,7 +2555,6 @@
                                         </StackPanel>
                                     </Button>
                                     <Button Classes="cfp-secondary"
-                                            Margin="0,0,8,8"
                                             Click="OpenSelectedMarketModFolder"
                                             AutomationProperties.Name="{Binding Loc[OpenFolder]}">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -2434,7 +2563,6 @@
                                         </StackPanel>
                                     </Button>
                                     <Button Classes="cfp-secondary"
-                                            Margin="0,0,8,8"
                                             Command="{Binding OpenSelectedModLogsCommand}"
                                             AutomationProperties.Name="{Binding Loc[OpenLogs]}">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -2443,7 +2571,6 @@
                                         </StackPanel>
                                     </Button>
                                     <Button Classes="cfp-secondary"
-                                            Margin="0,0,8,8"
                                             Click="OpenSelectedModGlobalSettings"
                                             IsVisible="{Binding CanAccessSelectedModGlobalSettings}"
                                             AutomationProperties.Name="{Binding Loc[GlobalSettings]}">
@@ -2453,7 +2580,6 @@
                                         </StackPanel>
                                     </Button>
                                     <Button Classes="cfp-danger"
-                                            Margin="0,0,8,8"
                                             Click="ConfirmDeleteSelectedModGlobalSettings"
                                             IsVisible="{Binding HasSelectedModGlobalSettings}"
                                             AutomationProperties.Name="{Binding Loc[DeleteGlobalSettings]}">
@@ -2507,13 +2633,13 @@
 
                                 <Border Classes="cfp-card">
                                     <StackPanel Spacing="12">
-                                        <Grid ColumnDefinitions="140,*"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Authors]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.Authors}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
-                                        <Grid ColumnDefinitions="140,*"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Tags]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.Tags}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate><Border Classes="cfp-badge cfp-market-tag" Margin="0,0,6,4"><TextBlock Classes="cfp-caption" Text="{Binding Name}" /></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
-                                        <Grid ColumnDefinitions="140,*"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Integrations]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.Integrations}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
-                                        <Grid ColumnDefinitions="140,*"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[SupportedBuilds]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.SupportedBuildIds}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
-                                        <Grid ColumnDefinitions="140,*"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Dependencies]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.Dependencies}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
-                                        <Grid ColumnDefinitions="140,*" IsVisible="{Binding SelectedMarketModDisplay.HasRepositoryUrl}"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Repository]}" /><Button Grid.Column="1" Classes="cfp-link" Tag="{Binding SelectedMarketModDisplay.RepositoryUrl}" Click="OpenExternalUrl" AutomationProperties.Name="{Binding Loc[Repository]}"><TextBlock Text="{Binding SelectedMarketModDisplay.RepositoryUrl}" TextWrapping="Wrap" /></Button></Grid>
-                                        <Grid ColumnDefinitions="140,*" IsVisible="{Binding SelectedMarketModDisplay.HasIssuesUrl}"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Issues]}" /><Button Grid.Column="1" Classes="cfp-link" Tag="{Binding SelectedMarketModDisplay.IssuesUrl}" Click="OpenExternalUrl" AutomationProperties.Name="{Binding Loc[Issues]}"><TextBlock Text="{Binding SelectedMarketModDisplay.IssuesUrl}" TextWrapping="Wrap" /></Button></Grid>
+                                        <Grid ColumnDefinitions="140,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Authors]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.Authors}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
+                                        <Grid ColumnDefinitions="140,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Tags]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.Tags}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate><Border Classes="cfp-badge cfp-market-tag"><TextBlock Classes="cfp-caption" Text="{Binding Name}" /></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
+                                        <Grid ColumnDefinitions="140,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Integrations]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.Integrations}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
+                                        <Grid ColumnDefinitions="140,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[SupportedBuilds]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.SupportedBuildIds}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
+                                        <Grid ColumnDefinitions="140,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Dependencies]}" /><ItemsControl Grid.Column="1" ItemsSource="{Binding SelectedMarketModDisplay.Dependencies}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Grid>
+                                        <Grid ColumnDefinitions="140,*" ColumnSpacing="12" IsVisible="{Binding SelectedMarketModDisplay.HasRepositoryUrl}"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Repository]}" VerticalAlignment="Center" /><Button Grid.Column="1" Classes="cfp-link" Tag="{Binding SelectedMarketModDisplay.RepositoryUrl}" Click="OpenExternalUrl" AutomationProperties.Name="{Binding Loc[Repository]}"><TextBlock Text="{Binding SelectedMarketModDisplay.RepositoryUrl}" TextWrapping="Wrap" /></Button></Grid>
+                                        <Grid ColumnDefinitions="140,*" ColumnSpacing="12" IsVisible="{Binding SelectedMarketModDisplay.HasIssuesUrl}"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[Issues]}" VerticalAlignment="Center" /><Button Grid.Column="1" Classes="cfp-link" Tag="{Binding SelectedMarketModDisplay.IssuesUrl}" Click="OpenExternalUrl" AutomationProperties.Name="{Binding Loc[Issues]}"><TextBlock Text="{Binding SelectedMarketModDisplay.IssuesUrl}" TextWrapping="Wrap" /></Button></Grid>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -2531,7 +2657,7 @@
                                     MaxWidth="1200"
                                     HorizontalAlignment="Stretch">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                <TextBlock Classes="cfp-page-title" Text="{Binding Loc[DownloadQueue]}" ToolTip.Tip="{Binding Loc[DownloadQueueHint]}" />
+                                <TextBlock Classes="cfp-page-title" Text="{Binding Loc[DownloadQueue]}" ToolTip.Tip="{Binding Loc[DownloadQueueHint]}" VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
                                             IsVisible="{Binding DownloadCenter.DownloadQueueGroups.Count, Converter={x:Static converters:ObjectConverters.NotEqual}, ConverterParameter={StaticResource Zero}}">
                                     <Button Classes="cfp-icon" Command="{Binding DownloadCenter.RetryAllCommand}" IsEnabled="{Binding DownloadCenter.CanRetryAll}"
@@ -2582,9 +2708,7 @@
                                                                        IsVisible="{Binding HasDuration}" />
                                                         </StackPanel>
                                                         <Button Grid.Column="1"
-                                                                Classes="cfp-secondary cfp-icon"
-                                                                Width="44"
-                                                                Height="44"
+                                                                Classes="cfp-icon"
                                                                 Command="{Binding #Root.DataContext.DownloadCenter.RetryQueuedDownloadCommand}"
                                                                 CommandParameter="{Binding Id}"
                                                                 ToolTip.Tip="{Binding #Root.DataContext.Loc[QueueRetry]}"
@@ -2592,9 +2716,7 @@
                                                                 IsVisible="{Binding CanRetry}"
                                                                 Content="{LucideIconContent RotateCcw, 16}" />
                                                         <Button Grid.Column="2"
-                                                                Classes="cfp-secondary cfp-icon"
-                                                                Width="44"
-                                                                Height="44"
+                                                                Classes="cfp-icon"
                                                                 Command="{Binding #Root.DataContext.DownloadCenter.CancelQueuedDownloadCommand}"
                                                                 CommandParameter="{Binding Id}"
                                                                 ToolTip.Tip="{Binding #Root.DataContext.Loc[Cancel]}"
@@ -2634,11 +2756,10 @@
                                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasError}">
                                                                 <TextBlock Classes="cfp-caption cfp-error-text"
                                                                            Text="{Binding Error}"
-                                                                           TextWrapping="Wrap" />
+                                                                           TextWrapping="Wrap"
+                                                                           VerticalAlignment="Center" />
                                                                 <Button Grid.Column="1"
-                                                                        Classes="cfp-secondary cfp-icon"
-                                                                        Width="32"
-                                                                        Height="32"
+                                                                        Classes="cfp-icon"
                                                                         Command="{Binding CopyErrorCommand}"
                                                                         ToolTip.Tip="{Binding #Root.DataContext.Loc[QueueCopyError]}"
                                                                         AutomationProperties.Name="{Binding #Root.DataContext.Loc[QueueCopyError]}"
@@ -2728,23 +2849,23 @@
                         <StackPanel Classes="cfp-manage-nav" Spacing="4" IsEnabled="{Binding IsWorkspaceEnabled}">
                             <Button AutomationProperties.Name="{Binding Loc[SettingsGeneral]}"
                                     Classes="cfp-local-nav" Classes.active="{Binding Settings.IsGeneralSettingsSection}" Command="{Binding Settings.SelectSettingsSectionCommand}" CommandParameter="General">
-                                <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="Settings2" Size="16" /><TextBlock Text="{Binding Loc[SettingsGeneral]}" /></StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"><LucideIcon Kind="Settings2" Size="16" /><TextBlock Grid.Column="1" Text="{Binding Loc[SettingsGeneral]}" TextTrimming="CharacterEllipsis" /></Grid>
                             </Button>
                             <Button AutomationProperties.Name="{Binding Loc[SettingsNetwork]}"
                                     Classes="cfp-local-nav" Classes.active="{Binding Settings.IsNetworkSettingsSection}" Command="{Binding Settings.SelectSettingsSectionCommand}" CommandParameter="Network">
-                                <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="Gauge" Size="16" /><TextBlock Text="{Binding Loc[SettingsNetwork]}" /></StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"><LucideIcon Kind="Gauge" Size="16" /><TextBlock Grid.Column="1" Text="{Binding Loc[SettingsNetwork]}" TextTrimming="CharacterEllipsis" /></Grid>
                             </Button>
                             <Button AutomationProperties.Name="{Binding Loc[SettingsCatalog]}"
                                     Classes="cfp-local-nav" Classes.active="{Binding Settings.IsCatalogSettingsSection}" Command="{Binding Settings.SelectSettingsSectionCommand}" CommandParameter="Catalog">
-                                <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="Store" Size="16" /><TextBlock Text="{Binding Loc[SettingsCatalog]}" /></StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"><LucideIcon Kind="Store" Size="16" /><TextBlock Grid.Column="1" Text="{Binding Loc[SettingsCatalog]}" TextTrimming="CharacterEllipsis" /></Grid>
                             </Button>
                             <Button AutomationProperties.Name="{Binding Loc[SettingsUpdates]}"
                                     Classes="cfp-local-nav" Classes.active="{Binding Settings.IsUpdatesSettingsSection}" Command="{Binding Settings.SelectSettingsSectionCommand}" CommandParameter="Updates">
-                                <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="RefreshCw" Size="16" /><TextBlock Text="{Binding Loc[SettingsUpdates]}" /></StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"><LucideIcon Kind="RefreshCw" Size="16" /><TextBlock Grid.Column="1" Text="{Binding Loc[SettingsUpdates]}" TextTrimming="CharacterEllipsis" /></Grid>
                             </Button>
                             <Button AutomationProperties.Name="{Binding Loc[SettingsAbout]}"
                                     Classes="cfp-local-nav" Classes.active="{Binding Settings.IsAboutSettingsSection}" Command="{Binding Settings.SelectSettingsSectionCommand}" CommandParameter="About">
-                                <StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="Info" Size="16" /><TextBlock Text="{Binding Loc[SettingsAbout]}" /></StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"><LucideIcon Kind="Info" Size="16" /><TextBlock Grid.Column="1" Text="{Binding Loc[SettingsAbout]}" TextTrimming="CharacterEllipsis" /></Grid>
                             </Button>
                         </StackPanel>
                         </Panel>
@@ -2758,6 +2879,7 @@
                                     MaxWidth="1200"
                                     HorizontalAlignment="Stretch">
                             <StackPanel Spacing="12" Classes="cfp-subpage" IsVisible="{Binding Settings.IsGeneralSettingsSection}">
+                                <TextBlock Classes="cfp-page-title" Text="{Binding Loc[SettingsGeneral]}" />
                                 <Border Classes="cfp-card">
                                     <Grid ColumnDefinitions="*,16,*,16,*">
                                         <StackPanel Grid.Column="0" Spacing="8">
@@ -2877,7 +2999,7 @@
                                         AutomationProperties.Name="{Binding Loc[BackgroundImage]}">
                                     <StackPanel Spacing="12">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                            <StackPanel Spacing="3">
+                                            <StackPanel Spacing="3" VerticalAlignment="Center">
                                                 <TextBlock Classes="cfp-row-title" Text="{Binding Loc[BackgroundImage]}" ToolTip.Tip="{Binding Loc[BackgroundImageHint]}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
@@ -2951,7 +3073,7 @@
                                                             ToolTip.Tip="{Binding Loc[BackgroundOpacityHint]}"
                                                             AutomationProperties.Name="{Binding Loc[BackgroundOpacity]}" />
                                                     <TextBlock Grid.Column="1"
-                                                               Classes="cfp-meta"
+                                                               Classes="cfp-meta cfp-tabular"
                                                                MinWidth="38"
                                                                TextAlignment="Right"
                                                                VerticalAlignment="Center"
@@ -2993,10 +3115,14 @@
                             </StackPanel>
 
                             <StackPanel Spacing="12" Classes="cfp-subpage" IsVisible="{Binding Settings.IsNetworkSettingsSection}">
+                                <TextBlock Classes="cfp-page-title" Text="{Binding Loc[SettingsNetwork]}" />
                                 <Border Classes="cfp-card">
+                                    <Border.Resources>
+                                        <Thickness x:Key="ToggleSwitchOnContentMargin">0</Thickness>
+                                    </Border.Resources>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                         <StackPanel Spacing="3"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[OfflineMode]}" /><TextBlock Classes="cfp-caption" Text="{Binding Loc[OfflineModeHint]}" TextWrapping="Wrap" /></StackPanel>
-                                        <CheckBox Grid.Column="1" VerticalAlignment="Center" AutomationProperties.Name="{Binding Loc[OfflineMode]}" ToolTip.Tip="{Binding Loc[OfflineMode]}" IsChecked="{Binding IsOfflineMode, Mode=TwoWay}" />
+                                        <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" OnContent="{x:Null}" OffContent="{x:Null}" AutomationProperties.Name="{Binding Loc[OfflineMode]}" ToolTip.Tip="{Binding Loc[OfflineMode]}" IsChecked="{Binding IsOfflineMode, Mode=TwoWay}" />
                                     </Grid>
                                 </Border>
                                 <Border Classes="cfp-card cfp-github-route-card">
@@ -3018,6 +3144,7 @@
                             </StackPanel>
 
                             <StackPanel Spacing="12" Classes="cfp-subpage" IsVisible="{Binding Settings.IsCatalogSettingsSection}">
+                                <TextBlock Classes="cfp-page-title" Text="{Binding Loc[SettingsCatalog]}" />
                                 <Border Classes="cfp-card">
                                     <StackPanel Spacing="6">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -3034,8 +3161,8 @@
                                         <TextBlock Classes="cfp-caption" Text="{Binding Loc[CustomModLinksHint]}" TextWrapping="Wrap" />
                                         <TextBox Classes="cfp-input" Text="{Binding Settings.CustomModLinksUrl, Mode=TwoWay}" PlaceholderText="https://example.invalid/ModLinks.xml" AutomationProperties.Name="{Binding Loc[CustomModLinks]}" />
                                         <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                                            <ComboBox Classes="cfp-input" ItemsSource="{Binding Settings.CustomModLinksBuildOptions}" SelectedItem="{Binding Settings.SelectedCustomModLinksBuild, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[MarketBuild]}"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
-                                            <ComboBox Grid.Column="1" Classes="cfp-input" ItemsSource="{Binding Settings.CustomModLinksLoaderOptions}" SelectedItem="{Binding Settings.SelectedCustomModLinksLoader, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[MarketLoader]}"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+                                            <ComboBox Classes="cfp-input" HorizontalAlignment="Stretch" ItemsSource="{Binding Settings.CustomModLinksBuildOptions}" SelectedItem="{Binding Settings.SelectedCustomModLinksBuild, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[MarketBuild]}"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+                                            <ComboBox Grid.Column="1" Classes="cfp-input" HorizontalAlignment="Stretch" ItemsSource="{Binding Settings.CustomModLinksLoaderOptions}" SelectedItem="{Binding Settings.SelectedCustomModLinksLoader, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[MarketLoader]}"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
                                         </Grid>
                                         <Button AutomationProperties.Name="{Binding Loc[Save]}"
                                                 Classes="cfp-accent" Command="{Binding Settings.SaveCustomModLinksCommand}" HorizontalAlignment="Right"><StackPanel Orientation="Horizontal" Spacing="8"><LucideIcon Kind="Save" Size="16" /><TextBlock Text="{Binding Loc[Save]}" /></StackPanel></Button>
@@ -3055,11 +3182,15 @@
                             </StackPanel>
 
                             <StackPanel Spacing="12" Classes="cfp-subpage" IsVisible="{Binding Settings.IsUpdatesSettingsSection}">
+                                <TextBlock Classes="cfp-page-title" Text="{Binding Loc[SettingsUpdates]}" />
                                 <Border Classes="cfp-card">
+                                    <Border.Resources>
+                                        <Thickness x:Key="ToggleSwitchOnContentMargin">0</Thickness>
+                                    </Border.Resources>
                                     <StackPanel Spacing="10">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                             <StackPanel Spacing="3"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[ApplicationUpdates]}" /><TextBlock Classes="cfp-caption" Text="{Binding Loc[ApplicationUpdatesHint]}" TextWrapping="Wrap" /></StackPanel>
-                                            <CheckBox Grid.Column="1" VerticalAlignment="Center" Content="{Binding Loc[CheckForUpdates]}" IsChecked="{Binding IsAutomaticUpdateCheckEnabled, Mode=TwoWay}" />
+                                            <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" OnContent="{x:Null}" OffContent="{x:Null}" AutomationProperties.Name="{Binding Loc[CheckForUpdates]}" ToolTip.Tip="{Binding Loc[CheckForUpdates]}" IsChecked="{Binding IsAutomaticUpdateCheckEnabled, Mode=TwoWay}" />
                                         </Grid>
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                             <TextBlock Classes="cfp-meta" Text="{Binding ApplicationUpdateStatus}" VerticalAlignment="Center" />
@@ -3091,7 +3222,7 @@
                                             <TextBlock Classes="cfp-row-title" Text="{Binding ApplicationVersion, StringFormat='v{0}'}" />
                                         </StackPanel>
                                         <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
-                                            <mv:MarkdownViewer Markdown="{Binding CurrentApplicationReleaseNotesMarkdown}" />
+                                            <mv:MarkdownViewer Markdown="{Binding VisibleCurrentApplicationReleaseNotesMarkdown}" />
                                         </ScrollViewer>
                                     </StackPanel>
                                 </Border>
@@ -3104,6 +3235,7 @@
                             </StackPanel>
 
                             <StackPanel Spacing="12" Classes="cfp-subpage" IsVisible="{Binding Settings.IsAboutSettingsSection}">
+                                <TextBlock Classes="cfp-page-title" Text="{Binding Loc[SettingsAbout]}" />
                                 <Border Classes="cfp-card">
                                     <StackPanel Spacing="12">
                                         <StackPanel Spacing="4"><TextBlock Classes="cfp-section-title" Text="{Binding Loc[AboutTitle]}" /><TextBlock Classes="cfp-meta" Text="{Binding Loc[AboutDescription]}" TextWrapping="Wrap" /></StackPanel>
@@ -3115,7 +3247,7 @@
                                             </StackPanel>
                                         </Button>
                                         <Grid ColumnDefinitions="160,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[AboutContributors]}" /><TextBlock Grid.Column="1" Text="{Binding Loc[AboutContributorValue]}" TextWrapping="Wrap" /></Grid>
-                                        <Grid ColumnDefinitions="160,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[ProjectRepository]}" /><Button Grid.Column="1" Classes="cfp-link" Tag="https://github.com/wzxnb2333/Crystalfly" Click="OpenExternalUrl" AutomationProperties.Name="{Binding Loc[ProjectRepository]}"><TextBlock Text="https://github.com/wzxnb2333/Crystalfly" TextWrapping="Wrap" /></Button></Grid>
+                                        <Grid ColumnDefinitions="160,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[ProjectRepository]}" VerticalAlignment="Center" /><Button Grid.Column="1" Classes="cfp-link" Tag="https://github.com/wzxnb2333/Crystalfly" Click="OpenExternalUrl" AutomationProperties.Name="{Binding Loc[ProjectRepository]}"><TextBlock Text="https://github.com/wzxnb2333/Crystalfly" TextWrapping="Wrap" /></Button></Grid>
                                         <Grid ColumnDefinitions="160,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[OpenSourceLicense]}" /><TextBlock Grid.Column="1" Text="{Binding Loc[LicenseName]}" TextWrapping="Wrap" /></Grid>
                                     </StackPanel>
                                 </Border>
@@ -3123,9 +3255,9 @@
                                     <StackPanel Spacing="8">
                                         <TextBlock Classes="cfp-section-title" Text="{Binding Loc[AboutDesignReferences]}" />
                                         <TextBlock Classes="cfp-caption" Text="{Binding Loc[AboutDesignReferencesDescription]}" TextWrapping="Wrap" />
-                                        <WrapPanel>
-                                            <Button Classes="cfp-link" Margin="0,0,12,0" Tag="https://github.com/Hex-Dragon/PCL2" Click="OpenExternalUrl"><TextBlock Text="PCL2" /></Button>
-                                            <Button Classes="cfp-link" Margin="0,0,12,0" Tag="https://github.com/TheMulhima/Lumafly" Click="OpenExternalUrl"><TextBlock Text="Lumafly" /></Button>
+                                        <WrapPanel ItemSpacing="12" LineSpacing="4">
+                                            <Button Classes="cfp-link" Tag="https://github.com/Hex-Dragon/PCL2" Click="OpenExternalUrl"><TextBlock Text="PCL2" /></Button>
+                                            <Button Classes="cfp-link" Tag="https://github.com/TheMulhima/Lumafly" Click="OpenExternalUrl"><TextBlock Text="Lumafly" /></Button>
                                             <Button Classes="cfp-link" Tag="https://github.com/fifty-six/Scarab" Click="OpenExternalUrl"><TextBlock Text="Scarab" /></Button>
                                         </WrapPanel>
                                     </StackPanel>
@@ -3178,7 +3310,10 @@
         </Grid>
         </DockPanel>
         </u:LoadingContainer>
-        <Button Grid.Row="2" Classes="cfp-download-fab cfp-primary" Width="44" Height="44" Margin="16" HorizontalAlignment="Right" VerticalAlignment="Bottom" Command="{Binding OpenDownloadQueueCommand}" ToolTip.Tip="{Binding DownloadCenter.ActiveDownloadSummary}" AutomationProperties.Name="{Binding Loc[DownloadQueue]}" IsVisible="{Binding DownloadCenter.HasActiveDownloads}" Content="{LucideIconContent Download, 18}" />
+        <Canvas x:Name="DialogExitLayer"
+                Grid.RowSpan="3"
+                ZIndex="10"
+                IsHitTestVisible="False" />
         <u:OverlayDialogHost x:Name="MainOverlayDialogHost"
                              Grid.RowSpan="3"
                              HostId="Crystalfly.Main" />

@@ -1,9 +1,11 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Crystalfly.App.ViewModels.Dialogs"
+             xmlns:u="https://irihi.tech/ursa"
              x:Class="Crystalfly.App.Views.Dialogs.OnboardingDialogView"
              x:DataType="vm:OnboardingDialogViewModel"
              Width="760"
+             Height="500"
              MinWidth="620"
              MaxWidth="900"
              MaxHeight="520">
@@ -12,47 +14,44 @@
     </UserControl.KeyBindings>
 
     <Grid Margin="16" RowDefinitions="Auto,*,Auto" RowSpacing="12">
-        <StackPanel Spacing="4">
-            <TextBlock Classes="cfp-section-title" Text="{Binding CurrentTitle}" TextWrapping="Wrap" />
-            <TextBlock Classes="cfp-caption" Text="{Binding CurrentStatusText}" />
-        </StackPanel>
+        <TextBlock Classes="cfp-section-title" Margin="0,0,32,0" Text="{Binding OnboardingTitle}" TextWrapping="Wrap" />
 
         <Grid Grid.Row="1" ColumnDefinitions="220,*" ColumnSpacing="12" MinHeight="300">
             <Border Classes="cfp-card" Padding="8">
                 <ListBox ItemsSource="{Binding Tasks}"
                          SelectedItem="{Binding SelectedTask, Mode=TwoWay}"
                          Classes="cfp-list"
-                         AutomationProperties.Name="{Binding CurrentTitle}">
+                         u:FocusHelper.DialogFocusHint="True"
+                         AutomationProperties.Name="{Binding OnboardingTitle}">
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:OnboardingTaskItemViewModel">
-                            <Border Padding="10,8" Margin="0,0,0,4">
-                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                                    <Border Classes="cfp-badge" Padding="5,2" VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding StatusText}" Classes="cfp-meta" />
-                                    </Border>
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock Classes="cfp-row-title" Text="{Binding Title}" TextWrapping="Wrap" />
-                                        <TextBlock Classes="cfp-caption" Text="{Binding Description}" TextWrapping="Wrap" MaxLines="2" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                <Border Classes="cfp-badge" Padding="5,2" VerticalAlignment="Top">
+                                    <TextBlock Text="{Binding StatusText}" Classes="cfp-meta" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock Classes="cfp-row-title" Text="{Binding Title}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="cfp-caption" Text="{Binding Description}" TextWrapping="Wrap" MaxLines="2" />
+                                </StackPanel>
+                            </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
             </Border>
 
             <Border Grid.Column="1" Classes="cfp-card" Padding="12">
-                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="14">
-                    <StackPanel Spacing="6">
-                        <TextBlock Classes="cfp-section-title" Text="{Binding CurrentTitle}" TextWrapping="Wrap" />
-                        <TextBlock Classes="cfp-caption" Text="{Binding CurrentStatusText}" />
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="cfp-section-title cfp-state-motion" Text="{Binding CurrentTitle}" TextWrapping="Wrap" />
+                        <TextBlock Classes="cfp-caption cfp-state-motion" Text="{Binding CurrentStatusText}" />
                     </StackPanel>
                     <TextBlock Grid.Row="1"
+                               Classes="cfp-state-motion"
                                Text="{Binding CurrentDescription}"
                                TextWrapping="Wrap"
                                VerticalAlignment="Top" />
                     <Button Grid.Row="2"
-                            Classes="cfp-primary"
+                            Classes="cfp-primary cfp-state-motion"
                             HorizontalAlignment="Left"
                             MinWidth="132"
                             Command="{Binding RunSelectedActionCommand}"

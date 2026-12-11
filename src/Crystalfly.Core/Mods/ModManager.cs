@@ -45,10 +45,17 @@ public sealed class ModManager
 
     public async Task<InstalledModReceipt> VerifyInstalledAsync(
         ModManifest manifest,
+        CancellationToken cancellationToken = default) =>
+        await VerifyInstalledAsync(manifest, await GetInstalledAsync(cancellationToken), cancellationToken);
+
+    public async Task<InstalledModReceipt> VerifyInstalledAsync(
+        ModManifest manifest,
+        IReadOnlyList<InstalledModReceipt> installed,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(manifest);
-        var current = (await GetInstalledAsync(cancellationToken)).SingleOrDefault(receipt =>
+        ArgumentNullException.ThrowIfNull(installed);
+        var current = installed.SingleOrDefault(receipt =>
             string.Equals(receipt.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException($"Mod '{manifest.Id}' is not installed.");
         if (!current.Enabled
@@ -1257,18 +1264,48 @@ public sealed class ModManager
 
     private async Task VerifyFilesAsync(InstalledModReceipt receipt, CancellationToken cancellationToken)
     {
-        foreach (var file in receipt.Files)
+        var targets = new (string Path, string ExpectedSha256)[receipt.Files.Count];
+        for (var i = 0; i < receipt.Files.Count; i++)
         {
+            var file = receipt.Files[i];
             var path = ResolveUnderRoot(_instanceRoot, file.RelativePath);
-            if (!File.Exists(path)
-                || !string.Equals(
-                    file.Sha256,
-                    await HashFileAsync(path, cancellationToken),
-                    StringComparison.OrdinalIgnoreCase))
+            if (!File.Exists(path))
             {
                 throw new InvalidOperationException($"Mod '{receipt.Id}' has drifted files.");
             }
+            targets[i] = (path, file.Sha256);
         }
+        if (targets.Length <= 1)
+        {
+            for (var i = 0; i < targets.Length; i++)
+            {
+                if (!string.Equals(
+                    targets[i].ExpectedSha256,
+                    await HashFileAsync(targets[i].Path, cancellationToken),
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException($"Mod '{receipt.Id}' has drifted files.");
+                }
+            }
+            return;
+        }
+        await Parallel.ForEachAsync(
+            targets,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+                CancellationToken = cancellationToken
+            },
+            async (target, token) =>
+            {
+                if (!string.Equals(
+                    target.ExpectedSha256,
+                    await HashFileAsync(target.Path, token),
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException($"Mod '{receipt.Id}' has drifted files.");
+                }
+            });
     }
 
     private string ReceiptPath(string id)

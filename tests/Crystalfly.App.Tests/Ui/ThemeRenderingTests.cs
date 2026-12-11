@@ -16,6 +16,7 @@ using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
 using Crystalfly.App.Appearance;
+using Crystalfly.App.Theming;
 using Crystalfly.App.Views.Controls;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
@@ -567,6 +568,52 @@ public sealed class ThemeRenderingTests
         {
             window.Close();
         }
+    }
+
+    [AvaloniaFact]
+    public void Motion_off_disables_residual_semi_transitions_and_indeterminate_loop()
+    {
+        var toggle = new ToggleSwitch();
+        var expander = new Expander { Header = "Header", Content = new TextBlock { Text = "Body" } };
+        var progress = new ProgressBar { IsIndeterminate = true, Width = 120, Height = 4 };
+        var panel = new StackPanel { Children = { toggle, expander, progress } };
+        var window = ShowInWindow(panel);
+        try
+        {
+            window.Classes.Add("cfp-motion-off");
+            Dispatcher.UIThread.RunJobs();
+            window.ApplyTemplate();
+            window.UpdateLayout();
+
+            Assert.Null(toggle.KnobTransitions);
+            var bgBorder = toggle.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Name == "SwitchBackgroundBorder");
+            if (bgBorder is not null) Assert.Null(bgBorder.Transitions);
+            var movingKnobs = toggle.GetVisualDescendants().OfType<Panel>().FirstOrDefault(p => p.Name == "PART_MovingKnobs");
+            if (movingKnobs is not null) Assert.Null(movingKnobs.Transitions);
+            var pathIcon = expander.GetVisualDescendants().OfType<PathIcon>().FirstOrDefault(p => p.Name == "PART_PathIcon");
+            if (pathIcon is not null) Assert.Null(pathIcon.Transitions);
+
+            var indicator = progress.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Name == "IndeterminateProgressBarIndicator");
+            Assert.NotNull(indicator);
+            Assert.Equal(HorizontalAlignment.Center, indicator.HorizontalAlignment);
+
+            window.Classes.Remove("cfp-motion-off");
+            window.Classes.Add("cfp-motion-full");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Amethyst_chrome_translucent_brush_has_legible_opacity()
+    {
+        GameThemeResources.Apply(UiTheme.Amethyst, "#CC90D0");
+        var color = ResourceColor("CfChromeTranslucentBrush", GameThemeResources.Amethyst);
+        Assert.True(color.A >= 0xD9, $"Expected CfChromeTranslucentBrush alpha >= 0xD9, got 0x{color.A:X2}.");
     }
 
     private static Window ShowInWindow(Control content)

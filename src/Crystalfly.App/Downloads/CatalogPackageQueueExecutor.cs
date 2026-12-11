@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Crystalfly.App.Services;
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Loaders;
 using Crystalfly.Core.Models;
@@ -17,6 +18,7 @@ public sealed class CatalogPackageQueueExecutor : IDownloadQueueExecutor
     private readonly InstanceOperationCoordinator coordinator;
     private readonly Func<bool> isGameRunning;
     private readonly TimeSpan gameExitPollInterval;
+    private readonly AsyncWakeSignal gameExitSignal = new();
     private readonly INetworkPolicy? networkPolicy;
 
     public CatalogPackageQueueExecutor(
@@ -38,6 +40,8 @@ public sealed class CatalogPackageQueueExecutor : IDownloadQueueExecutor
             throw new ArgumentOutOfRangeException(nameof(gameExitPollInterval));
         }
     }
+
+    public void NotifyGameExited() => gameExitSignal.Signal();
 
     public bool RequiresGameExit(DownloadQueueItem item) => item.Kind is
         DownloadQueueItemKind.Loader or DownloadQueueItemKind.LoaderRepair
@@ -198,9 +202,14 @@ public sealed class CatalogPackageQueueExecutor : IDownloadQueueExecutor
             group.TargetInstanceId,
             async token =>
             {
-                while (isGameRunning())
+                while (true)
                 {
-                    await Task.Delay(gameExitPollInterval, token);
+                    var wake = gameExitSignal.CaptureWaitTask();
+                    if (!isGameRunning())
+                    {
+                        break;
+                    }
+                    await gameExitSignal.WaitOrDelayAsync(wake, gameExitPollInterval, token);
                 }
                 await EnsureTransactionsHealthyAsync(group, token);
                 await InstallCoreAsync(group, item, token);
@@ -377,7 +386,15 @@ public sealed class CatalogPackageQueueExecutor : IDownloadQueueExecutor
         string packageId,
         CancellationToken cancellationToken)
     {
-        foreach (var prerequisite in prerequisites)
+        var prerequisiteList = prerequisites as IReadOnlyList<ModInstallPlanItem> ?? prerequisites.ToArray();
+        if (prerequisiteList.Count == 0)
+        {
+            return;
+        }
+
+        IReadOnlyList<InstalledModReceipt>? installed = null;
+        Dictionary<(string Id, string Version, string LoaderId), ModManifest>? catalogIndex = null;
+        foreach (var prerequisite in prerequisiteList)
         {
             if (prerequisite.State != ModInstallPlanItemState.Satisfied)
             {
@@ -388,14 +405,50 @@ public sealed class CatalogPackageQueueExecutor : IDownloadQueueExecutor
             {
                 continue;
             }
-            var manifest = catalog.SingleOrDefault(candidate =>
-                string.Equals(candidate.Id, prerequisite.Id, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(candidate.Version, prerequisite.Version, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(candidate.LoaderId, prerequisite.LoaderId, StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidDataException(
+            catalogIndex ??= BuildCatalogIndex(catalog);
+            if (!catalogIndex.TryGetValue((prerequisite.Id, prerequisite.Version, prerequisite.LoaderId), out var manifest))
+            {
+                throw new InvalidDataException(
                     $"Mod package '{prerequisite.Id}' version '{prerequisite.Version}' for loader '{prerequisite.LoaderId}' was not found in the current catalog.");
-            await modManager.VerifyInstalledAsync(manifest, cancellationToken);
+            }
+            installed ??= await modManager.GetInstalledAsync(cancellationToken);
+            await modManager.VerifyInstalledAsync(manifest, installed, cancellationToken);
         }
+    }
+
+    private static Dictionary<(string Id, string Version, string LoaderId), ModManifest> BuildCatalogIndex(
+        IReadOnlyList<ModManifest> catalog)
+    {
+        var index = new Dictionary<(string Id, string Version, string LoaderId), ModManifest>(
+            catalog.Count,
+            ModManifestKeyComparer.Instance);
+        for (var i = 0; i < catalog.Count; i++)
+        {
+            var candidate = catalog[i];
+            var key = (candidate.Id, candidate.Version, candidate.LoaderId);
+            if (!index.TryAdd(key, candidate))
+            {
+                throw new InvalidOperationException(
+                    $"Catalog contains duplicate mod package '{candidate.Id}' version '{candidate.Version}' for loader '{candidate.LoaderId}'.");
+            }
+        }
+        return index;
+    }
+
+    private sealed class ModManifestKeyComparer : IEqualityComparer<(string Id, string Version, string LoaderId)>
+    {
+        public static readonly ModManifestKeyComparer Instance = new();
+
+        public bool Equals((string Id, string Version, string LoaderId) x, (string Id, string Version, string LoaderId) y) =>
+            string.Equals(x.Id, y.Id, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.Version, y.Version, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.LoaderId, y.LoaderId, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string Id, string Version, string LoaderId) obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Id),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Version),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.LoaderId));
     }
 
     private static async Task InstallStandaloneLoaderAsync(

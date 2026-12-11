@@ -15,6 +15,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
     private readonly InstancesDependencies dependencies;
     private bool gameDirectoryStateInitialized;
     private bool suppressGameDirectorySelection;
+    private bool suppressStorageRefresh;
     private readonly SemaphoreSlim gameDirectoryActivationGate = new(1, 1);
     private int gameDirectorySelectionVersion;
 
@@ -22,18 +23,24 @@ public sealed partial class InstancesViewModel : ViewModelBase
     {
         this.dependencies = dependencies;
         SelectedInstances.CollectionChanged += (_, _) => NotifyInstanceSelectionChanged();
-        Instances.CollectionChanged += (_, _) => _ = RefreshStorageUsageAsync();
+        Instances.CollectionChanged += (_, _) =>
+        {
+            if (!suppressStorageRefresh && (dependencies.IsStoragePageVisible?.Invoke() ?? true))
+            {
+                _ = RefreshStorageUsageAsync();
+            }
+        };
     }
 
     public event Action? GameDirectoryDiscoveryRequested;
 
     public event Func<GameDirectoryCandidateItemViewModel, Task>? SteamDirectoryRiskRequested;
 
-    public ObservableCollection<InstanceItemViewModel> Instances { get; } = [];
+    public ObservableCollection<InstanceItemViewModel> Instances { get; } = new BatchObservableCollection<InstanceItemViewModel>();
 
-    public ObservableCollection<InstanceItemViewModel> VisibleInstances { get; } = [];
+    public ObservableCollection<InstanceItemViewModel> VisibleInstances { get; } = new BatchObservableCollection<InstanceItemViewModel>();
 
-    public ObservableCollection<InstanceItemViewModel> SpeedrunInstances { get; } = [];
+    public ObservableCollection<InstanceItemViewModel> SpeedrunInstances { get; } = new BatchObservableCollection<InstanceItemViewModel>();
 
     public ObservableCollection<GameDirectoryItemViewModel> GameDirectories { get; } = [];
 
@@ -54,9 +61,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
     internal void ApplyInstanceFilter()
     {
         ClearInstanceSelection();
-        VisibleInstances.Clear();
-        foreach (var instance in BuildHierarchy(Instances, dependencies.GetSearchText(), dependencies.Loc()))
-            VisibleInstances.Add(instance);
+        VisibleInstances.ReplaceAll(BuildHierarchy(Instances, dependencies.GetSearchText(), dependencies.Loc()));
     }
 
     [RelayCommand]
@@ -71,7 +76,15 @@ public sealed partial class InstancesViewModel : ViewModelBase
         var index = Instances.IndexOf(instance);
         if (index >= 0)
         {
-            Instances[index] = updated;
+            suppressStorageRefresh = true;
+            try
+            {
+                Instances[index] = updated;
+            }
+            finally
+            {
+                suppressStorageRefresh = false;
+            }
         }
         if (dependencies.GetSelectedInstance()?.Id == instance.Id)
         {
@@ -512,8 +525,18 @@ public sealed partial class InstancesViewModel : ViewModelBase
         try
         {
             var game = GameDefinition.Get(scanGame);
-            var discovered = await new SteamLibraryDiscoveryService(new WindowsSteamInstallPathProvider(), game.SteamAppId, game.ExecutableName, game.DataDirectoryName)
+            var steamDiscoveryTask = new SteamLibraryDiscoveryService(
+                    new WindowsSteamInstallPathProvider(),
+                    game.SteamAppId,
+                    game.ExecutableName,
+                    game.DataDirectoryName)
                 .DiscoverAsync(dependencies.LifetimeCancellation);
+            var treeScanTask = new GameDirectoryTreeScanner().ScanAllDrivesAsync(
+                dependencies.LifetimeCancellation,
+                new Progress<int>(checkedDirectories => GameDirectoryScanProgress =
+                    string.Format(dependencies.Loc()["ScanGameDirectoriesProgress"], checkedDirectories)));
+
+            var discovered = await steamDiscoveryTask;
             if (scanGame != dependencies.GetSettings().SelectedGameId) return;
             AddCandidates(discovered.Select(candidate => new GameDirectoryCandidate
             {
@@ -522,10 +545,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
                 Source = GameDirectorySourceKind.Steam
             }));
 
-            var treeScan = await new GameDirectoryTreeScanner().ScanAllDrivesAsync(
-                dependencies.LifetimeCancellation,
-                new Progress<int>(checkedDirectories => GameDirectoryScanProgress =
-                    string.Format(dependencies.Loc()["ScanGameDirectoriesProgress"], checkedDirectories)));
+            var treeScan = await treeScanTask;
             if (scanGame != dependencies.GetSettings().SelectedGameId) return;
             AddCandidates(treeScan.Candidates.Where(item => GameDefinition.Detect(item.Path)?.Id == scanGame));
         }

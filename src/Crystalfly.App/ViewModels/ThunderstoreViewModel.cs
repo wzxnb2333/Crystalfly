@@ -23,6 +23,14 @@ public sealed partial class ThunderstoreViewModel(
     Func<string, string>? getInstalledGraphLayoutPath = null) : ViewModelBase
 {
     private ThunderstoreCatalog? catalog;
+    private Dictionary<string, ThunderstorePackage> packagesByName = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, long> packageDownloadsByName = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> packageSearchCache = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> descriptionHashCache = new(StringComparer.Ordinal);
+    private readonly BatchObservableCollection<ThunderstorePackage> packages = [];
+    private readonly BatchObservableCollection<ThunderstoreInstalledPackage> installed = [];
+    private readonly BatchObservableCollection<SettingOption<string>> categories = [new("", loc["TsAllCategories"])];
+    private SilksongModTranslationCatalog? searchCacheTranslationCatalog;
     private ThunderstoreInstallPlan? pendingPlan;
     private string? pendingTarget;
     private bool repairPlan;
@@ -32,6 +40,7 @@ public sealed partial class ThunderstoreViewModel(
     private string? requestedCategory;
     private string? contextTargetKey;
     private bool suppressFilters;
+    private bool suppressSelectionNotify;
     public int SortIndex => Math.Max(0, SortOptions.ToList().IndexOf(Sort));
     public void RestoreFilters(string? category, int sort, bool showDeprecated, string? searchText = null)
     {
@@ -52,12 +61,12 @@ public sealed partial class ThunderstoreViewModel(
     internal void RefreshInstallAction() => OnPropertyChanged(nameof(ConfirmInstallText));
     public LocalizationViewModel Loc => loc;
     public ThunderstorePackageIconLoader? PackageIconLoader => packageIconLoader;
-    public ObservableCollection<ThunderstorePackage> Packages { get; } = [];
-    public ObservableCollection<ThunderstoreInstalledPackage> Installed { get; } = [];
-    public ObservableCollection<SettingOption<string>> Categories { get; } = [];
+    public ObservableCollection<ThunderstorePackage> Packages => packages;
+    public ObservableCollection<ThunderstoreInstalledPackage> Installed => installed;
+    public ObservableCollection<SettingOption<string>> Categories => categories;
     public IReadOnlyList<string> SortOptions { get; private set; } = [loc["TsSortUpdated"], loc["TsSortDownloads"], loc["TsSortName"]];
     [ObservableProperty] public partial string SearchText { get; set; } = "";
-    [ObservableProperty] public partial SettingOption<string>? Category { get; set; }
+    [ObservableProperty] public partial SettingOption<string>? Category { get; set; } = new("", loc["TsAllCategories"]);
     [ObservableProperty] public partial string Sort { get; set; } = loc["TsSortUpdated"];
     [ObservableProperty] public partial bool ShowDeprecated { get; set; }
     [ObservableProperty] public partial bool IsLoading { get; set; }
@@ -100,14 +109,15 @@ public sealed partial class ThunderstoreViewModel(
     private void RebuildCategories()
     {
         var selected = requestedCategory ?? Category?.Value ?? "";
-        Categories.Clear(); Categories.Add(new("", loc["TsAllCategories"]));
+        var next = new List<SettingOption<string>> { new("", loc["TsAllCategories"]) };
         foreach (var category in (catalog?.Packages.SelectMany(item => item.Categories) ?? []).Distinct().Order())
         {
             var key = "TsCategory" + category.Replace(" ", "", StringComparison.Ordinal);
             var label = loc[key];
-            Categories.Add(new(category, Chinese && translations.Catalog.CategoryNames.TryGetValue(category, out var translated)
+            next.Add(new(category, Chinese && translations.Catalog.CategoryNames.TryGetValue(category, out var translated)
                 ? translated : label == key ? category : label));
         }
+        categories.ReplaceAll(next);
         Category = Categories.FirstOrDefault(item => item.Value == selected) ?? Categories[0];
         if (catalog is not null) requestedCategory = null;
     }
@@ -125,23 +135,57 @@ public sealed partial class ThunderstoreViewModel(
     partial void OnShowDeprecatedChanged(bool value) => Filter();
     partial void OnSelectedPackageChanged(ThunderstorePackage? value)
     {
-        Versions = value?.Versions.Where(item => item.IsActive).OrderByDescending(item => ThunderstoreIdentity.Version(item.VersionNumber)).ToArray() ?? [];
-        SelectedVersion = Versions.FirstOrDefault();
-        ResetDocument();
-        NotifyTranslationProjection();
-        ResetPlan();
+        var previousSuppress = suppressSelectionNotify;
+        suppressSelectionNotify = true;
+        try
+        {
+            Versions = value?.Versions.Where(item => item.IsActive).OrderByDescending(item => ThunderstoreIdentity.Version(item.VersionNumber)).ToArray() ?? [];
+            SelectedVersion = Versions.FirstOrDefault();
+            ResetDocument();
+            ResetPlan();
+        }
+        finally
+        {
+            suppressSelectionNotify = previousSuppress;
+        }
+        if (!suppressSelectionNotify)
+        {
+            NotifySelectionDetails();
+        }
     }
-    partial void OnSelectedVersionChanged(ThunderstoreVersion? value) { ResetDocument(); ResetPlan(); NotifyTranslationProjection(); NotifyActions(); }
+    partial void OnSelectedVersionChanged(ThunderstoreVersion? value)
+    {
+        ResetDocument();
+        ResetPlan();
+        if (!suppressSelectionNotify)
+        {
+            NotifySelectionDetails();
+        }
+        NotifyActions();
+    }
     partial void OnSelectedInstalledChanged(ThunderstoreInstalledPackage? value)
     {
         PendingUninstall = null;
         if (value is not null) InstalledGraph.FocusNode(value.FullName);
         NotifyInstalledDetails();
         NotifyActions();
-        NotifyTranslationProjection();
-        if (value is null) return;
-        SelectedPackage = catalog?.Packages.FirstOrDefault(item => item.FullName == value.FullName);
-        SelectedVersion = Versions.FirstOrDefault(item => item.VersionNumber == value.Version) ?? SelectedVersion;
+        if (value is null)
+        {
+            NotifySelectionDetails();
+            return;
+        }
+        var previousSuppress = suppressSelectionNotify;
+        suppressSelectionNotify = true;
+        try
+        {
+            SelectedPackage = FindCatalogPackage(value.FullName);
+            SelectedVersion = Versions.FirstOrDefault(item => item.VersionNumber == value.Version) ?? SelectedVersion;
+        }
+        finally
+        {
+            suppressSelectionNotify = previousSuppress;
+        }
+        NotifySelectionDetails();
     }
     public async Task SetContextAsync(bool refreshInstalled = true)
     {
@@ -172,9 +216,9 @@ public sealed partial class ThunderstoreViewModel(
         else
         {
             installedRefreshGeneration++;
-            Installed.Clear();
-            InstalledMods.Clear();
-            NotifyTranslationProjection();
+            installed.ReplaceAll([]);
+            installedMods.ReplaceAll([]);
+            NotifyInstalledProjection();
             OnPropertyChanged(nameof(InstalledCount));
         }
     }
@@ -188,13 +232,14 @@ public sealed partial class ThunderstoreViewModel(
                 : (string.IsNullOrEmpty(Category?.Value) || item.Categories.Contains(Category.Value, StringComparer.OrdinalIgnoreCase))
                     && (string.IsNullOrWhiteSpace(SearchText) || MatchesSearch(item, SearchText.Trim()))));
         query = Sort == loc["TsSortName"] ? query.OrderBy(item => item.FullName, StringComparer.OrdinalIgnoreCase)
-            : Sort == loc["TsSortDownloads"] ? query.OrderByDescending(item => item.Versions.Sum(version => version.Downloads))
+            : Sort == loc["TsSortDownloads"] ? query.OrderByDescending(item => packageDownloadsByName.GetValueOrDefault(item.FullName))
             : query.OrderByDescending(item => item.UpdatedAt);
         var previous = SelectedPackage?.FullName;
         var version = SelectedVersion?.VersionNumber;
         var filtered = query.ToArray();
-        Packages.Clear();
-        foreach (var package in filtered) Packages.Add(package);
+        suppressPackageDisplaySync = true;
+        try { packages.ReplaceAll(filtered); }
+        finally { suppressPackageDisplaySync = false; }
         if (previous is not null)
         {
             var selected = Packages.FirstOrDefault(item => item.FullName == previous);
@@ -203,31 +248,108 @@ public sealed partial class ThunderstoreViewModel(
                 SelectedVersion = Versions.FirstOrDefault(item => item.VersionNumber == version) ?? SelectedVersion;
         }
         NotifyActions();
-        NotifyTranslationProjection();
+        NotifyPackageProjection();
     }
     [RelayCommand(CanExecute = nameof(CanRefresh))]
     private Task RefreshAsync() => RunAsync(RefreshCatalogAsync);
     private async Task RefreshCatalogAsync()
     {
+        var offline = isOffline();
         if (catalog is null && await source.TryReadCacheAsync() is { } cached)
         {
-            await translations.RefreshAsync(offline: true);
-            ApplyCatalog(cached);
+            var translationsTask0 = translations.RefreshAsync(offline: true);
+            var indexTask0 = Task.Run(() => PrepareCatalogIndexes(cached));
+            await Task.WhenAll(translationsTask0, indexTask0);
+            ApplyCatalog(cached, await indexTask0);
             await RefreshInstalledAsync();
+            if (offline)
+            {
+                NotifyActions();
+                return;
+            }
         }
-        var result = await source.LoadAsync(isOffline());
+        var catalogTask = source.LoadAsync(offline);
+        var translationsTask = translations.RefreshAsync(offline);
+        await Task.WhenAll(catalogTask, translationsTask);
+        var loaded = await catalogTask;
+        var prepared = await Task.Run(() => PrepareCatalogIndexes(loaded));
         var version = generation;
-        ApplyCatalog(result);
-        await RefreshTranslationsAsync(version);
-        await RefreshInstalledAsync();
-        NotifyActions();
+        ApplyCatalog(loaded, prepared);
+        if (version == generation)
+        {
+            await RefreshInstalledAsync();
+            NotifyActions();
+        }
     }
 
-    private void ApplyCatalog(ThunderstoreCatalog result)
+    private sealed record PreparedCatalogIndexes(
+        Dictionary<string, ThunderstorePackage> PackagesByName,
+        Dictionary<string, long> PackageDownloadsByName,
+        Dictionary<string, string> DescriptionHashes);
+
+    private static PreparedCatalogIndexes PrepareCatalogIndexes(ThunderstoreCatalog value)
     {
-        catalog = result;
+        var byName = BuildPackageIndex(value.Packages);
+        var downloads = BuildPackageDownloadsIndex(value.Packages);
+        var hashes = new Dictionary<string, string>(value.Packages.Count, StringComparer.Ordinal);
+        for (var i = 0; i < value.Packages.Count; i++)
+        {
+            if (value.Packages[i].Latest?.Description is { } description && !hashes.ContainsKey(description))
+            {
+                hashes[description] = SilksongModTranslationSource.Hash(description);
+            }
+        }
+        return new(byName, downloads, hashes);
+    }
+
+    private void SetCatalog(ThunderstoreCatalog? value, PreparedCatalogIndexes? prepared = null)
+    {
+        catalog = value;
+        packagesByName = value is null
+            ? new Dictionary<string, ThunderstorePackage>(StringComparer.OrdinalIgnoreCase)
+            : prepared?.PackagesByName ?? BuildPackageIndex(value.Packages);
+        packageDownloadsByName = value is null
+            ? new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase)
+            : prepared?.PackageDownloadsByName ?? BuildPackageDownloadsIndex(value.Packages);
+        packageSearchCache.Clear();
+        descriptionHashCache = prepared?.DescriptionHashes ?? new Dictionary<string, string>(StringComparer.Ordinal);
+    }
+
+    private ThunderstorePackage? FindCatalogPackage(string fullName) =>
+        packagesByName.TryGetValue(fullName, out var package) ? package : null;
+
+    private static Dictionary<string, ThunderstorePackage> BuildPackageIndex(IReadOnlyList<ThunderstorePackage> packages)
+    {
+        var index = new Dictionary<string, ThunderstorePackage>(packages.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < packages.Count; i++)
+        {
+            index[packages[i].FullName] = packages[i];
+        }
+        return index;
+    }
+
+    private static Dictionary<string, long> BuildPackageDownloadsIndex(IReadOnlyList<ThunderstorePackage> packages)
+    {
+        var index = new Dictionary<string, long>(packages.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < packages.Count; i++)
+        {
+            var pkg = packages[i];
+            long total = 0;
+            for (var j = 0; j < pkg.Versions.Count; j++)
+            {
+                total += pkg.Versions[j].Downloads;
+            }
+            index[pkg.FullName] = total;
+        }
+        return index;
+    }
+
+    private void ApplyCatalog(ThunderstoreCatalog result, PreparedCatalogIndexes? prepared = null)
+    {
+        SetCatalog(result, prepared);
         RebuildCategories();
         ApplyPackageLocatorSearch(SearchText);
+        if (Installed.Count > 0) NotifyInstalledProjection();
         Status = $"Thunderstore · {result.Packages.Count} · {loc[source.UsingCache ? "TsCached" : "TsOnline"]}";
         if (source.RefreshError is not null) Status += " · " + loc["TsRefreshFailedCache"];
     }
@@ -239,37 +361,57 @@ public sealed partial class ThunderstoreViewModel(
     {
         var refresh = ++installedRefreshGeneration;
         var target = getTarget();
-        contextTargetKey ??= target is null ? "" : $"{target.GameId}:{target.Id}:{target.RootPath}";
+        var targetKey = target is null ? "" : $"{target.GameId}:{target.Id}:{target.RootPath}";
+        var sameTarget = contextTargetKey == targetKey;
+        contextTargetKey ??= targetKey;
         var version = generation;
         var selectedName = SelectedInstalled?.FullName;
         var recheckHealth = installedHealth.Count > 0;
-        Installed.Clear();
-        InstalledMods.Clear();
-        NotifyTranslationProjection();
-        OnPropertyChanged(nameof(InstalledCount));
-        if (target?.GameId != GameId.Silksong) { installedHealth = new Dictionary<string, ModHealthReport>(); SelectedInstalled = null; RebuildInstalledGraph(); NotifyActions(); return; }
+        if (target?.GameId != GameId.Silksong)
+        {
+            installed.ReplaceAll([]);
+            installedMods.ReplaceAll([]);
+            installedHealth = new Dictionary<string, ModHealthReport>();
+            SelectedInstalled = null;
+            NotifyInstalledProjection();
+            OnPropertyChanged(nameof(InstalledCount));
+            RebuildInstalledGraph();
+            NotifyActions();
+            return;
+        }
+        if (!sameTarget && Installed.Count > 0)
+        {
+            installed.ReplaceAll([]);
+            installedMods.ReplaceAll([]);
+            NotifyInstalledProjection();
+            OnPropertyChanged(nameof(InstalledCount));
+        }
         try
         {
             var service = new ThunderstoreInstallService(target, store);
             var (state, reports) = await Task.Run(async () =>
             {
-                var state = inspectedState ?? await service.ReadStateAsync();
+                var state = inspectedState ?? await service.ReadStateAsync().ConfigureAwait(false);
                 IReadOnlyList<ModHealthReport> reports = inspectedHealth
-                    ?? (recheckHealth ? await service.AssessHealthAsync(state) : []);
+                    ?? (recheckHealth ? await service.AssessHealthAsync(state).ConfigureAwait(false) : []);
                 return (state, reports);
             });
             if (refresh != installedRefreshGeneration || version != generation || getTarget() != target) return;
-            installedHealth = reports.ToDictionary(item => item.ModId, StringComparer.OrdinalIgnoreCase);
-            foreach (var package in state.Packages) Installed.Add(package);
-            if (catalog is not null)
+            var nextHealth = reports.ToDictionary(item => item.ModId, StringComparer.OrdinalIgnoreCase);
+            var hasLocalChanges = catalog is not null && (state.Packages.Any(item => item.IsLocal && item.LocalPackage is not null)
+                || catalog.Packages.Any(item => item.Owner == "Local"));
+            if (sameTarget && !hasLocalChanges && InstalledStateEquals(state.Packages, nextHealth))
+            {
+                return;
+            }
+            installedHealth = nextHealth;
+            installed.ReplaceAll(state.Packages);
+            if (hasLocalChanges)
             {
                 var local = state.Packages.Where(item => item.IsLocal && item.LocalPackage is not null).Select(item => item.LocalPackage!).ToArray();
-                if (local.Length > 0 || catalog.Packages.Any(item => item.Owner == "Local"))
-                {
-                    var names = local.Select(item => item.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    catalog = catalog with { Packages = catalog.Packages.Where(item => item.Owner != "Local" && !names.Contains(item.FullName)).Concat(local).ToArray() };
-                    Filter();
-                }
+                var names = local.Select(item => item.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                SetCatalog(catalog! with { Packages = catalog.Packages.Where(item => item.Owner != "Local" && !names.Contains(item.FullName)).Concat(local).ToArray() });
+                Filter();
             }
             selectedInstalled.RemoveWhere(name => !Installed.Any(item => !item.IsLoader && item.FullName == name));
             FilterInstalled();
@@ -281,6 +423,41 @@ public sealed partial class ThunderstoreViewModel(
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
         { if (refresh == installedRefreshGeneration && version == generation && getTarget() == target) Error = exception.Message; }
+    }
+
+    private bool InstalledStateEquals(
+        IReadOnlyList<ThunderstoreInstalledPackage> nextPackages,
+        IReadOnlyDictionary<string, ModHealthReport> nextHealth)
+    {
+        if (Installed.Count != nextPackages.Count || installedHealth.Count != nextHealth.Count)
+        {
+            return false;
+        }
+        for (var i = 0; i < nextPackages.Count; i++)
+        {
+            var current = Installed[i];
+            var candidate = nextPackages[i];
+            if (!string.Equals(current.FullName, candidate.FullName, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(current.Version, candidate.Version, StringComparison.Ordinal)
+                || current.Enabled != candidate.Enabled
+                || current.Pinned != candidate.Pinned
+                || current.IsLoader != candidate.IsLoader
+                || current.IsLocal != candidate.IsLocal)
+            {
+                return false;
+            }
+        }
+        foreach (var (id, report) in nextHealth)
+        {
+            if (!installedHealth.TryGetValue(id, out var existing)
+                || existing.Status != report.Status
+                || !existing.MissingFiles.SequenceEqual(report.MissingFiles)
+                || !existing.ModifiedFiles.SequenceEqual(report.ModifiedFiles))
+            {
+                return false;
+            }
+        }
+        return true;
     }
     [RelayCommand(CanExecute = nameof(CanPreview))] private Task PreviewInstallAsync() => PreviewAsync(false, false);
     [RelayCommand(CanExecute = nameof(CanPreview))] private Task PreviewUpdateAsync() => PreviewAsync(true, false);
@@ -366,14 +543,12 @@ public sealed partial class ThunderstoreViewModel(
     {
         value = value.Trim();
         if (catalog is null || value.Length == 0) return null;
-        var exact = catalog.Packages.FirstOrDefault(item => item.FullName.Equals(value, StringComparison.OrdinalIgnoreCase));
-        if (exact is not null) return (exact, null);
+        if (FindCatalogPackage(value) is { } exact) return (exact, null);
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Host != "thunderstore.io") return null;
         try
         {
             var (name, version) = ThunderstoreIdentity.ParseLink(value);
-            var package = catalog.Packages.FirstOrDefault(item => item.FullName.Equals(name, StringComparison.OrdinalIgnoreCase));
-            return package is null ? null : (package, version);
+            return FindCatalogPackage(name) is { } package ? (package, version) : null;
         }
         catch (InvalidDataException) { return null; }
     }
@@ -405,7 +580,7 @@ public sealed partial class ThunderstoreViewModel(
         var cached = await store.ImportLocalAsync(path, new(package, package.Versions[0]));
         _ = cached;
         var augmented = catalog! with { Packages = catalog.Packages.Where(item => item.FullName != package.FullName).Append(package).ToArray() };
-        catalog = augmented;
+        SetCatalog(augmented);
         Filter();
         SelectedPackage = package;
         var state = await new ThunderstoreInstallService(target, store).ReadStateAsync();

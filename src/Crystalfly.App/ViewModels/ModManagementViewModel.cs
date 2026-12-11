@@ -17,6 +17,7 @@ public partial class ModManagementViewModel : ViewModelBase
     {
         ArgumentNullException.ThrowIfNull(dependencies);
         this.dependencies = dependencies;
+        RebuildStatusOptions();
     }
 
     private GameCatalog Catalog => dependencies.GetCatalog();
@@ -27,13 +28,13 @@ public partial class ModManagementViewModel : ViewModelBase
 
     public event Action? GraphVisibilityChanged;
 
-    public ObservableCollection<ModManifest> AvailableMods { get; } = [];
+    public ObservableCollection<ModManifest> AvailableMods { get; } = new BatchObservableCollection<ModManifest>();
 
-    public ObservableCollection<ModManifest> VisibleAvailableMods { get; } = [];
+    public ObservableCollection<ModManifest> VisibleAvailableMods { get; } = new BatchObservableCollection<ModManifest>();
 
-    public ObservableCollection<InstalledModItemViewModel> InstalledMods { get; } = [];
+    public ObservableCollection<InstalledModItemViewModel> InstalledMods { get; } = new BatchObservableCollection<InstalledModItemViewModel>();
 
-    public ObservableCollection<InstalledModItemViewModel> VisibleInstalledMods { get; } = [];
+    public ObservableCollection<InstalledModItemViewModel> VisibleInstalledMods { get; } = new BatchObservableCollection<InstalledModItemViewModel>();
 
     public ObservableCollection<SettingOption<ModStatusFilter>> ModStatusOptions { get; } = [];
 
@@ -117,12 +118,8 @@ public partial class ModManagementViewModel : ViewModelBase
 
     public void ReplaceAvailableMods(InstanceRecord record)
     {
-        AvailableMods.Clear();
-        foreach (var mod in ModCatalogCompatibility.ProjectForBuild(Catalog.Mods, record.BuildId)
-                     .Where(mod => mod.SupportedBuildIds.Contains(record.BuildId, StringComparer.OrdinalIgnoreCase)))
-        {
-            AvailableMods.Add(mod);
-        }
+        AvailableMods.ReplaceAll(ModCatalogCompatibility.ProjectForBuild(Catalog.Mods, record.BuildId)
+            .Where(mod => mod.SupportedBuildIds.Contains(record.BuildId, StringComparer.OrdinalIgnoreCase)));
         ApplyModFilters();
     }
 
@@ -140,20 +137,36 @@ public partial class ModManagementViewModel : ViewModelBase
         IReadOnlyList<ModDiscoveryEntry> mods,
         IReadOnlyList<InstalledModReceipt> installed,
         IReadOnlyList<ModHealthReport> healthReports,
-        InstanceRecord record)
+        InstanceRecord record,
+        IReadOnlyDictionary<string, string>? precomputedInstallDates = null)
     {
         currentInstanceRoot = record.RootPath;
-        InstalledMods.Clear();
+        var receiptsById = new Dictionary<string, InstalledModReceipt>(installed.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < installed.Count; i++)
+        {
+            receiptsById.TryAdd(installed[i].Id, installed[i]);
+        }
+        var reportsById = new Dictionary<string, ModHealthReport>(healthReports.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < healthReports.Count; i++)
+        {
+            reportsById.TryAdd(healthReports[i].ModId, healthReports[i]);
+        }
+        var projectedCatalog = ModCatalogCompatibility.ProjectForBuild(Catalog.Mods, record.BuildId);
+        var catalogById = new Dictionary<string, ModManifest>(projectedCatalog.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < projectedCatalog.Count; i++)
+        {
+            catalogById.TryAdd(projectedCatalog[i].Id, projectedCatalog[i]);
+        }
+
+        var nextInstalled = new List<InstalledModItemViewModel>(mods.Count);
         foreach (var mod in mods)
         {
-            var receipt = installed.FirstOrDefault(candidate =>
-                string.Equals(candidate.Id, mod.Id, StringComparison.OrdinalIgnoreCase));
-            var healthReport = healthReports.First(report =>
-                string.Equals(report.ModId, mod.Id, StringComparison.OrdinalIgnoreCase));
-            var catalogManifest = ModCatalogCompatibility.ProjectForBuild(Catalog.Mods, record.BuildId)
-                .FirstOrDefault(candidate =>
-                    string.Equals(candidate.Id, mod.Id, StringComparison.OrdinalIgnoreCase));
-            InstalledMods.Add(new InstalledModItemViewModel(
+            receiptsById.TryGetValue(mod.Id, out var receipt);
+            var healthReport = reportsById[mod.Id];
+            catalogById.TryGetValue(mod.Id, out var catalogManifest);
+            string? installDate = null;
+            precomputedInstallDates?.TryGetValue(mod.Id, out installDate);
+            nextInstalled.Add(new InstalledModItemViewModel(
                 mod,
                 receipt,
                 healthReport,
@@ -162,8 +175,10 @@ public partial class ModManagementViewModel : ViewModelBase
                 catalogManifest is null ? null : dependencies.ProjectMarketMod(catalogManifest, null),
                 dependencies.OwnershipDisplay(mod.Ownership),
                 dependencies.HealthDisplay(healthReport.Status),
-                currentInstanceRoot));
+                currentInstanceRoot,
+                installDate));
         }
+        InstalledMods.ReplaceAll(nextInstalled);
         NotifySelectionChanged();
         ApplyModFilters();
         RefreshConflicts();
@@ -187,13 +202,17 @@ public partial class ModManagementViewModel : ViewModelBase
         var compatibleMods = selectedInstance is null
             ? Catalog.Mods
             : ModCatalogCompatibility.ProjectForBuild(Catalog.Mods, selectedInstance.BuildId);
-        InstalledMods.Clear();
+        var catalogById = new Dictionary<string, ModManifest>(compatibleMods.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < compatibleMods.Count; i++)
+        {
+            catalogById.TryAdd(compatibleMods[i].Id, compatibleMods[i]);
+        }
+        var rebuilt = new List<InstalledModItemViewModel>(items.Length);
         foreach (var item in items)
         {
             var receipt = item.Receipt;
-            var manifest = compatibleMods.FirstOrDefault(candidate =>
-                string.Equals(candidate.Id, item.Id, StringComparison.OrdinalIgnoreCase));
-            InstalledMods.Add(new InstalledModItemViewModel(
+            catalogById.TryGetValue(item.Id, out var manifest);
+            rebuilt.Add(new InstalledModItemViewModel(
                 item.Discovery,
                 receipt,
                 item.HealthReport,
@@ -202,11 +221,13 @@ public partial class ModManagementViewModel : ViewModelBase
                 manifest is null ? null : dependencies.ProjectMarketMod(manifest, null),
                 dependencies.OwnershipDisplay(item.Ownership),
                 dependencies.HealthDisplay(item.HealthStatus),
-                currentInstanceRoot)
+                currentInstanceRoot,
+                item.InstallDateText)
             {
                 IsSelected = selectedIds.Contains(item.Id)
             });
         }
+        InstalledMods.ReplaceAll(rebuilt);
         SelectedInstalledMod = focusedId is null
             ? null
             : InstalledMods.FirstOrDefault(mod =>
@@ -653,21 +674,13 @@ public partial class ModManagementViewModel : ViewModelBase
 
     private void ApplyModFilters()
     {
-        VisibleAvailableMods.Clear();
-        foreach (var mod in AvailableMods.Where(mod =>
+        VisibleAvailableMods.ReplaceAll(AvailableMods.Where(mod =>
             string.IsNullOrWhiteSpace(ModSearchText)
             || mod.Name.Contains(ModSearchText, StringComparison.OrdinalIgnoreCase)
             || mod.Id.Contains(ModSearchText, StringComparison.OrdinalIgnoreCase)
-            || mod.Version.Contains(ModSearchText, StringComparison.OrdinalIgnoreCase)))
-        {
-            VisibleAvailableMods.Add(mod);
-        }
+            || mod.Version.Contains(ModSearchText, StringComparison.OrdinalIgnoreCase)));
 
-        VisibleInstalledMods.Clear();
-        foreach (var mod in InstalledMods.Where(mod => mod.Matches(ModSearchText, SelectedModStatus)))
-        {
-            VisibleInstalledMods.Add(mod);
-        }
+        VisibleInstalledMods.ReplaceAll(InstalledMods.Where(mod => mod.Matches(ModSearchText, SelectedModStatus)));
     }
 
     internal void SetGraphSelection(IReadOnlyList<string> ids)
@@ -718,15 +731,24 @@ public partial class ModManagementViewModel : ViewModelBase
                     StringComparison.OrdinalIgnoreCase);
             if (hasVisibleAnchor && itemIndex >= 0)
             {
-                if (!control)
-                {
-                    SetInstalledModSelection(InstalledMods, selected: false);
-                }
                 var first = Math.Min(anchorIndex, itemIndex);
                 var last = Math.Max(anchorIndex, itemIndex);
-                SetInstalledModSelection(
-                    VisibleInstalledMods.Skip(first).Take(last - first + 1),
-                    selected: true);
+                var range = VisibleInstalledMods.Skip(first).Take(last - first + 1).ToHashSet();
+                foreach (var mod in InstalledMods)
+                {
+                    var shouldSelect = range.Contains(mod);
+                    if (control)
+                    {
+                        if (shouldSelect && !mod.IsSelected)
+                        {
+                            mod.IsSelected = true;
+                        }
+                    }
+                    else if (mod.IsSelected != shouldSelect)
+                    {
+                        mod.IsSelected = shouldSelect;
+                    }
+                }
                 return;
             }
         }
@@ -737,8 +759,17 @@ public partial class ModManagementViewModel : ViewModelBase
         }
         else
         {
-            SetInstalledModSelection(InstalledMods, selected: false);
-            item.IsSelected = true;
+            foreach (var mod in InstalledMods)
+            {
+                if (!ReferenceEquals(mod, item) && mod.IsSelected)
+                {
+                    mod.IsSelected = false;
+                }
+            }
+            if (!item.IsSelected)
+            {
+                item.IsSelected = true;
+            }
         }
         installedModSelectionAnchorId = item.Id;
     }

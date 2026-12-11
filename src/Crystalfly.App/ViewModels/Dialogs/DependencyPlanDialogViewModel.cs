@@ -22,7 +22,8 @@ public sealed partial class DependencyPlanDialogViewModel : ViewModelBase, IDial
         string confirmText,
         string cancelText,
         bool canConfirm,
-        bool isDangerous)
+        bool isDangerous,
+        LocalizationViewModel? loc = null)
     {
         Title = title;
         Message = message;
@@ -32,7 +33,10 @@ public sealed partial class DependencyPlanDialogViewModel : ViewModelBase, IDial
         CancelText = cancelText;
         CanConfirm = canConfirm;
         IsDangerous = isDangerous;
+        Loc = loc;
     }
+
+    public LocalizationViewModel? Loc { get; }
 
     public string Title { get; }
 

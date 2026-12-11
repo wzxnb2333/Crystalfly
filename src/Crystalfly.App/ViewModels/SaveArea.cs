@@ -113,7 +113,7 @@ internal sealed record SaveArea(string Key, string English, string Chinese, stri
     [
         new("None", "", "", null),
         new("PinstressHut", "", "针姬的小屋", "Area_Art__0003_Pinstress"),
-        new("SeamstressHut", "", "裁缝的小屋", "Area_Art__0003_Seamstress"),
+        new("SeamstressHut", "", "织姬的小屋", "Area_Art__0003_Seamstress"),
         new("Bonegrave", "Bonegrave", "骸冢", "Area_Art__0003__Bonegrave"),
         new("GrandGate", "Grand Gate", "巨扉圣门", "Area_Art__GrandGate"),
         new("TubeHub", "Terminus", "终界站", "Area_Art_Tube_Hub", "Area_Art_Tube_Hub_act3"),

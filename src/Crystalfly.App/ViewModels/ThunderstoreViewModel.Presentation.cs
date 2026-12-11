@@ -8,7 +8,8 @@ namespace Crystalfly.App.ViewModels;
 
 public sealed partial class ThunderstoreViewModel
 {
-    public ObservableCollection<ThunderstoreInstalledPackage> InstalledMods { get; } = [];
+    private readonly BatchObservableCollection<ThunderstoreInstalledPackage> installedMods = [];
+    public ObservableCollection<ThunderstoreInstalledPackage> InstalledMods => installedMods;
     [ObservableProperty] public partial string InstalledSearchText { get; set; } = "";
     public bool HasUninstallConfirmation => PendingUninstall is not null;
     public bool HasConfirmation => HasPlan || HasUninstallConfirmation;
@@ -84,12 +85,13 @@ public sealed partial class ThunderstoreViewModel
     private void FilterInstalled()
     {
         var previous = SelectedInstalled?.FullName;
-        InstalledMods.Clear();
-        foreach (var item in Installed.Where(item => !item.IsLoader && MatchesInstalledStatus(item) && (string.IsNullOrWhiteSpace(InstalledSearchText)
-            || (item.FullName + "\n" + DisplayName(item.FullName)).Contains(InstalledSearchText.Trim(), StringComparison.OrdinalIgnoreCase))))
-            InstalledMods.Add(item);
+        var filtered = Installed.Where(item => !item.IsLoader && MatchesInstalledStatus(item) && (string.IsNullOrWhiteSpace(InstalledSearchText)
+            || (item.FullName + "\n" + DisplayName(item.FullName)).Contains(InstalledSearchText.Trim(), StringComparison.OrdinalIgnoreCase))).ToArray();
+        suppressInstalledDisplaySync = true;
+        try { installedMods.ReplaceAll(filtered); }
+        finally { suppressInstalledDisplaySync = false; }
         SelectedInstalled = InstalledMods.FirstOrDefault(item => item.FullName == previous);
-        NotifyTranslationProjection();
+        NotifyInstalledProjection();
     }
 
     [RelayCommand(CanExecute = nameof(CanChangeInstalled))]

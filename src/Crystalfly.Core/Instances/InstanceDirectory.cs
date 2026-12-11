@@ -150,7 +150,16 @@ public static class InstanceDirectory
 
     private static void ValidateName(string name)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ValidateSegmentName(name, nameof(name));
+        if (string.Equals(name, ".crystalfly", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Instance name must be a single valid Windows directory name.", nameof(name));
+        }
+    }
+
+    internal static void ValidateSegmentName(string name, string paramName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name, paramName);
         if (name is "." or ".." ||
             Path.IsPathFullyQualified(name) ||
             !string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal) ||
@@ -158,10 +167,9 @@ public static class InstanceDirectory
             name.Length > 255 ||
             name.EndsWith(' ') ||
             name.EndsWith('.') ||
-            string.Equals(name, ".crystalfly", StringComparison.OrdinalIgnoreCase) ||
             IsReservedName(name))
         {
-            throw new ArgumentException("Instance name must be a single valid Windows directory name.", nameof(name));
+            throw new ArgumentException("Name must be a single valid Windows file system name.", paramName);
         }
     }
 

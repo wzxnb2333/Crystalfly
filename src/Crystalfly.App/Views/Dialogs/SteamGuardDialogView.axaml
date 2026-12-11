@@ -13,6 +13,7 @@
 
     <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="12">
         <TextBlock Classes="cfp-section-title"
+                   Margin="0,0,32,0"
                    Text="{Binding Title}"
                    TextWrapping="Wrap" />
         <StackPanel Grid.Row="1" Spacing="8">
@@ -24,6 +25,7 @@
                        IsVisible="{Binding ShowIncorrectHint}" />
         </StackPanel>
         <TextBox Grid.Row="2"
+                 Classes="cfp-input"
                  Text="{Binding Code, Mode=TwoWay}"
                  PlaceholderText="{Binding Placeholder}"
                  MinWidth="320"

@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
@@ -254,16 +255,51 @@ public sealed class DialogLayoutRegressionTests
 
             var heading = Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(),
                 text => text.Classes.Contains("cfp-section-title"));
+            Assert.True(heading.Margin.Right >= 32,
+                $"{kind}: dialog heading lacks right clearance for close button ({heading.Margin}).");
+            Assert.Equal(TextWrapping.Wrap, heading.TextWrapping);
             var headingOrigin = Assert.IsType<Point>(heading.TranslatePoint(default, window));
             Assert.True(headingOrigin.Y >= 0 && headingOrigin.Y + heading.Bounds.Height <= window.ClientSize.Height + 1,
                 $"{kind}: the dialog title is clipped vertically at {headingOrigin} ({heading.Bounds}).");
+            var closeButton = dialog.GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(button => button.Name == "PART_CloseButton" && button.IsEffectivelyVisible);
+            if (closeButton is not null)
+            {
+                var closeOrigin = Assert.IsType<Point>(closeButton.TranslatePoint(default, window));
+                Assert.True(headingOrigin.X + heading.Bounds.Width <= closeOrigin.X + 0.5,
+                    $"{kind}: dialog heading overlaps close button ({headingOrigin.X + heading.Bounds.Width:F1} > {closeOrigin.X:F1}).");
+            }
             if (kind.EndsWith("-error", StringComparison.Ordinal))
             {
                 var error = Assert.Single(dialog.GetVisualDescendants().OfType<Border>(),
-                    border => border.Classes.Contains("cfp-error"));
+                    border => border.Name == "UpdateErrorBorder");
+                Assert.DoesNotContain("cfp-error", error.Classes);
+                Assert.Equal(new CornerRadius(8), error.CornerRadius);
+                Assert.Equal(new Thickness(1), error.BorderThickness);
+                Assert.Equal(new Thickness(12, 10), error.Padding);
+
                 var scroll = Assert.Single(error.GetVisualDescendants().OfType<ScrollViewer>());
+                var errorText = Assert.Single(scroll.GetVisualDescendants().OfType<TextBlock>(),
+                    text => text.Name == "UpdateErrorText");
                 Assert.True(scroll.Extent.Height > scroll.Viewport.Height);
                 Assert.True(scroll.Bounds.Height <= 120);
+                Assert.True(errorText.Margin.Right >= 12,
+                    $"{kind}: error text lacks right scrollbar clearance ({errorText.Margin}).");
+
+                var textRight = Assert.IsType<Point>(errorText.TranslatePoint(new Point(errorText.Bounds.Width, 0), scroll)).X;
+                Assert.True(scroll.Bounds.Width - textRight >= 12,
+                    $"{kind}: error text sits too close to the scrollbar ({scroll.Bounds.Width - textRight:F1}px).");
+
+                var lineTop = 0.0;
+                foreach (var line in errorText.TextLayout.TextLines)
+                {
+                    if (lineTop < scroll.Viewport.Height - 0.5)
+                    {
+                        Assert.True(lineTop + line.Height <= scroll.Viewport.Height + 0.5,
+                            $"{kind}: visible error line is clipped at {lineTop + line.Height:F1}px > {scroll.Viewport.Height:F1}px.");
+                    }
+                    lineTop += line.Height;
+                }
             }
 
             if (kind.StartsWith("update-", StringComparison.Ordinal))
@@ -316,5 +352,60 @@ public sealed class DialogLayoutRegressionTests
             typeof(MainWindow).GetField("closeAfterDispose", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
             window.Close();
         }
+    }
+
+    [AvaloniaFact]
+    public void Close_button_dialogs_reserve_right_title_clearance_and_wrap()
+    {
+        UserControl[] dialogs =
+        [
+            new AccentColorDialogView(),
+            new ApplicationUpdateDialogView(),
+            new CommunityLinkDialogView(),
+            new ConfirmationDialogView(),
+            new DependencyPlanDialogView(),
+            new GameDirectoryDiscoveryDialogView(),
+            new HistoricalManifestDialogView(),
+            new LaunchIssuesDialogView(),
+            new MarketInstallDialogView(),
+            new ModCatalogMatchDialogView(),
+            new ModPackEditorDialogView(),
+            new OnboardingDialogView(),
+            new SteamDeviceConfirmationDialogView(),
+            new SteamDirectoryRiskDialogView(),
+            new SteamGuardDialogView(),
+            new SteamInstanceDeletionDialogView(),
+            new TextInputDialogView(),
+            new ThunderstoreConfirmationDialogView()
+        ];
+
+        foreach (var dialog in dialogs)
+        {
+            var heading = dialog.GetLogicalDescendants()
+                .OfType<TextBlock>()
+                .First(text => text.Classes.Contains("cfp-section-title"));
+            Assert.True(heading.Margin.Right >= 32,
+                $"{dialog.GetType().Name}: dialog heading lacks right clearance for close button ({heading.Margin}).");
+            Assert.Equal(TextWrapping.Wrap, heading.TextWrapping);
+
+            foreach (var box in dialog.GetLogicalDescendants().OfType<TextBox>())
+            {
+                Assert.True(box.Classes.Contains("cfp-input"),
+                    $"{dialog.GetType().Name}: TextBox is missing cfp-input class.");
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Filter_dropdowns_have_initial_defaults_before_catalog_load()
+    {
+        using var temp = Crystalfly.App.Tests.ViewModels.TempDirectory.Create();
+        await using var model = new MainViewModel(temp.DirectoryPath);
+
+        Assert.NotEmpty(model.ModManagement.ModStatusOptions);
+        Assert.NotNull(model.ModManagement.SelectedModStatusOption);
+        Assert.NotEmpty(model.Thunderstore.Categories);
+        Assert.NotNull(model.Thunderstore.Category);
+        Assert.NotNull(model.Thunderstore.InstalledStatus);
     }
 }

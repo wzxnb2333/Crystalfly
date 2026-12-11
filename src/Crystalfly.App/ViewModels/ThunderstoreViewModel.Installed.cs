@@ -18,7 +18,7 @@ public sealed partial class ThunderstoreViewModel
     private readonly SemaphoreSlim installedLayoutGate = new(1, 1);
     [ObservableProperty] public partial bool IsInstalledGraphVisible { get; set; }
     public bool IsInstalledListVisible => !IsInstalledGraphVisible;
-    [ObservableProperty] public partial SettingOption<string>? InstalledStatus { get; set; }
+    [ObservableProperty] public partial SettingOption<string>? InstalledStatus { get; set; } = new("all", loc["FilterAll"]);
     [ObservableProperty] public partial DependencyGraphModel InstalledGraph { get; private set; } = DependencyGraphModel.Create([], []);
     public IReadOnlyList<SettingOption<string>> InstalledStatusOptions =>
     [
@@ -93,7 +93,7 @@ public sealed partial class ThunderstoreViewModel
         OnPropertyChanged(nameof(SelectedInstalledCount));
         OnPropertyChanged(nameof(HasInstalledBatchSelection));
         OnPropertyChanged(nameof(InstalledSelectionText));
-        foreach (var item in installedDisplayItems ?? []) item.IsSelected = selectedInstalled.Contains(item.FullName);
+        foreach (var item in installedDisplayItems) item.IsSelected = selectedInstalled.Contains(item.FullName);
         if (!applyingInstalledGraphSelection && IsInstalledGraphVisible) InstalledGraph.SetSelection(selectedInstalled, SelectedInstalled?.FullName);
         NotifyInstalledCommands();
     }
@@ -105,14 +105,20 @@ public sealed partial class ThunderstoreViewModel
         RequestUninstallSelectedCommand.NotifyCanExecuteChanged();
         CheckInstalledHealthCommand.NotifyCanExecuteChanged();
     }
+    private static readonly string[] InstalledDetailProperties =
+    [
+        nameof(InstalledVersionText), nameof(InstalledDescription), nameof(InstalledAuthor),
+        nameof(InstalledDependenciesText), nameof(InstalledDependentsText), nameof(InstalledHealthText),
+        nameof(InstalledHealthDetails), nameof(InstalledCount)
+    ];
+
     private void NotifyInstalledDetails()
     {
-        foreach (var name in new[] { nameof(InstalledVersionText), nameof(InstalledDescription), nameof(InstalledAuthor),
-            nameof(InstalledDependenciesText), nameof(InstalledDependentsText), nameof(InstalledHealthText), nameof(InstalledHealthDetails), nameof(InstalledCount) })
-            OnPropertyChanged(name);
+        for (var i = 0; i < InstalledDetailProperties.Length; i++)
+            OnPropertyChanged(InstalledDetailProperties[i]);
     }
     private ThunderstorePackage? InstalledCatalogPackage(ThunderstoreInstalledPackage item) =>
-        item.LocalPackage ?? catalog?.Packages.FirstOrDefault(package => package.FullName == item.FullName);
+        item.LocalPackage ?? FindCatalogPackage(item.FullName);
     private bool HasInstalledUpdate(ThunderstoreInstalledPackage item) => !item.IsLocal && !item.Pinned
         && InstalledCatalogPackage(item)?.Latest is { } latest
         && ThunderstoreIdentity.Version(latest.VersionNumber) > ThunderstoreIdentity.Version(item.Version);
@@ -124,10 +130,33 @@ public sealed partial class ThunderstoreViewModel
         if (dependencies.Length > 0) return loc["DependencyProblem"] + ": " + string.Join(", ", dependencies.Select(dependency => DisplayName(dependency.Name)));
         return installedHealth.TryGetValue(item.FullName, out var health) ? loc["ModHealth" + health.Status] : loc["Installed"];
     }
-    private bool InstalledNeedsAttention(ThunderstoreInstalledPackage item) =>
-        installedHealth.TryGetValue(item.FullName, out var health) && health.Status != ModHealthStatus.Healthy
-        || item.Dependencies.Select(ThunderstoreIdentity.Dependency).Any(dependency => !Installed.Any(other => other.FullName == dependency.Name
-            && (!item.Enabled || other.Enabled) && ThunderstoreIdentity.Version(other.Version) >= ThunderstoreIdentity.Version(dependency.Version)));
+    private bool InstalledNeedsAttention(ThunderstoreInstalledPackage item, IReadOnlyDictionary<string, ThunderstoreInstalledPackage>? installedByName = null)
+    {
+        if (installedHealth.TryGetValue(item.FullName, out var health) && health.Status != ModHealthStatus.Healthy)
+        {
+            return true;
+        }
+        for (var i = 0; i < item.Dependencies.Count; i++)
+        {
+            var dependency = ThunderstoreIdentity.Dependency(item.Dependencies[i]);
+            ThunderstoreInstalledPackage? other;
+            if (installedByName is not null)
+            {
+                installedByName.TryGetValue(dependency.Name, out other);
+            }
+            else
+            {
+                other = Installed.FirstOrDefault(candidate => candidate.FullName == dependency.Name);
+            }
+            if (other is null
+                || (item.Enabled && !other.Enabled)
+                || ThunderstoreIdentity.Version(other.Version) < ThunderstoreIdentity.Version(dependency.Version))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
     private bool MatchesInstalledStatus(ThunderstoreInstalledPackage item) => InstalledStatus?.Value switch
     {
         "enabled" => item.Enabled, "disabled" => !item.Enabled, "pinned" => item.Pinned, "local" => item.IsLocal,
@@ -187,13 +216,16 @@ public sealed partial class ThunderstoreViewModel
         var positions = InstalledGraph.GetPositions();
         var definitions = new Dictionary<string, DependencyGraphNodeDefinition>(StringComparer.OrdinalIgnoreCase);
         var edges = new List<DependencyGraphEdgeDefinition>();
-        foreach (var item in Installed)
-            definitions[item.FullName] = new(item.FullName, DisplayName(item.FullName), item.Version, item.IsLoader ? loc["Loader"]
-                : InstalledNeedsAttention(item) ? loc["NeedsAttention"] : loc[item.Enabled ? "TsEnabled" : "TsDisabled"],
-                InstalledNeedsAttention(item) ? DependencyGraphNodeState.Attention : item.Enabled ? DependencyGraphNodeState.Normal : DependencyGraphNodeState.Disabled,
-                CanToggle: !item.IsLoader, ToggleActionLabel: loc[item.Enabled ? "TsDisable" : "TsEnable"], CanDelete: !item.IsLoader);
         var installedByName = Installed.ToDictionary(item => item.FullName, StringComparer.OrdinalIgnoreCase);
-        var catalogByName = catalog?.Packages.ToDictionary(item => item.FullName, StringComparer.OrdinalIgnoreCase);
+        foreach (var item in Installed)
+        {
+            var needsAttention = InstalledNeedsAttention(item, installedByName);
+            definitions[item.FullName] = new(item.FullName, DisplayName(item.FullName), item.Version, item.IsLoader ? loc["Loader"]
+                : needsAttention ? loc["NeedsAttention"] : loc[item.Enabled ? "TsEnabled" : "TsDisabled"],
+                needsAttention ? DependencyGraphNodeState.Attention : item.Enabled ? DependencyGraphNodeState.Normal : DependencyGraphNodeState.Disabled,
+                CanToggle: !item.IsLoader, ToggleActionLabel: loc[item.Enabled ? "TsDisable" : "TsEnable"], CanDelete: !item.IsLoader);
+        }
+        var catalogByName = packagesByName;
         var missingVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (var iteration = 0; iteration < 128; iteration++)
         {

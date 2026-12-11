@@ -25,13 +25,13 @@ public partial class MainViewModel
     // exclusive. The lock is only ever taken around synchronous, await-free blocks.
     private readonly object presetCollectionGate = new();
 
-    public ObservableCollection<ModPreset> ModPresets { get; } = [];
+    public ObservableCollection<ModPreset> ModPresets { get; } = new BatchObservableCollection<ModPreset>();
 
     public ObservableCollection<SettingOption<ModPresetApplyMode>> PresetModeOptions { get; } = [];
 
-    public ObservableCollection<ModPreset> VisibleModPacks { get; } = [];
+    public ObservableCollection<ModPreset> VisibleModPacks { get; } = new BatchObservableCollection<ModPreset>();
 
-    public ObservableCollection<ModPresetEntry> VisibleSelectedModPackEntries { get; } = [];
+    public ObservableCollection<ModPresetEntry> VisibleSelectedModPackEntries { get; } = new BatchObservableCollection<ModPresetEntry>();
 
     public ObservableCollection<PresetApplyStepItemViewModel> PresetApplySteps { get; } = [];
 
@@ -602,12 +602,8 @@ public partial class MainViewModel
         var search = ModPackSearchText.Trim();
         lock (presetCollectionGate)
         {
-            VisibleModPacks.Clear();
-            foreach (var preset in ModPresets.Where(preset => string.IsNullOrWhiteSpace(search)
-                || preset.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)))
-            {
-                VisibleModPacks.Add(preset);
-            }
+            VisibleModPacks.ReplaceAll(ModPresets.Where(preset => string.IsNullOrWhiteSpace(search)
+                || preset.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)));
         }
     }
 
@@ -616,19 +612,16 @@ public partial class MainViewModel
         var search = ModPackEntrySearchText.Trim();
         lock (presetCollectionGate)
         {
-            VisibleSelectedModPackEntries.Clear();
             if (SelectedPreset is null)
             {
+                VisibleSelectedModPackEntries.ReplaceAll([]);
                 return;
             }
 
-            foreach (var entry in SelectedPreset.Entries.Where(entry => string.IsNullOrWhiteSpace(search)
+            VisibleSelectedModPackEntries.ReplaceAll(SelectedPreset.Entries.Where(entry => string.IsNullOrWhiteSpace(search)
                 || entry.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)
                 || (entry.Id?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (entry.Version?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)))
-            {
-                VisibleSelectedModPackEntries.Add(entry);
-            }
+                || (entry.Version?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)));
         }
     }
 }

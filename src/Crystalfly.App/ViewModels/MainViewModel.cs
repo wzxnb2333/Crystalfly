@@ -107,6 +107,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     private Task settingsSaveQueue = Task.CompletedTask;
     private bool settingsSavesClosed;
     private Task steamOfflineTransitionTask = Task.CompletedTask;
+    private Task updateCleanupTask = Task.CompletedTask;
+    private CatalogPackageQueueExecutor? catalogPackageQueueExecutor;
+    private SteamDownloadQueueExecutor? steamDownloadQueueExecutor;
     private Task? initializationTask;
     private Task? disposeTask;
     private readonly ProtocolService protocolService;
@@ -297,7 +300,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     or DownloadQueueGroupState.WaitingForNetwork),
             NotifyOperationCompleted: NotifyOperationCompleted,
             AutoRequestGameDirectoryDiscovery: autoRequestGameDirectoryDiscovery,
-            LifetimeCancellation: lifetimeCancellation.Token));
+            LifetimeCancellation: lifetimeCancellation.Token,
+            IsStoragePageVisible: () => CurrentPage == "Versions"));
         Instances.PropertyChanged += (_, eventArgs) =>
         {
             OnPropertyChanged(eventArgs.PropertyName);
@@ -352,7 +356,15 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             ApplicationDataRoot: paths.ApplicationDataRoot,
             SetErrorMessage: message => ErrorMessage = message,
             LifetimeCancellation: lifetimeCancellation.Token));
-        Settings.PropertyChanged += (_, eventArgs) => OnPropertyChanged(eventArgs.PropertyName);
+        Settings.PropertyChanged += (_, eventArgs) =>
+        {
+            OnPropertyChanged(eventArgs.PropertyName);
+            if (eventArgs.PropertyName is nameof(SettingsViewModel.CurrentSettingsSection)
+                or nameof(SettingsViewModel.IsUpdatesSettingsSection))
+            {
+                EnsureUpdatesReleaseNotesVisible();
+            }
+        };
         Settings.ToastRequested += message => NotifyToast(message);
         protocolService = new ProtocolService(
             () => Loc,
@@ -392,7 +404,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         DependencyGraph.NodeSelectedRequested += ModManagement.SelectModFromGraph;
         DependencyGraph.SelectionChangedRequested += ModManagement.SetGraphSelection;
         DependencyGraph.NodeToggleRequested += id => _ = ModManagement.ToggleInstalledModFromGraphAsync(id);
-        DependencyGraph.NodeDeleteRequested += RequestInstalledModRemovalFromGraph;        DownloadCenter = new DownloadCenterViewModel(new DownloadCenterDependencies(
+        DependencyGraph.NodeDeleteRequested += RequestInstalledModRemovalFromGraph;
+        DownloadCenter = new DownloadCenterViewModel(new DownloadCenterDependencies(
             downloadQueue,
             Loc,
             message => NotifyToast(message),
@@ -404,6 +417,15 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 ?? SelectedInstance,
             RefreshAsync,
             lifetimeCancellation.Token));
+        DownloadCenter.PropertyChanged += OnDownloadCenterPropertyChanged;
+    }
+
+    private void OnDownloadCenterPropertyChanged(object? sender, PropertyChangedEventArgs eventArgs)
+    {
+        if (eventArgs.PropertyName == nameof(DownloadCenterViewModel.HasActiveDownloads))
+        {
+            OnPropertyChanged(nameof(ShowTitleBarDownloads));
+        }
     }
 
     private bool IsSteamSessionLoggedOn() =>
@@ -462,33 +484,33 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     public ObservableCollection<LoaderManifest> AvailableLoaders { get; } = [];
 
-    public ObservableCollection<ModManifest> MarketMods { get; } = [];
+    public ObservableCollection<ModManifest> MarketMods { get; } = new BatchObservableCollection<ModManifest>();
 
-    public ObservableCollection<ModManifest> VisibleMarketMods { get; } = [];
+    public ObservableCollection<ModManifest> VisibleMarketMods { get; } = new BatchObservableCollection<ModManifest>();
 
-    public ObservableCollection<MarketModItemViewModel> MarketDisplayMods { get; } = [];
+    public ObservableCollection<MarketModItemViewModel> MarketDisplayMods { get; } = new BatchObservableCollection<MarketModItemViewModel>();
 
-    public ObservableCollection<MarketModItemViewModel> VisibleMarketDisplayMods { get; } = [];
+    public ObservableCollection<MarketModItemViewModel> VisibleMarketDisplayMods { get; } = new BatchObservableCollection<MarketModItemViewModel>();
 
-    public ObservableCollection<SettingOption<string>> MarketBuildOptions { get; } = [];
+    public ObservableCollection<SettingOption<string>> MarketBuildOptions { get; } = new BatchObservableCollection<SettingOption<string>>();
 
-    public ObservableCollection<SettingOption<string>> MarketLoaderOptions { get; } = [];
+    public ObservableCollection<SettingOption<string>> MarketLoaderOptions { get; } = new BatchObservableCollection<SettingOption<string>>();
 
-    public ObservableCollection<SettingOption<string>> MarketSourceOptions { get; } = [];
+    public ObservableCollection<SettingOption<string>> MarketSourceOptions { get; } = new BatchObservableCollection<SettingOption<string>>();
 
-    public ObservableCollection<SettingOption<string>> MarketTagOptions { get; } = [];
+    public ObservableCollection<SettingOption<string>> MarketTagOptions { get; } = new BatchObservableCollection<SettingOption<string>>();
 
-    public ObservableCollection<SettingOption<MarketActivityFilter>> MarketActivityOptions { get; } = [];
+    public ObservableCollection<SettingOption<MarketActivityFilter>> MarketActivityOptions { get; } = new BatchObservableCollection<SettingOption<MarketActivityFilter>>();
 
-    public ObservableCollection<MarketInstallTargetViewModel> MarketInstallTargets { get; } = [];
+    public ObservableCollection<MarketInstallTargetViewModel> MarketInstallTargets { get; } = new BatchObservableCollection<MarketInstallTargetViewModel>();
 
-    public ObservableCollection<InstanceLogFile> InstanceLogs { get; } = [];
+    public ObservableCollection<InstanceLogFile> InstanceLogs { get; } = new BatchObservableCollection<InstanceLogFile>();
 
-    public ObservableCollection<NamedSnapshot> Snapshots { get; } = [];
+    public ObservableCollection<NamedSnapshot> Snapshots { get; } = new BatchObservableCollection<NamedSnapshot>();
 
     public ObservableCollection<DownloadBuildOption> DownloadBuilds { get; } = [];
 
-    public ObservableCollection<DownloadBuildOption> VisibleDownloadBuilds { get; } = [];
+    public ObservableCollection<DownloadBuildOption> VisibleDownloadBuilds { get; } = new BatchObservableCollection<DownloadBuildOption>();
 
     public bool HasInstance => SelectedInstance is not null;
 
@@ -496,7 +518,10 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     public bool ShouldShowLaunchOnboarding => !IsOnboardingCompleted;
 
-    public IReadOnlyList<OnboardingTaskItemViewModel> OnboardingTasks => BuildOnboardingTasks();
+    private IReadOnlyList<OnboardingTaskItemViewModel>? cachedOnboardingTasks;
+
+    public IReadOnlyList<OnboardingTaskItemViewModel> OnboardingTasks =>
+        cachedOnboardingTasks ??= BuildOnboardingTasks();
 
     public OnboardingTaskItemViewModel? OnboardingNextTask =>
         OnboardingTasks.FirstOrDefault(task => !task.IsDone) ?? OnboardingTasks.LastOrDefault();
@@ -721,6 +746,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     public bool IsDownloadQueueSection => CurrentDownloadSection == "DownloadQueue";
 
+    public bool ShowTitleBarDownloads => DownloadCenter.HasActiveDownloads && !(IsDownloadsPage && IsDownloadQueueSection);
+
     public bool IsMarketList => SelectedMarketMod is null;
 
     public bool IsMarketDetail => SelectedMarketMod is not null;
@@ -770,6 +797,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(IsSpeedrunPage))]
     [NotifyPropertyChangedFor(nameof(IsDownloadsPage))]
     [NotifyPropertyChangedFor(nameof(IsSettingsPage))]
+    [NotifyPropertyChangedFor(nameof(ShowTitleBarDownloads))]
     public partial string CurrentPage { get; set; } = "Launch";
 
     [ObservableProperty]
@@ -782,6 +810,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(IsGameVersionsDownloadSection))]
     [NotifyPropertyChangedFor(nameof(IsModMarketDownloadSection))]
     [NotifyPropertyChangedFor(nameof(IsDownloadQueueSection))]
+    [NotifyPropertyChangedFor(nameof(ShowTitleBarDownloads))]
     public partial string CurrentDownloadSection { get; set; } = "GameVersions";
 
     [ObservableProperty]
@@ -830,6 +859,14 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(CanCreateMenuSnapshot))]
     public partial bool IsBusy { get; set; }
 
+    partial void OnIsBusyChanged(bool value)
+    {
+        if (!value)
+        {
+            DownloadCenter?.NotifyBusyChanged();
+        }
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSwitchGame))]
     [NotifyCanExecuteChangedFor(nameof(ToggleGameCommand))]
@@ -849,6 +886,14 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     [ObservableProperty]
     public partial bool IsSteamLoggedIn { get; set; }
+
+    partial void OnIsSteamLoggedInChanged(bool value)
+    {
+        if (value)
+        {
+            steamDownloadQueueExecutor?.NotifyLoginStateChanged();
+        }
+    }
 
     [ObservableProperty]
     public partial string SteamStatus { get; set; } = "";
@@ -1236,14 +1281,28 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     private async Task InitializeCoreAsync()
     {
-        await Task.Run(() => ApplicationUpdateLauncher.CleanupExpiredAssets(
-            Path.Combine(paths.ApplicationDataRoot, "updates"),
-            DateTimeOffset.UtcNow,
-            TimeSpan.FromDays(7)), lifetimeCancellation.Token);
+        var updatesPath = Path.Combine(paths.ApplicationDataRoot, "updates");
+        updateCleanupTask = Task.Run(() =>
+        {
+            try
+            {
+                ApplicationUpdateLauncher.CleanupExpiredAssets(
+                    updatesPath,
+                    DateTimeOffset.UtcNow,
+                    TimeSpan.FromDays(7));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or OperationCanceledException)
+            {
+            }
+        }, lifetimeCancellation.Token);
+
+        var settingsTask = Task.Run(
+            () => CrystalflySettingsStore.LoadAsync(settingsPath, lifetimeCancellation.Token),
+            lifetimeCancellation.Token);
+        var credentialTask = credentialStore.LoadAsync(lifetimeCancellation.Token);
         try
         {
-            settings = await Task.Run(() => CrystalflySettingsStore.LoadAsync(settingsPath, lifetimeCancellation.Token),
-                lifetimeCancellation.Token);
+            settings = await settingsTask;
         }
         catch
         {
@@ -1255,7 +1314,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         SpeedrunCommunityLinks.Load(settings.SpeedrunCommunityLinks);
         LoadLiveSplitFavorites();
         OnPropertyChanged(nameof(EffectiveMotionPreference));
-        SteamUsernameCredential? storedCredential = await credentialStore.LoadAsync(lifetimeCancellation.Token);
+        SteamUsernameCredential? storedCredential = await credentialTask;
         if (storedCredential is not null)
         {
             SteamUsername = storedCredential.Username;
@@ -1266,12 +1325,10 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         ApplyLanguage(settings.Language);
         ApplyTheme(settings.Theme, Settings.AccentColor);
         Settings.RebuildBackgroundScopeOptions();
-        await Settings.RefreshBackgroundAppearanceAsync(lifetimeCancellation.Token);
-        // The download queue restore and the remote catalog load only depend on
-        // the loaded settings, so they start in parallel with game-directory
-        // setup and the instance scan instead of serially after them. The
-        // catalog refresh task still awaits the first instance scan before it
-        // re-scans with the loaded catalog, so the scan ordering is unchanged.
+        // Overlap wallpaper/menu bitmap loading, download-queue restore, and
+        // remote catalog refresh with game-directory setup and the first
+        // instance scan so startup never serializes independent I/O.
+        var backgroundAppearanceTask = Settings.RefreshBackgroundAppearanceAsync(lifetimeCancellation.Token);
         var downloadQueueTask = InitializeDownloadQueueAsync();
         try { catalog = await LoadCatalogAsync(lifetimeCancellation.Token, cacheOnly: true); }
         catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException
@@ -1312,7 +1369,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         {
             StatusMessage = Loc["ChooseRoot"];
         }
-        await Task.WhenAll(refreshTask, downloadQueueTask);
+        await Task.WhenAll(refreshTask, downloadQueueTask, backgroundAppearanceTask);
         _ = StartSpeedrunActivityRefreshLoop();
         await Instances.CompleteGameDirectoryInitializationAsync();
         if (!settings.OnboardingCompleted)
@@ -1429,6 +1486,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     private void NotifyOnboardingStateChanged()
     {
+        cachedOnboardingTasks = null;
         OnPropertyChanged(nameof(IsOnboardingCompleted));
         OnPropertyChanged(nameof(ShouldShowLaunchOnboarding));
         OnPropertyChanged(nameof(OnboardingTasks));
@@ -1452,11 +1510,34 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     private void PopulateDownloadBuilds()
     {
         var previousBuildId = SelectedDownloadBuild?.BuildId;
-        DownloadBuilds.Clear();
-        DownloadBuilds.Add(new DownloadBuildOption("public", Loc["LatestBuild"], null)
+        var nextBuilds = new List<DownloadBuildOption>
         {
-            VerificationText = IsSilksong ? Loc["DownloadBuildResolvedOnDownload"] : string.Empty
-        });
+            new DownloadBuildOption("public", Loc["LatestBuild"], null)
+            {
+                VerificationText = IsSilksong ? Loc["DownloadBuildResolvedOnDownload"] : string.Empty
+            }
+        };
+
+        HashSet<string>? existingSilksongBuildIds = null;
+        HashSet<ulong>? existingSilksongManifestIds = null;
+        if (IsSilksong)
+        {
+            existingSilksongBuildIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            existingSilksongManifestIds = [];
+            for (var i = 0; i < Instances.Instances.Count; i++)
+            {
+                var instance = Instances.Instances[i];
+                if (instance.Record.GameId != GameId.Silksong || !Directory.Exists(instance.RootPath))
+                {
+                    continue;
+                }
+                existingSilksongBuildIds.Add(instance.Record.BuildId);
+                if (BuildIdentity.TryGetSteamManifestId(instance.Record.BuildId, out var manifestId))
+                {
+                    existingSilksongManifestIds.Add(manifestId);
+                }
+            }
+        }
 
         var publicBuildId = catalog.Channels
             .FirstOrDefault(channel => channel.GameId == SelectedGameId && channel.Name == "public")?.BuildId;
@@ -1467,34 +1548,35 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                          build => build.DisplayVersion,
                          StringComparer.OrdinalIgnoreCase))
         {
-            DownloadBuilds.Add(new DownloadBuildOption(
+            var parsedManifestId = ulong.Parse(build.ManifestId, CultureInfo.InvariantCulture);
+            nextBuilds.Add(new DownloadBuildOption(
                 build.Id,
                 build.DisplayVersion,
-                ulong.Parse(build.ManifestId, CultureInfo.InvariantCulture))
+                parsedManifestId)
             {
                 ReleaseDateText = string.Empty,
                 FirstSeenDateText = IsSilksong ? SilksongManifestHistory.Entries
-                    .FirstOrDefault(entry => entry.ManifestId == ulong.Parse(build.ManifestId, CultureInfo.InvariantCulture)).FirstSeenDate ?? "" : "",
+                    .FirstOrDefault(entry => entry.ManifestId == parsedManifestId).FirstSeenDate ?? "" : "",
                 VerificationText = IsSilksong ? GetBuildVerificationText(build) : string.Empty,
-                IsDownloaded = IsSilksong && IsBuildDownloaded(build)
+                IsDownloaded = IsSilksong && (existingSilksongBuildIds!.Contains(build.Id)
+                    || existingSilksongManifestIds!.Contains(parsedManifestId))
             });
         }
         if (IsSilksong)
         {
-            var listed = DownloadBuilds.Where(build => build.ManifestId is not null)
+            var listed = nextBuilds.Where(build => build.ManifestId is not null)
                 .Select(build => build.ManifestId!.Value).ToHashSet();
             foreach (var entry in SilksongManifestHistory.Entries.Where(entry => !listed.Contains(entry.ManifestId)))
-                DownloadBuilds.Add(new DownloadBuildOption(
+                nextBuilds.Add(new DownloadBuildOption(
                     $"steam-manifest-{entry.ManifestId}",
                     entry.UnityVariantKey is null ? entry.DisplayVersion : $"{entry.DisplayVersion} ({Loc[entry.UnityVariantKey]})",
                     entry.ManifestId)
                 {
                     FirstSeenDateText = entry.FirstSeenDate,
-                    IsDownloaded = Instances.Instances.Any(instance => instance.Record.GameId == GameId.Silksong
-                        && BuildIdentity.TryGetSteamManifestId(instance.Record.BuildId, out var manifestId)
-                        && manifestId == entry.ManifestId && Directory.Exists(instance.RootPath))
+                    IsDownloaded = existingSilksongManifestIds!.Contains(entry.ManifestId)
                 });
         }
+        DownloadBuilds.ReplaceAll(nextBuilds);
         SelectedDownloadBuild = DownloadBuilds.FirstOrDefault(build => string.Equals(
                                     build.BuildId,
                                     previousBuildId,
@@ -1549,17 +1631,13 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         var search = DownloadBuildSearchText.Trim();
         var filtered = string.IsNullOrEmpty(search)
-            ? DownloadBuilds
+            ? (IEnumerable<DownloadBuildOption>)DownloadBuilds
             : DownloadBuilds.Where(build =>
                 build.DisplayName.Contains(search, StringComparison.CurrentCultureIgnoreCase)
                 || build.BuildId.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || build.FirstSeenDateText.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || build.ManifestId?.ToString(CultureInfo.InvariantCulture).Contains(search, StringComparison.Ordinal) == true);
-        VisibleDownloadBuilds.Clear();
-        foreach (var build in filtered)
-        {
-            VisibleDownloadBuilds.Add(build);
-        }
+        VisibleDownloadBuilds.ReplaceAll(filtered);
     }
 
     private void PopulateSpeedrunTemplates()
@@ -1594,17 +1672,24 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         try
         {
             var previousCatalog = catalog;
+            var previousTranslations = modTranslations;
+            var previousActivity = modActivityCatalog;
             var refreshedCatalog = await catalogLoad;
             var catalogChanged = await Task.Run(() =>
                 !string.Equals(CrystalflyJson.Serialize(previousCatalog), CrystalflyJson.Serialize(refreshedCatalog),
                     StringComparison.Ordinal), lifetimeCancellation.Token);
+            var metadataChanged = !ReferenceEquals(previousTranslations, modTranslations)
+                || !ReferenceEquals(previousActivity, modActivityCatalog);
             await initialInstanceRefresh;
             catalog = refreshedCatalog;
-            RebuildCustomModLinksOptions();
-            ModManagement.RebuildStatusOptions();
-            RebuildMarketCatalog();
-            PopulateSpeedrunTemplates();
-            PopulateDownloadBuilds();
+            if (catalogChanged || metadataChanged)
+            {
+                RebuildCustomModLinksOptions();
+                ModManagement.RebuildStatusOptions();
+                RebuildMarketCatalog();
+                PopulateSpeedrunTemplates();
+                PopulateDownloadBuilds();
+            }
             if (catalogChanged && Directory.Exists(VersionRoot))
             {
                 await RefreshInstancesAsync(showBusy: false);
@@ -1646,7 +1731,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     private async Task LoadGameConfigAsync()
     {
         var selected = SelectedInstance;
-        if (selected is null || IsGameRunning)
+        if (selected is null || IsSelectedInstanceRunning)
         {
             GameConfig = null;
             return;
@@ -1662,7 +1747,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        var viewModel = new GameConfigViewModel(configPath);
+        var viewModel = new GameConfigViewModel(configPath, selected.Record.GameId,
+            GameDisplaySettingsStore.GetPath(GetInstanceStateRoot(selected.Id)));
         viewModel.Saved += OnGameConfigSaved;
         viewModel.OperationErrorChanged += exception =>
         {
@@ -1677,7 +1763,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             await viewModel.LoadAsync(lifetimeCancellation.Token);
             if (SelectedInstance?.Id != selected.Id
                 || CurrentManageTab != "Config"
-                || IsGameRunning)
+                || IsSelectedInstanceRunning)
             {
                 if (ReferenceEquals(GameConfig, viewModel))
                 {
@@ -1741,15 +1827,25 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         {
             return;
         }
-        SelectedMarketBuildOption = MarketBuildOptions.FirstOrDefault(option =>
-            string.Equals(option.Value, SelectedInstance.Record.BuildId, StringComparison.OrdinalIgnoreCase));
-        var loaderId = currentLoaderInspection.State is LoaderState.ModdingApi or LoaderState.BepInEx
-            ? currentLoaderInspection.PackageId
-            : null;
-        SelectedMarketLoaderOption = string.IsNullOrWhiteSpace(loaderId)
-            ? null
-            : MarketLoaderOptions.FirstOrDefault(option =>
-                string.Equals(option.Value, loaderId, StringComparison.OrdinalIgnoreCase));
+        var wasSuppressed = suppressMarketFilters;
+        suppressMarketFilters = true;
+        try
+        {
+            SelectedMarketBuildOption = MarketBuildOptions.FirstOrDefault(option =>
+                string.Equals(option.Value, SelectedInstance.Record.BuildId, StringComparison.OrdinalIgnoreCase));
+            var loaderId = currentLoaderInspection.State is LoaderState.ModdingApi or LoaderState.BepInEx
+                ? currentLoaderInspection.PackageId
+                : null;
+            SelectedMarketLoaderOption = string.IsNullOrWhiteSpace(loaderId)
+                ? null
+                : MarketLoaderOptions.FirstOrDefault(option =>
+                    string.Equals(option.Value, loaderId, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            suppressMarketFilters = wasSuppressed;
+        }
+        ApplyMarketFilters();
     }
 
     [RelayCommand]
@@ -2015,10 +2111,13 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                                 var loaderReceipt = await loaderManager.GetReceiptAsync(cancellationToken, state).ConfigureAwait(false);
                                 var loaderInspection = await LoaderStateDetector.InspectAsync(record.RootPath, loaderReceipt, cancellationToken).ConfigureAwait(false);
                                 var loaderState = loaderInspection.State;
+                                ModDiscoveryResult? modDiscovery = record.GameId == GameId.Silksong
+                                    ? null
+                                    : await CreateModManager(record).DiscoverAsync(loaderInspection.PackageId ?? loaderState.ToString(), cancellationToken).ConfigureAwait(false);
                                 var modCount = record.GameId == GameId.Silksong
                                     ? state!.Packages.Count(item => !item.IsLoader)
-                                    : (await CreateModManager(record).DiscoverAsync(loaderInspection.PackageId ?? loaderState.ToString(), cancellationToken).ConfigureAwait(false)).Mods.Count;
-                                scanInspections[record.RootPath] = new(loaderInspection, loaderReceipt, state);
+                                    : modDiscovery!.Mods.Count;
+                                scanInspections[record.RootPath] = new(loaderInspection, loaderReceipt, state, modDiscovery);
                                 return ((InstanceRecord Record, LoaderState LoaderState,
                                     InstalledPackageReceipt? LoaderReceipt, int ModCount)?)
                                     (record, loaderState, loaderReceipt, modCount);
@@ -2358,14 +2457,18 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 await isolation.InitializeBaselinesAsync([record.Id],
                     allowActiveSessionCompletion: !new SystemHollowKnightProcessProbe(game.ProcessName).IsRunning(), token);
                 var launchInfo = new ProcessStartInfo(executable) { WorkingDirectory = record.RootPath, UseShellExecute = false };
+                var displaySettings = await GameDisplaySettingsStore.LoadAsync(
+                    GameDisplaySettingsStore.GetPath(Path.Combine(storageRoot, "instances", record.Id)), record.GameId, token);
+                displaySettings.AddLaunchArguments(launchInfo, record.GameId);
                 launchInfo.Environment["SteamAppId"] = game.SteamAppId.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 launchInfo.Environment["SteamGameId"] = game.SteamAppId.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 var savePath = isolation.GetInstanceLocalLowPath(record.Id);
+                await GameDisplaySettingsStore.PrepareGameConfigAsync(displaySettings, record.RootPath, savePath, record.GameId, token);
                 var profileId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(savePath.ToUpperInvariant())));
                 process = startGameProcess is not null
                     ? startGameProcess(launchInfo) ?? throw new InvalidOperationException("The game process did not start.")
                     : await WindowsIsolatedGameLauncher.StartAsync(launchInfo, savePath,
-                        Path.Combine(paths.ApplicationDataRoot, "runtime-profiles", profileId), record.GameId, token);
+                        Path.Combine(paths.ApplicationDataRoot, "runtime-profiles", profileId), record.GameId, token, displaySettings);
             }, lifetimeCancellation.Token);
             registered = runningInstancePaths.Add(record.RootPath);
             NotifyRunningInstancesChanged();
@@ -2387,6 +2490,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             if (!lifetimeCancellation.IsCancellationRequested)
             {
                 NotifyRunningInstancesChanged();
+                DownloadCenter.DownloadQueue.NotifyGameExited();
+                catalogPackageQueueExecutor?.NotifyGameExited();
                 if (SelectedInstance?.Record == record) await ReloadSelectedInstanceDetailsAsync();
             }
         }
@@ -2395,6 +2500,11 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     private void NotifyRunningInstancesChanged()
     {
         IsGameRunning = runningInstancePaths.Count > 0;
+        if (CurrentManageTab == "Config")
+        {
+            if (IsSelectedInstanceRunning) GameConfig = null;
+            else _ = LoadGameConfigAsync();
+        }
         OnPropertyChanged(nameof(IsSelectedInstanceRunning));
         OnPropertyChanged(nameof(LaunchReadinessTitle));
         OnPropertyChanged(nameof(LaunchReadinessHint));
@@ -3306,7 +3416,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         {
             await instanceOperationCoordinator.RunAsync(
                 "transactions",
-                async _ =>
+                async cancellationToken =>
                 {
                     if (new SystemHollowKnightProcessProbe(SelectedGame.ProcessName).IsRunning())
                     {
@@ -3321,8 +3431,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                         ? UniqueInstanceName(string.Format(Loc["SpeedrunDefaultNameFormat"], SelectedSpeedrunTemplate.Name))
                         : SpeedrunEnvironmentName.Trim();
                     var clone = await Task.Run(() => InstanceCloneService.CloneAsync(
-                        source.RootPath, name, Guid.NewGuid().ToString("N"), lifetimeCancellation.Token,
-                        shareContent: true), lifetimeCancellation.Token);
+                        source.RootPath, name, Guid.NewGuid().ToString("N"), cancellationToken,
+                        shareContent: true), cancellationToken);
                     createdRoot = clone.RootPath;
                     if (SelectedSpeedrunTemplate.RequiredAssetIds.Count > 0)
                     {
@@ -3353,14 +3463,15 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                         GetSharedLocalLowPath(),
                         paths.GetVersionDataRoot(VersionRoot, SelectedGameId));
                     createdRuntimePatchesConfigurationPath = GetRuntimePatchesConfigurationPath(clone);
-                    await isolation.InitializeBaselinesAsync([clone.Id]);
+                    await isolation.InitializeBaselinesAsync([clone.Id], cancellationToken: cancellationToken);
                     await RuntimePatchesConfiguration.WriteAsync(
                         createdRuntimePatchesConfigurationPath,
                         RuntimePatchesPolicy.Normalize(
                             SelectedSpeedrunTemplate.BuildId,
                             RuntimePatchesSaveStatesMode,
-                            new RuntimePatchesConfiguration()));
-                    await InstanceSidecar.SaveAsync(clone);
+                            new RuntimePatchesConfiguration()),
+                        cancellationToken);
+                    await InstanceSidecar.SaveAsync(clone, cancellationToken);
                     createdInstance = clone;
                     createdRoot = null;
                 },
@@ -3616,7 +3727,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         {
             await instanceOperationCoordinator.RunAsync(
                 selected.Id,
-                async _ =>
+                async cancellationToken =>
                 {
                     await EnsureTransactionsHealthyAsync();
                     if (new SystemHollowKnightProcessProbe(SelectedGame.ProcessName).IsRunning())
@@ -3644,13 +3755,14 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                                 MiniSaveStates = RuntimePatchesMiniSaveStates,
                                 FasterIntroSkip = RuntimePatchesFasterIntroSkip,
                                 TextMasher = RuntimePatchesTextMasher
-                            }));
+                            }),
+                        cancellationToken);
                     await InstanceSidecar.SaveAsync(selected.Record with
                     {
                         SpeedrunTemplateId = SelectedSpeedrunTemplate.Id,
                         SpeedrunRulesRevision = SelectedSpeedrunTemplate.RulesRevision,
                         SpeedrunSaveStatesMode = RuntimePatchesSaveStatesMode
-                    });
+                    }, cancellationToken);
                 },
                 lifetimeCancellation.Token);
             SetSpeedrunReminder("SpeedrunNeedsVerification", visible: false);
@@ -3887,7 +3999,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         if (value)
         {
-            GameConfig = null;
+            if (IsSelectedInstanceRunning) GameConfig = null;
             SaveEditor = null;
         }
         else if (CurrentManageTab == "Config")
@@ -3923,25 +4035,31 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     private void ApplyMarketFilters()
     {
         if (suppressMarketFilters) return;
-        VisibleMarketMods.Clear();
-        VisibleMarketDisplayMods.Clear();
-        foreach (var item in MarketDisplayMods.Where(item =>
-            item.MatchesSearch(MarketSearchText)
-            && MatchesMarketCompatibility(item)
-            && (string.IsNullOrEmpty(SelectedMarketSourceOption?.Value)
-                || string.Equals(item.SourceName, SelectedMarketSourceOption.Value, StringComparison.OrdinalIgnoreCase))
-            && (string.IsNullOrEmpty(SelectedMarketTagOption?.Value)
-                || item.CanonicalTags.Contains(SelectedMarketTagOption.Value, StringComparer.OrdinalIgnoreCase))
-            && SelectedMarketActivityOption?.Value switch
-            {
-                MarketActivityFilter.RecentlyAdded => item.IsRecentlyAdded,
-                MarketActivityFilter.RecentlyUpdated => item.IsRecentlyUpdated,
-                _ => true
-            }))
+        var nextDisplay = new List<MarketModItemViewModel>(MarketDisplayMods.Count);
+        var nextMods = new List<ModManifest>(MarketDisplayMods.Count);
+        for (var i = 0; i < MarketDisplayMods.Count; i++)
         {
-            VisibleMarketDisplayMods.Add(item);
-            VisibleMarketMods.Add(item.Manifest);
+            var item = MarketDisplayMods[i];
+            if (!item.MatchesSearch(MarketSearchText)
+                || !MatchesMarketCompatibility(item)
+                || (!string.IsNullOrEmpty(SelectedMarketSourceOption?.Value)
+                    && !string.Equals(item.SourceName, SelectedMarketSourceOption.Value, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(SelectedMarketTagOption?.Value)
+                    && !item.CanonicalTags.Contains(SelectedMarketTagOption.Value, StringComparer.OrdinalIgnoreCase))
+                || !(SelectedMarketActivityOption?.Value switch
+                {
+                    MarketActivityFilter.RecentlyAdded => item.IsRecentlyAdded,
+                    MarketActivityFilter.RecentlyUpdated => item.IsRecentlyUpdated,
+                    _ => true
+                }))
+            {
+                continue;
+            }
+            nextDisplay.Add(item);
+            nextMods.Add(item.Manifest);
         }
+        VisibleMarketDisplayMods.ReplaceAll(nextDisplay);
+        VisibleMarketMods.ReplaceAll(nextMods);
     }
 
     private bool MatchesMarketCompatibility(MarketModItemViewModel item)
@@ -3957,7 +4075,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             && (string.IsNullOrEmpty(loaderId)
                 || item.CompatibleLoaderIds.Contains(loaderId, StringComparer.OrdinalIgnoreCase));
     }
-    private void RebuildMarketCatalog()
+    private void RebuildMarketCatalog() => RebuildMarketCatalogCore(applyFilters: true);
+
+    private void RebuildMarketCatalogCore(bool applyFilters)
     {
         var wasSuppressed = suppressMarketFilters;
         suppressMarketFilters = true;
@@ -3974,34 +4094,43 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             var selectedTag = SelectedMarketTagOption?.Value;
             var selectedActivity = SelectedMarketActivityOption?.Value ?? MarketActivityFilter.All;
             var chinese = Loc.Culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-            MarketMods.Clear();
-            MarketDisplayMods.Clear();
-            foreach (var mod in catalog.Mods.Where(item => item.GameId == SelectedGameId))
+            EnsureModMetadataIndexes();
+            var nextMods = new List<ModManifest>();
+            var projected = new List<MarketModItemViewModel>();
+            foreach (var mod in catalog.Mods)
             {
-                MarketMods.Add(mod);
-                MarketDisplayMods.Add(ProjectMarketMod(mod, chinese));
+                if (mod.GameId != SelectedGameId)
+                {
+                    continue;
+                }
+                nextMods.Add(mod);
+                projected.Add(ProjectMarketMod(mod, chinese));
             }
-            var ordered = MarketDisplayMods
-                .OrderBy(item => item.PrimaryName, StringComparer.Create(Loc.Culture, ignoreCase: true))
-                .ToArray();
-            MarketDisplayMods.Clear();
-            foreach (var item in ordered)
+            projected.Sort((left, right) =>
+                StringComparer.Create(Loc.Culture, ignoreCase: true).Compare(left.PrimaryName, right.PrimaryName));
+            MarketMods.ReplaceAll(nextMods);
+            MarketDisplayMods.ReplaceAll(projected);
+            var buildsById = new Dictionary<string, GameBuild>(catalog.Builds.Count, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < catalog.Builds.Count; i++)
             {
-                MarketDisplayMods.Add(item);
+                buildsById.TryAdd(catalog.Builds[i].Id, catalog.Builds[i]);
+            }
+            var loadersById = new Dictionary<string, LoaderManifest>(catalog.Loaders.Count, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < catalog.Loaders.Count; i++)
+            {
+                loadersById.TryAdd(catalog.Loaders[i].Id, catalog.Loaders[i]);
             }
             RebuildMarketOptions(
                 MarketBuildOptions,
                 MarketDisplayMods.SelectMany(mod => mod.SupportedBuildIds),
-                value => catalog.Builds.FirstOrDefault(build =>
-                    string.Equals(build.Id, value, StringComparison.OrdinalIgnoreCase))?.DisplayVersion ?? value,
+                value => buildsById.TryGetValue(value, out var build) ? build.DisplayVersion : value,
                 selectedBuild);
             RebuildMarketOptions(
                 MarketLoaderOptions,
                 MarketDisplayMods.SelectMany(mod => mod.CompatibleLoaderIds),
-                value => catalog.Loaders.FirstOrDefault(loader =>
-                    string.Equals(loader.Id, value, StringComparison.OrdinalIgnoreCase)) is { } loader
-                        ? $"{loader.Name} {loader.Version}"
-                        : value,
+                value => loadersById.TryGetValue(value, out var loader)
+                    ? $"{loader.Name} {loader.Version}"
+                    : value,
                 selectedLoader);
             RebuildMarketOptions(
                 MarketSourceOptions,
@@ -4013,7 +4142,6 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 DisplayMarketTag,
                 selectedTag);
             RebuildMarketActivityOptions(selectedActivity);
-            ApplyMarketFilters();
             selectedMarketModDisplay = selectedModId is null
                 ? null
                 : MarketDisplayMods.FirstOrDefault(item =>
@@ -4026,7 +4154,10 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             OnPropertyChanged(nameof(SelectedMarketModDisplay));
         }
         finally { suppressMarketFilters = wasSuppressed; }
-        ApplyMarketFilters();
+        if (applyFilters)
+        {
+            ApplyMarketFilters();
+        }
     }
 
     private void RebuildMarketOptions(
@@ -4035,15 +4166,15 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Func<string, string>? displayName = null,
         string? selectedValue = null)
     {
-        options.Clear();
-        options.Add(new(string.Empty, Loc["FilterAll"]));
+        var next = new List<SettingOption<string>> { new(string.Empty, Loc["FilterAll"]) };
         foreach (var value in values
             .Where(value => !string.IsNullOrWhiteSpace(value))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
         {
-            options.Add(new(value, displayName?.Invoke(value) ?? value));
+            next.Add(new(value, displayName?.Invoke(value) ?? value));
         }
+        options.ReplaceAll(next);
         var selected = options.FirstOrDefault(option =>
             string.Equals(option.Value, selectedValue, StringComparison.OrdinalIgnoreCase)) ?? options[0];
         if (ReferenceEquals(options, MarketBuildOptions)) SelectedMarketBuildOption = selected;
@@ -4054,27 +4185,61 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     private void RebuildMarketActivityOptions(MarketActivityFilter selected)
     {
-        MarketActivityOptions.Clear();
-        MarketActivityOptions.Add(new(MarketActivityFilter.All, Loc["ActivityAll"]));
-        MarketActivityOptions.Add(new(MarketActivityFilter.RecentlyAdded, Loc["RecentlyAdded"]));
-        MarketActivityOptions.Add(new(MarketActivityFilter.RecentlyUpdated, Loc["RecentlyUpdated"]));
+        MarketActivityOptions.ReplaceAll(
+        [
+            new(MarketActivityFilter.All, Loc["ActivityAll"]),
+            new(MarketActivityFilter.RecentlyAdded, Loc["RecentlyAdded"]),
+            new(MarketActivityFilter.RecentlyUpdated, Loc["RecentlyUpdated"])
+        ]);
         SelectedMarketActivityOption = MarketActivityOptions.First(option => option.Value == selected);
     }
 
-    internal MarketModItemViewModel ProjectMarketMod(ModManifest manifest, bool? chinese = null) =>
-        new(
+    private ModTranslationCatalog? indexedModTranslations;
+    private Dictionary<string, ModTranslationEntry> modTranslationsById = new(StringComparer.OrdinalIgnoreCase);
+    private ModActivityCatalog? indexedModActivity;
+    private Dictionary<string, ModActivityEntry> modActivityById = new(StringComparer.OrdinalIgnoreCase);
+
+    private void EnsureModMetadataIndexes()
+    {
+        if (!ReferenceEquals(indexedModTranslations, modTranslations))
+        {
+            var map = new Dictionary<string, ModTranslationEntry>(modTranslations.Mods.Count, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < modTranslations.Mods.Count; i++)
+            {
+                map.TryAdd(modTranslations.Mods[i].Id, modTranslations.Mods[i]);
+            }
+            modTranslationsById = map;
+            indexedModTranslations = modTranslations;
+        }
+        if (!ReferenceEquals(indexedModActivity, modActivityCatalog))
+        {
+            var map = new Dictionary<string, ModActivityEntry>(modActivityCatalog.Entries.Count, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < modActivityCatalog.Entries.Count; i++)
+            {
+                map.TryAdd(modActivityCatalog.Entries[i].Id, modActivityCatalog.Entries[i]);
+            }
+            modActivityById = map;
+            indexedModActivity = modActivityCatalog;
+        }
+    }
+
+    internal MarketModItemViewModel ProjectMarketMod(ModManifest manifest, bool? chinese = null)
+    {
+        EnsureModMetadataIndexes();
+        modTranslationsById.TryGetValue(manifest.Id, out var translation);
+        modActivityById.TryGetValue(manifest.Id, out var activity);
+        return new(
             manifest,
-            modTranslations.Mods.FirstOrDefault(translation =>
-                string.Equals(translation.Id, manifest.Id, StringComparison.OrdinalIgnoreCase)),
+            translation,
             modTranslations.TagNames,
             chinese ?? Loc.Culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase),
-            modActivityCatalog.Entries.FirstOrDefault(entry =>
-                string.Equals(entry.Id, manifest.Id, StringComparison.OrdinalIgnoreCase)),
+            activity,
             modActivityCatalog.GeneratedAt.AddDays(-30))
         {
             IsSelected = selectedMarketMods.Contains(manifest.Id),
             SelectionChanged = selected => SetMarketModSelected(manifest.Id, selected)
         };
+    }
 
     internal MarketModItemViewModel? ProjectMarketMod(string id) =>
         catalog.Mods.FirstOrDefault(manifest =>
@@ -4099,6 +4264,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         // computed string property can be refreshed against the new language.
         var previousReadyText = Loc["StatusReady"];
         Loc.Apply(language);
+        cachedOnboardingTasks = null;
         OnPropertyChanged(nameof(SpeedrunLiveSplitName));
         NotifySpeedrunLabels();
         OnPropertyChanged(nameof(SelectedGameName));
@@ -4428,18 +4594,21 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private async Task RefreshLogsAsync()
     {
-        if (SelectedInstance is null)
+        if (SelectedInstance is not { } selected)
         {
             return;
         }
         try
         {
             var previousPath = SelectedLogFile?.Path;
-            InstanceLogs.Clear();
-            foreach (var log in InstanceLogService.Discover(SelectedInstance.RootPath, GetSharedLocalLowPath()))
+            var rootPath = selected.RootPath;
+            var localLowPath = GetSharedLocalLowPath();
+            var discovered = await Task.Run(() => InstanceLogService.Discover(rootPath, localLowPath));
+            if (SelectedInstance?.Id != selected.Id)
             {
-                InstanceLogs.Add(log);
+                return;
             }
+            InstanceLogs.ReplaceAll(discovered);
             SelectedLogFile = InstanceLogs.FirstOrDefault(log =>
                     string.Equals(log.Path, previousPath, StringComparison.OrdinalIgnoreCase))
                 ?? InstanceLogs.FirstOrDefault();
@@ -4603,7 +4772,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             var presetService = CreateModPresetService(record);
             var thunderstoreStore = record.GameId == GameId.Silksong ? GetThunderstorePackageStore() : null;
             // Async file APIs can complete synchronously on cached files; keep the entire inspection off the UI thread.
-            var (loaderState, loaderInspection, loaderReceipt, installed, discovery, modHealthReports,
+            var (loaderState, loaderInspection, loaderReceipt, installed, discovery, modHealthReports, installDates,
                 snapshots, presets, hasPresetRestorePoint, logs, preflight, stateLoaded, thunderstoreState) = await Task.Run(async () =>
             {
                 var loaderManager = CreateLoaderManager(record);
@@ -4617,6 +4786,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 IReadOnlyList<InstalledModReceipt> installed = [];
                 ModDiscoveryResult discovery = new();
                 IReadOnlyList<ModHealthReport> modHealthReports = [];
+                Dictionary<string, string> installDates = new(StringComparer.OrdinalIgnoreCase);
                 IReadOnlyList<TransactionJournal> recoveries = [];
                 var effectiveBuildId = record.BuildId;
                 BuildFingerprint? gameFingerprint = null;
@@ -4676,29 +4846,59 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     var modManager = CreateModManager(record);
                     discovery = record.GameId == GameId.Silksong
                         ? ThunderstoreReceiptProjection.Mods(thunderstoreState!, record.RootPath)
-                        : await modManager.DiscoverAsync(loaderInspection.PackageId ?? loaderState.ToString(), cancellationToken);
+                        : scanInspection?.ModDiscovery
+                            ?? await modManager.DiscoverAsync(loaderInspection.PackageId ?? loaderState.ToString(), cancellationToken);
                     installed = discovery.InstalledReceipts;
                     var healthService = new ModHealthService(record.RootPath);
-                    var reports = new List<ModHealthReport>(discovery.Mods.Count);
-                    foreach (var mod in discovery.Mods.Where(_ => record.GameId == GameId.HollowKnight))
+                    var installedById = new Dictionary<string, InstalledModReceipt>(installed.Count, StringComparer.OrdinalIgnoreCase);
+                    for (var i = 0; i < installed.Count; i++)
                     {
-                        var receipt = installed.FirstOrDefault(candidate =>
-                            string.Equals(candidate.Id, mod.Id, StringComparison.OrdinalIgnoreCase));
-                        reports.Add(receipt is null
-                            ? await healthService.AssessExternalAsync(mod, cancellationToken)
-                            : await healthService.AssessAsync(receipt, installed, cancellationToken));
+                        installedById.TryAdd(installed[i].Id, installed[i]);
+                    }
+                    foreach (var mod in discovery.Mods)
+                    {
+                        if (installedById.TryGetValue(mod.Id, out var receipt))
+                        {
+                            installDates[mod.Id] = InstalledModItemViewModel.FormatInstallDate(record.RootPath, receipt);
+                        }
+                    }
+                    var reports = new List<ModHealthReport>(discovery.Mods.Count);
+                    if (record.GameId == GameId.HollowKnight && discovery.Mods.Count > 0)
+                    {
+                        var hkReports = new ModHealthReport[discovery.Mods.Count];
+                        var parallelism = Math.Clamp(Environment.ProcessorCount, 2, 8);
+                        await Parallel.ForEachAsync(
+                            Enumerable.Range(0, discovery.Mods.Count),
+                            new ParallelOptions
+                            {
+                                MaxDegreeOfParallelism = parallelism,
+                                CancellationToken = cancellationToken
+                            },
+                            async (index, token) =>
+                            {
+                                var mod = discovery.Mods[index];
+                                hkReports[index] = installedById.TryGetValue(mod.Id, out var receipt)
+                                    ? await healthService.AssessAsync(receipt, installed, token)
+                                    : await healthService.AssessExternalAsync(mod, token);
+                            });
+                        reports.AddRange(hkReports);
                     }
                     if (record.GameId == GameId.Silksong)
                         reports.AddRange(await new ThunderstoreInstallService(record, thunderstoreStore!).AssessHealthAsync(thunderstoreState!, cancellationToken));
                     modHealthReports = reports;
                     stateLoaded = true;
                 }, cancellationToken);
-                var snapshots = await snapshotService.ListAsync(record.Id, cancellationToken);
-                var presets = await presetService.GetAllAsync(cancellationToken);
-                var hasPresetRestorePoint = await presetService.HasRestorePointAsync(cancellationToken);
+                var snapshotsTask = snapshotService.ListAsync(record.Id, cancellationToken);
+                var presetsTask = presetService.GetAllAsync(cancellationToken);
+                var hasPresetRestorePointTask = presetService.HasRestorePointAsync(cancellationToken);
+                var logsTask = Task.Run(() => InstanceLogService.Discover(record.RootPath,
+                    Path.Combine(versionDataRoot, "instances", record.Id, "local-low")), cancellationToken);
+                await Task.WhenAll(snapshotsTask, presetsTask, hasPresetRestorePointTask, logsTask);
+                var snapshots = await snapshotsTask;
+                var presets = await presetsTask;
+                var hasPresetRestorePoint = await hasPresetRestorePointTask;
+                var logs = await logsTask;
                 cancellationToken.ThrowIfCancellationRequested();
-                var logs = InstanceLogService.Discover(record.RootPath,
-                    Path.Combine(versionDataRoot, "instances", record.Id, "local-low"));
                 var isolation = new LocalLowIsolationService(
                     sharedLocalLowPath,
                     versionDataRoot);
@@ -4737,7 +4937,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     };
                 }
 
-                return (loaderState, loaderInspection, loaderReceipt, installed, discovery, modHealthReports,
+                return (loaderState, loaderInspection, loaderReceipt, installed, discovery, modHealthReports, installDates,
                     snapshots, presets, hasPresetRestorePoint, logs, preflight, stateLoaded, thunderstoreState);
             }, cancellationToken);
 
@@ -4775,23 +4975,15 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 && loaderInspection.Ownership == LoaderOwnership.External
                 || discovery.Mods.Any(mod => mod.Ownership == ModOwnership.External);
             ExternalModAdoptCount = discovery.Mods.Count(mod => mod.Ownership == ModOwnership.External);
-            ModManagement.LoadInstalledMods(discovery.Mods, installed, modHealthReports, record);
+            ModManagement.LoadInstalledMods(discovery.Mods, installed, modHealthReports, record, installDates);
             UpdateSelectedMarketInstallationState();
             var selectedSnapshotId = SelectedSnapshot?.Id ?? snapshotToRestore?.Id;
-            Snapshots.Clear();
-            foreach (var snapshot in snapshots)
-            {
-                Snapshots.Add(snapshot);
-            }
+            Snapshots.ReplaceAll(snapshots);
             SelectedSnapshot = Snapshots.FirstOrDefault(snapshot => snapshot.Id == selectedSnapshotId);
             lock (presetCollectionGate)
             {
                 var selectedPresetId = SelectedPreset?.Id;
-                ModPresets.Clear();
-                foreach (var preset in presets)
-                {
-                    ModPresets.Add(preset);
-                }
+                ModPresets.ReplaceAll(presets);
                 SelectedPreset = selectedPresetId is null
                     ? ModPresets.FirstOrDefault()
                     : ModPresets.FirstOrDefault(preset => preset.Id == selectedPresetId)
@@ -4799,11 +4991,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 RefreshModPackWorkspace();
             }
             HasPresetRestorePoint = hasPresetRestorePoint;
-            InstanceLogs.Clear();
-            foreach (var log in logs)
-            {
-                InstanceLogs.Add(log);
-            }
+            InstanceLogs.ReplaceAll(logs);
             SelectedLogFile = InstanceLogs.FirstOrDefault();
             LaunchPreflight = preflight;
             if (thunderstore is not null && thunderstoreState is not null)
@@ -5625,7 +5813,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             : new HttpClient(new NetworkPolicyHandler(cachePolicy, new HttpClientHandler()));
         var metadataClient = cacheClient ?? metadataHttpClient;
         var directClient = cacheClient ?? directMetadataHttpClient;
-        var result = await Task.Run(() => CatalogProvider.LoadAsync(
+        var baseCatalogTask = Task.Run(() => CatalogProvider.LoadAsync(
             new Uri("https://raw.githubusercontent.com/wzxnb2333/Crystalfly/main/catalog/catalog.v1.json"),
             Path.Combine(paths.ApplicationDataRoot, "catalog", "catalog.v1.json"),
             metadataClient,
@@ -5633,46 +5821,73 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         officialCatalogResult = null;
         customModLinksResult = null;
         customModLinksError = null;
+        Task<(CustomModLinksLoadResult? Result, string? Error)>? customModLinksTask = null;
+        Task<OfficialCatalogLoadResult>? officialCatalogTask = null;
         if (settings.CustomModLinks is { } customModLinks)
         {
-            try
+            customModLinksTask = Task.Run(async () =>
             {
-                customModLinksResult = await Task.Run(() => CustomModLinksSource.LoadAsync(
-                    customModLinks,
-                    directClient,
-                    Path.Combine(paths.ApplicationDataRoot, "catalog", "custom-modlinks.json"),
-                    cancellationToken), cancellationToken);
+                try
+                {
+                    var loaded = await CustomModLinksSource.LoadAsync(
+                        customModLinks,
+                        directClient,
+                        Path.Combine(paths.ApplicationDataRoot, "catalog", "custom-modlinks.json"),
+                        cancellationToken);
+                    return ((CustomModLinksLoadResult?)loaded, (string?)null);
+                }
+                catch (Exception exception) when (exception is HttpRequestException
+                    or IOException
+                    or InvalidDataException
+                    or UnauthorizedAccessException
+                    or ArgumentException)
+                {
+                    return ((CustomModLinksLoadResult?)null, (string?)Loc.ErrorMessageFor(exception));
+                }
+            }, cancellationToken);
+        }
+        else
+        {
+            officialCatalogTask = Task.Run(() => OfficialCatalogSource.LoadAsync(
+                metadataClient,
+                Path.Combine(paths.ApplicationDataRoot, "catalog", "hk-modlinks.v77.json"),
+                cancellationToken), cancellationToken);
+        }
+        var translationTask = Task.Run(() => ModTranslationSource.LoadAsync(
+            metadataClient,
+            Path.Combine(paths.ApplicationDataRoot, "catalog", "mod-translations.zh-CN.v1.json"),
+            cancellationToken), cancellationToken);
+        var activityTask = Task.Run(() => ModActivitySource.LoadAsync(
+            metadataClient,
+            Path.Combine(paths.ApplicationDataRoot, "catalog", "mod-activity.v1.json"),
+            cancellationToken), cancellationToken);
+
+        await Task.WhenAll(
+            baseCatalogTask,
+            (Task?)customModLinksTask ?? officialCatalogTask!,
+            translationTask,
+            activityTask);
+
+        var result = await baseCatalogTask;
+        if (customModLinksTask is not null)
+        {
+            (customModLinksResult, customModLinksError) = await customModLinksTask;
+            if (customModLinksResult is not null)
+            {
                 result = CatalogMerger.Merge(result, null, null, [customModLinksResult.Catalog]);
-            }
-            catch (Exception exception) when (exception is HttpRequestException
-                or IOException
-                or InvalidDataException
-                or UnauthorizedAccessException
-                or ArgumentException)
-            {
-                customModLinksError = Loc.ErrorMessageFor(exception);
             }
         }
         else
         {
-            officialCatalogResult = await Task.Run(() => OfficialCatalogSource.LoadAsync(
-                metadataClient,
-                Path.Combine(paths.ApplicationDataRoot, "catalog", "hk-modlinks.v77.json"),
-                cancellationToken), cancellationToken);
+            officialCatalogResult = await officialCatalogTask!;
             if (officialCatalogResult.Status != OfficialCatalogLoadStatus.Failed)
             {
                 result = CatalogMerger.Merge(result, null, null, [officialCatalogResult.Catalog]);
             }
         }
-        modTranslationResult = await Task.Run(() => ModTranslationSource.LoadAsync(
-            metadataClient,
-            Path.Combine(paths.ApplicationDataRoot, "catalog", "mod-translations.zh-CN.v1.json"),
-            cancellationToken), cancellationToken);
+        modTranslationResult = await translationTask;
         modTranslations = modTranslationResult.Catalog;
-        modActivityResult = await Task.Run(() => ModActivitySource.LoadAsync(
-            metadataClient,
-            Path.Combine(paths.ApplicationDataRoot, "catalog", "mod-activity.v1.json"),
-            cancellationToken), cancellationToken);
+        modActivityResult = await activityTask;
         modActivityCatalog = modActivityResult.Catalog;
         ApplicationLog.Write(
             Path.Combine(paths.ApplicationDataRoot, "logs", "crystalfly.log"),
@@ -5692,24 +5907,22 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         OnPropertyChanged(nameof(OfficialModCatalogSummary));
         OnPropertyChanged(nameof(OfficialModCatalogError));
 
-        var customCatalogs = new List<GameCatalog>();
+        var customCatalogs = new List<GameCatalog>(settings.CustomCatalogs.Count);
         var customCatalogErrors = new List<string>();
-        foreach (var definition in settings.CustomCatalogs)
+        var customCatalogTasks = settings.CustomCatalogs.Select(definition => Task.Run(async () =>
         {
             try
             {
-                var customResult = await Task.Run(() => CustomCatalogSource.LoadWithCacheAsync(
+                var customResult = await CustomCatalogSource.LoadWithCacheAsync(
                     definition.Namespace,
                     new Uri(definition.Url),
                     GetCustomCatalogCachePath(definition),
                     directClient,
-                    cancellationToken), cancellationToken);
-                customCatalogs.Add(customResult.Catalog);
-                if (customResult.Status == CustomCatalogLoadStatus.Cached)
-                {
-                    customCatalogErrors.Add(
-                        $"{definition.Namespace}: cached catalog used ({customResult.Reason})");
-                }
+                    cancellationToken);
+                var warning = customResult.Status == CustomCatalogLoadStatus.Cached
+                    ? $"{definition.Namespace}: cached catalog used ({customResult.Reason})"
+                    : null;
+                return ((GameCatalog?)customResult.Catalog, warning);
             }
             catch (Exception exception) when (exception is HttpRequestException
                 or InvalidDataException
@@ -5718,7 +5931,19 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 or ArgumentException
                 || exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
-                customCatalogErrors.Add($"{definition.Namespace}: {Loc.ErrorMessageFor(exception)}");
+                return ((GameCatalog?)null, (string?)$"{definition.Namespace}: {Loc.ErrorMessageFor(exception)}");
+            }
+        }, cancellationToken)).ToArray();
+        var customCatalogResults = await Task.WhenAll(customCatalogTasks);
+        foreach (var (loadedCatalog, error) in customCatalogResults)
+        {
+            if (loadedCatalog is not null)
+            {
+                customCatalogs.Add(loadedCatalog);
+            }
+            if (error is not null)
+            {
+                customCatalogErrors.Add(error);
             }
         }
         var customMerge = CatalogProvider.MergeCustomCatalogs(result, customCatalogs);
@@ -5881,6 +6106,19 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         {
             try
             {
+                static async Task AwaitBestEffortShutdownTaskAsync(Task task, CancellationToken shutdownToken)
+                {
+                    try
+                    {
+                        await task;
+                    }
+                    catch (Exception) when (shutdownToken.IsCancellationRequested)
+                    {
+                        // Shutdown has begun; a background refresh that faulted
+                        // or was cancelled must not abort disposal.
+                    }
+                }
+
                 await Task.WhenAll(
                     initializationTask ?? Task.CompletedTask,
                     LaunchGameCommand.ExecutionTask ?? Task.CompletedTask,
@@ -5897,20 +6135,12 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     pendingDetailsLoad,
                     gameSwitchRefreshTask,
                     externalContentAdoptionTask,
-                    pendingContentLoad);
-                try
-                {
-                    await Task.WhenAll(
-                        pendingSpeedrunLeaderboardLoad,
-                        pendingSpeedrunActivityRefreshLoop);
-                }
-                catch (Exception) when (lifetimeCancellation.IsCancellationRequested)
-                {
-                    // Shutdown has begun; a background speedrun refresh that faulted
-                    // (or was cancelled) must not abort disposal.
-                }
-                await catalogRefreshTask;
-                await steamReconnectTask;
+                    pendingContentLoad,
+                    AwaitBestEffortShutdownTaskAsync(pendingSpeedrunLeaderboardLoad, lifetimeCancellation.Token),
+                    AwaitBestEffortShutdownTaskAsync(pendingSpeedrunActivityRefreshLoop, lifetimeCancellation.Token),
+                    AwaitBestEffortShutdownTaskAsync(updateCleanupTask, lifetimeCancellation.Token),
+                    catalogRefreshTask,
+                    steamReconnectTask);
             }
             catch (OperationCanceledException) when (lifetimeCancellation.IsCancellationRequested)
             {

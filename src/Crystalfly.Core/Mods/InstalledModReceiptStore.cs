@@ -14,29 +14,33 @@ internal static class InstalledModReceiptStore
         {
             return [];
         }
-        var receipts = new List<(string Path, InstalledModReceipt Receipt, bool Migrated)>();
         var receiptPaths = Directory.EnumerateFiles(receiptsRoot, "*.json", SearchOption.TopDirectoryOnly)
             .Concat(Directory.EnumerateFiles(receiptsRoot, "*.json.bak", SearchOption.TopDirectoryOnly)
                 .Select(path => path[..^4]))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase);
-        foreach (var path in receiptPaths)
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var receipts = new (string Path, InstalledModReceipt Receipt, bool Migrated)[receiptPaths.Length];
+        if (receiptPaths.Length <= 2)
         {
-            var receipt = await AtomicJsonStore.ReadAsync<InstalledModReceipt>(path, cancellationToken);
-            if (receipt.SchemaVersion > InstalledModReceipt.CurrentSchemaVersion)
+            for (var i = 0; i < receiptPaths.Length; i++)
             {
-                throw new InvalidDataException(
-                    $"Mod receipt '{receipt.Id}' uses unsupported schema version {receipt.SchemaVersion}.");
+                receipts[i] = await ReadSingleReceiptAsync(receiptPaths[i], cancellationToken);
             }
-            if (receipt.SchemaVersion < InstalledModReceipt.CurrentSchemaVersion)
-            {
-                receipt = Migrate(receipt);
-                receipts.Add((path, receipt, true));
-            }
-            else
-            {
-                receipts.Add((path, receipt, false));
-            }
+        }
+        else
+        {
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, receiptPaths.Length),
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+                    CancellationToken = cancellationToken
+                },
+                async (index, token) =>
+                {
+                    receipts[index] = await ReadSingleReceiptAsync(receiptPaths[index], token);
+                });
         }
         // Older relinks removed the old primary but left its backup behind.
         // Retain the bytes outside the receipt namespace when a current primary
@@ -62,6 +66,23 @@ internal static class InstalledModReceiptStore
         return validated.OrderBy(receipt => receipt.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    private static async Task<(string Path, InstalledModReceipt Receipt, bool Migrated)> ReadSingleReceiptAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        var receipt = await AtomicJsonStore.ReadAsync<InstalledModReceipt>(path, cancellationToken);
+        if (receipt.SchemaVersion > InstalledModReceipt.CurrentSchemaVersion)
+        {
+            throw new InvalidDataException(
+                $"Mod receipt '{receipt.Id}' uses unsupported schema version {receipt.SchemaVersion}.");
+        }
+        if (receipt.SchemaVersion < InstalledModReceipt.CurrentSchemaVersion)
+        {
+            return (path, Migrate(receipt), true);
+        }
+        return (path, receipt, false);
+    }
+
     private static bool RepresentsRelinkedFiles(InstalledModReceipt backup, InstalledModReceipt current) =>
         backup.Ownership == ModOwnership.LocalTakenOver
         && current.Ownership == ModOwnership.LocalTakenOver
@@ -81,6 +102,7 @@ internal static class InstalledModReceiptStore
         ArgumentException.ThrowIfNullOrWhiteSpace(instanceRoot);
         ArgumentNullException.ThrowIfNull(receipts);
         var pathPolicy = new ModPathPolicy(instanceRoot);
+        var verifiedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ownedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var receipt in receipts)
@@ -104,7 +126,7 @@ internal static class InstalledModReceiptStore
                 throw new InvalidDataException($"Mod receipt '{receipt.Id}' has invalid ownership metadata.");
             }
             var installRoot = pathPolicy.ResolveRecognized(receipt.InstallRoot);
-            pathPolicy.EnsureNoReparsePoints(installRoot.FullPath);
+            pathPolicy.EnsureNoReparsePoints(installRoot.FullPath, verifiedDirectories);
             if (receipt.Files is null || receipt.EntryFiles is null || receipt.Dependencies is null)
             {
                 throw new InvalidDataException($"Mod receipt '{receipt.Id}' contains a null collection.");
@@ -118,7 +140,7 @@ internal static class InstalledModReceiptStore
                     throw new InvalidDataException($"Mod receipt '{receipt.Id}' contains a null file entry.");
                 }
                 var resolved = pathPolicy.ResolveUnderOwnedRoot(file.RelativePath, installRoot);
-                pathPolicy.EnsureNoReparsePoints(resolved.FullPath);
+                pathPolicy.EnsureNoReparsePoints(resolved.FullPath, verifiedDirectories);
                 if (!filePaths.Add(resolved.RelativePath))
                 {
                     throw new InvalidDataException(
@@ -160,16 +182,16 @@ internal static class InstalledModReceiptStore
 
     private static void ValidateSha256(string? value, string description)
     {
-        try
+        if (value is null || value.Length != 64)
         {
-            if (value?.Length != 64 || Convert.FromHexString(value).Length != 32)
-            {
-                throw new FormatException();
-            }
+            throw new InvalidDataException($"{description} SHA-256 is invalid.");
         }
-        catch (Exception exception) when (exception is FormatException or ArgumentNullException)
+        for (var i = 0; i < value.Length; i++)
         {
-            throw new InvalidDataException($"{description} SHA-256 is invalid.", exception);
+            if (!char.IsAsciiHexDigit(value[i]))
+            {
+                throw new InvalidDataException($"{description} SHA-256 is invalid.");
+            }
         }
     }
 

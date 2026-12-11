@@ -110,7 +110,7 @@ public partial class MainViewModel
             RestoreInstanceProjection();
             NotifyGameContextChanged();
             PopulateDownloadBuilds();
-            RebuildMarketCatalog();
+            RebuildMarketCatalogCore(applyFilters: false);
             PopulateSpeedrunTemplates();
             RestoreGameFilters();
             await QueueSettingsSave();
@@ -162,7 +162,10 @@ public partial class MainViewModel
             gameUiStateReady = true;
         }
         finally { suppressMarketFilters = wasSuppressed; }
-        ApplyMarketFilters();
+        if (MarketDisplayMods.Count > 0 || VisibleMarketDisplayMods.Count > 0)
+        {
+            ApplyMarketFilters();
+        }
     }
 
     private IReadOnlyDictionary<string, string>? GetGameRepairHashes(GameId gameId, string buildId)

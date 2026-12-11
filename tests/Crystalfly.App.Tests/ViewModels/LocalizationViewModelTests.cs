@@ -29,7 +29,7 @@ public sealed class LocalizationViewModelTests
     }
 
     private static IReadOnlyList<string> Placeholders(string value) =>
-        Regex.Matches(value, @"\\{\\d+(?:[^}]*)\\}")
+        Regex.Matches(value, @"\{\d+(?:[^}]*)\}")
             .Select(match => match.Value)
             .OrderBy(value => value)
             .ToArray();

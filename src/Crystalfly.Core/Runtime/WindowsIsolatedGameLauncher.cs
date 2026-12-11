@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Configuration;
 
 namespace Crystalfly.Core.Runtime;
 
@@ -12,7 +13,8 @@ namespace Crystalfly.Core.Runtime;
 public static class WindowsIsolatedGameLauncher
 {
     public static async Task<Process> StartAsync(ProcessStartInfo startInfo, string savePath,
-        string profilePath, GameId gameId, CancellationToken cancellationToken = default)
+        string profilePath, GameId gameId, CancellationToken cancellationToken = default,
+        GameDisplaySettings? displaySettings = null)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             throw new PlatformNotSupportedException("Isolated game launch requires 64-bit Windows.");
@@ -29,11 +31,30 @@ public static class WindowsIsolatedGameLauncher
         startInfo.Environment["LOCALAPPDATA"] = Path.Combine(profile, "AppData", "Local");
         startInfo.Environment["APPDATA"] = Path.Combine(profile, "AppData", "Roaming");
         // The debug API is thread-affine. Detach after patching; no debugger remains during play.
-        return await Task.Factory.StartNew(() => StartCore(startInfo, profile, gate.SafeWaitHandle.DangerousGetHandle()), cancellationToken,
+        return await Task.Factory.StartNew(() => StartCore(startInfo, profile, gate.SafeWaitHandle.DangerousGetHandle(), gameId, displaySettings), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
     }
 
-    private static Process StartCore(ProcessStartInfo info, string profile, nint lease)
+    private static Process StartCore(ProcessStartInfo info, string profile, nint lease, GameId gameId, GameDisplaySettings? displaySettings)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        using var displayGate = displaySettings?.Enabled == true ? new Mutex(false, @"Global\Crystalfly.Display." + gameId) : null;
+        var ownsDisplayGate = false;
+        try
+        {
+            if (displayGate is not null)
+            {
+                try { ownsDisplayGate = displayGate.WaitOne(TimeSpan.FromSeconds(30)); }
+                catch (AbandonedMutexException) { ownsDisplayGate = true; }
+                if (!ownsDisplayGate) throw new TimeoutException("Another game is still reading its display settings.");
+                WindowsGameDisplayPreferences.Apply(displaySettings!, gameId);
+            }
+            return StartIsolatedCore(info, profile, lease, displayGate is not null);
+        }
+        finally { if (ownsDisplayGate) displayGate!.ReleaseMutex(); }
+    }
+
+    private static Process StartIsolatedCore(ProcessStartInfo info, string profile, nint lease, bool waitForDisplaySettings)
     {
         using var inherited = new InheritedLease(lease);
         var startup = new StartupInfoEx
@@ -73,6 +94,12 @@ public static class WindowsIsolatedGameLauncher
                         if (!ContinueDebugEvent(debug.ProcessId, debug.ThreadId, status)) ThrowLastError();
                         if (!DebugActiveProcessStop(created.ProcessId)) ThrowLastError();
                         detached = true;
+                        if (waitForDisplaySettings)
+                        {
+                            try { process.WaitForInputIdle(15000); }
+                            catch (InvalidOperationException) { }
+                            catch (Win32Exception) { }
+                        }
                         return process;
                     }
                     status = 0x80010001;

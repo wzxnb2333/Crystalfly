@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Crystalfly.Steam.Downloads;
 
@@ -92,6 +93,48 @@ public sealed class SteamDepotDownloadService(
                 .SelectMany((file, fileIndex) => chunksByFile[fileIndex]
                     .Select(chunk => (file, fileIndex, chunk)))
                 .ToArray();
+            var pooledContent = content as IPooledSteamContentDeliveryClient;
+            var handles = new SafeFileHandle?[files.Count];
+            var handleLocks = new object[files.Count];
+            var remainingChunks = new int[files.Count];
+            for (int index = 0; index < files.Count; index++)
+            {
+                handleLocks[index] = new object();
+                remainingChunks[index] = chunksByFile[index].Length;
+            }
+
+            SafeFileHandle GetFileHandle(int fileIndex)
+            {
+                SafeFileHandle? handle = Volatile.Read(ref handles[fileIndex]);
+                if (handle is not null)
+                    return handle;
+                lock (handleLocks[fileIndex])
+                {
+                    handle = handles[fileIndex];
+                    if (handle is null)
+                    {
+                        handle = File.OpenHandle(
+                            partials[fileIndex],
+                            FileMode.Open,
+                            FileAccess.Write,
+                            FileShare.ReadWrite,
+                            FileOptions.Asynchronous | FileOptions.RandomAccess);
+                        Volatile.Write(ref handles[fileIndex], handle);
+                    }
+                    return handle;
+                }
+            }
+
+            void ReleaseFileHandle(int fileIndex)
+            {
+                SafeFileHandle? handle;
+                lock (handleLocks[fileIndex])
+                {
+                    handle = Interlocked.Exchange(ref handles[fileIndex], null);
+                }
+                handle?.Dispose();
+            }
+
             using var failureCancellation = new CancellationTokenSource();
             using var parallelCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken,
@@ -99,56 +142,71 @@ public sealed class SteamDepotDownloadService(
             Exception? chunkFailure = null;
             try
             {
-                await Parallel.ForEachAsync(
-                    work,
-                    new ParallelOptions
-                    {
-                        MaxDegreeOfParallelism = MaxConcurrentChunks,
-                        CancellationToken = parallelCancellation.Token
-                    },
-                    async (item, _) =>
-                    {
-                        parallelCancellation.Token.ThrowIfCancellationRequested();
-                        try
+                try
+                {
+                    await Parallel.ForEachAsync(
+                        work,
+                        new ParallelOptions
                         {
-                            SteamChunkCacheResult cacheResult = chunkCache is null
-                                ? new SteamChunkCacheResult(
-                                    await content.DownloadChunkAsync(item.chunk, CancellationToken.None),
-                                    FromCache: false)
-                                : await chunkCache.GetOrDownloadAsync(
-                                    item.chunk,
-                                    _ => content.DownloadChunkAsync(item.chunk, CancellationToken.None),
-                                    parallelCancellation.Token);
-                            ReadOnlyMemory<byte> bytes = cacheResult.Bytes;
-                            if (bytes.Length != item.chunk.UncompressedLength)
+                            MaxDegreeOfParallelism = MaxConcurrentChunks,
+                            CancellationToken = parallelCancellation.Token
+                        },
+                        async (item, _) =>
+                        {
+                            parallelCancellation.Token.ThrowIfCancellationRequested();
+                            try
                             {
-                                throw new InvalidDataException(
-                                    $"Invalid chunk data for {item.file.RelativePath}.");
-                            }
+                                using SteamChunkCacheResult cacheResult = chunkCache is null
+                                    ? new SteamChunkCacheResult(
+                                        pooledContent is not null
+                                            ? await pooledContent.DownloadChunkPooledAsync(item.chunk, CancellationToken.None)
+                                            : PooledChunkBuffer.FromMemory(
+                                                await content.DownloadChunkAsync(item.chunk, CancellationToken.None)),
+                                        fromCache: false)
+                                    : await chunkCache.GetOrDownloadPooledAsync(
+                                        item.chunk,
+                                        pooledContent is not null
+                                            ? _ => pooledContent.DownloadChunkPooledAsync(item.chunk, CancellationToken.None)
+                                            : async _ => PooledChunkBuffer.FromMemory(
+                                                await content.DownloadChunkAsync(item.chunk, CancellationToken.None)),
+                                        parallelCancellation.Token);
+                                ReadOnlyMemory<byte> bytes = cacheResult.Bytes;
+                                if (bytes.Length != item.chunk.UncompressedLength)
+                                {
+                                    throw new InvalidDataException(
+                                        $"Invalid chunk data for {item.file.RelativePath}.");
+                                }
 
-                            using var output = File.OpenHandle(
-                                partials[item.fileIndex],
-                                FileMode.Open,
-                                FileAccess.Write,
-                                FileShare.ReadWrite,
-                                FileOptions.Asynchronous | FileOptions.RandomAccess);
-                            await RandomAccess.WriteAsync(
-                                output,
-                                bytes,
-                                item.chunk.Offset,
-                                CancellationToken.None);
-                            aggregator.CompleteChunk(
-                                bytes.Length,
-                                item.file.RelativePath,
-                                includeInSpeed: !cacheResult.FromCache);
-                        }
-                        catch (Exception exception)
-                        {
-                            if (Interlocked.CompareExchange(ref chunkFailure, exception, null) is null)
-                                failureCancellation.Cancel();
-                            throw;
-                        }
-                    });
+                                SafeFileHandle output = GetFileHandle(item.fileIndex);
+                                await RandomAccess.WriteAsync(
+                                    output,
+                                    bytes,
+                                    item.chunk.Offset,
+                                    CancellationToken.None);
+                                if (Interlocked.Decrement(ref remainingChunks[item.fileIndex]) == 0)
+                                {
+                                    ReleaseFileHandle(item.fileIndex);
+                                }
+                                aggregator.CompleteChunk(
+                                    bytes.Length,
+                                    item.file.RelativePath,
+                                    includeInSpeed: !cacheResult.FromCache);
+                            }
+                            catch (Exception exception)
+                            {
+                                if (Interlocked.CompareExchange(ref chunkFailure, exception, null) is null)
+                                    failureCancellation.Cancel();
+                                throw;
+                            }
+                        });
+                }
+                finally
+                {
+                    for (int index = 0; index < handles.Length; index++)
+                    {
+                        ReleaseFileHandle(index);
+                    }
+                }
             }
             catch when (Volatile.Read(ref chunkFailure) is not null)
             {
@@ -156,21 +214,32 @@ public sealed class SteamDepotDownloadService(
                 throw;
             }
 
+            if (files.Count <= 1)
+            {
+                for (int index = 0; index < files.Count; index++)
+                {
+                    await FlushAndVerifyPartialAsync(partials[index], files[index].Sha1, cancellationToken);
+                }
+            }
+            else
+            {
+                await Parallel.ForEachAsync(
+                    Enumerable.Range(0, files.Count),
+                    new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+                        CancellationToken = cancellationToken
+                    },
+                    async (index, token) =>
+                    {
+                        await FlushAndVerifyPartialAsync(partials[index], files[index].Sha1, token);
+                    });
+            }
+
             var completedFiles = new List<string>(files.Count);
             for (int index = 0; index < files.Count; index++)
             {
-                await using (var output = new FileStream(
-                    partials[index],
-                    FileMode.Open,
-                    FileAccess.Write,
-                    FileShare.None,
-                    131072,
-                    FileOptions.Asynchronous | FileOptions.RandomAccess))
-                {
-                    await output.FlushAsync(CancellationToken.None);
-                    output.Flush(flushToDisk: true);
-                }
-                await VerifyFileAsync(partials[index], files[index].Sha1, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 File.Move(partials[index], targets[index], overwrite: true);
                 completedFiles.Add(files[index].RelativePath);
             }
@@ -242,31 +311,51 @@ public sealed class SteamDepotDownloadService(
                 pair => pair.Key.Replace('\\', '/'),
                 pair => pair.Value,
                 StringComparer.OrdinalIgnoreCase);
+        var needsRepair = new bool[manifestFiles.Count];
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, manifestFiles.Count),
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+                CancellationToken = cancellationToken
+            },
+            async (index, token) =>
+            {
+                var file = manifestFiles[index];
+                var target = DownloadPath.ResolveUnderRoot(source, file.RelativePath);
+                if (!File.Exists(target))
+                {
+                    needsRepair[index] = true;
+                    return;
+                }
+                if (!expectedHashes.TryGetValue(file.RelativePath.Replace('\\', '/'), out var expected))
+                {
+                    return;
+                }
+                await using var stream = new FileStream(
+                    target,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.Read,
+                    262144,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+                if (stream.Length != file.Size)
+                {
+                    needsRepair[index] = true;
+                    return;
+                }
+                var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
+                if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                {
+                    needsRepair[index] = true;
+                }
+            });
         var selected = new List<SteamDepotFile>();
-        foreach (var file in manifestFiles)
+        for (int index = 0; index < manifestFiles.Count; index++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var target = DownloadPath.ResolveUnderRoot(source, file.RelativePath);
-            if (!File.Exists(target))
+            if (needsRepair[index])
             {
-                selected.Add(file);
-                continue;
-            }
-            if (!expectedHashes.TryGetValue(file.RelativePath.Replace('\\', '/'), out var expected))
-            {
-                continue;
-            }
-            await using var stream = new FileStream(
-                target,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                81920,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
-            if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
-            {
-                selected.Add(file);
+                selected.Add(manifestFiles[index]);
             }
         }
         return selected;
@@ -295,9 +384,33 @@ public sealed class SteamDepotDownloadService(
         return chunks;
     }
 
+    private static async Task FlushAndVerifyPartialAsync(
+        string path,
+        string expectedSha1,
+        CancellationToken cancellationToken)
+    {
+        await using (var output = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Write,
+            FileShare.None,
+            4096,
+            FileOptions.Asynchronous))
+        {
+            output.Flush(flushToDisk: true);
+        }
+        await VerifyFileAsync(path, expectedSha1, cancellationToken);
+    }
+
     private static async Task VerifyFileAsync(string path, string expectedSha1, CancellationToken cancellationToken)
     {
-        await using FileStream input = File.OpenRead(path);
+        await using var input = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            262144,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
         byte[] actual = await SHA1.HashDataAsync(input, cancellationToken);
         byte[] expected;
         try

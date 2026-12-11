@@ -90,7 +90,7 @@ public sealed partial class DocumentationScreenshotTests
         Assert.Equal(3, vm.DependencyGraph.Graph.SelectedNodes.Count);
         Assert.Equal(2, vm.ModManagement.SelectedModCount);
         Assert.True(vm.ModManagement.IsInstalledModBulkBarVisible);
-        var bulkBar = fixture.Window.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("cfp-mod-bulk-bar"));
+        var bulkBar = fixture.Window.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("cfp-mod-bulk-bar") && border.IsEffectivelyVisible);
         Assert.Equal(Grid.GetRow(frame), Grid.GetRow(bulkBar));
         await Task.Delay(350);
         Render();

@@ -9,12 +9,12 @@
         <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
     </UserControl.KeyBindings>
     <Grid Margin="16" RowDefinitions="Auto,*,Auto" RowSpacing="12">
-        <TextBlock Classes="cfp-section-title" Text="{Binding Title}" />
+        <TextBlock Classes="cfp-section-title" Margin="0,0,32,0" Text="{Binding Title}" TextWrapping="Wrap" />
         <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Spacing="12">
+            <StackPanel Spacing="12" Margin="0,0,12,0">
                 <StackPanel Spacing="6">
                     <TextBlock Text="{Binding Loc[SpeedrunCommunityName]}" />
-                    <TextBox Text="{Binding Name, Mode=TwoWay}" MaxLength="120"
+                    <TextBox Classes="cfp-input" Text="{Binding Name, Mode=TwoWay}" MaxLength="120"
                              IsEnabled="{Binding CanEdit}" u:FocusHelper.DialogFocusHint="True"
                              AutomationProperties.Name="{Binding Loc[SpeedrunCommunityName]}">
                         <TextBox.KeyBindings>
@@ -24,7 +24,7 @@
                 </StackPanel>
                 <StackPanel Spacing="6">
                     <TextBlock Text="{Binding Loc[SpeedrunCommunityUrl]}" />
-                    <TextBox Text="{Binding Url, Mode=TwoWay}" MaxLength="2048"
+                    <TextBox Classes="cfp-input" Text="{Binding Url, Mode=TwoWay}" MaxLength="2048"
                              IsEnabled="{Binding CanEdit}"
                              AutomationProperties.Name="{Binding Loc[SpeedrunCommunityUrl]}">
                         <TextBox.KeyBindings>

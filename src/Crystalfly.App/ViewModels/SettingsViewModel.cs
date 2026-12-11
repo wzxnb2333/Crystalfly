@@ -4,6 +4,7 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Crystalfly.App.Appearance;
+using Crystalfly.App.Services;
 using Crystalfly.App.Theming;
 using Crystalfly.Core.Catalog;
 using Crystalfly.Core.Configuration;
@@ -31,6 +32,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private Task backgroundOpacitySaveQueue = Task.CompletedTask;
     private Task backgroundRefreshTask = Task.CompletedTask;
     private CancellationTokenSource? backgroundOpacitySaveDelay;
+    private readonly AsyncWakeSignal backgroundOpacityFlushSignal = new();
+    private bool backgroundOpacityFlushing;
     private CancellationTokenSource? backgroundRefreshCancellation;
     private long backgroundLoadGeneration;
     private bool suppressBackgroundOpacityChange;
@@ -326,6 +329,29 @@ public sealed partial class SettingsViewModel : ViewModelBase
         await LoadBackgroundAppearanceCoreAsync(cancellationToken);
     }
 
+    private BitmapFileKey? activeBackgroundKey;
+    private BitmapFileKey? previewBackgroundKey;
+
+    private readonly record struct BitmapFileKey(string FullPath, long Length, DateTime LastWriteTimeUtc);
+
+    private static BitmapFileKey? TryGetBackgroundFileKey(string? directory, BackgroundImageSettings? value)
+    {
+        if (directory is null || value is null || !BackgroundImageSettings.IsSafeFileName(value.FileName))
+        {
+            return null;
+        }
+        try
+        {
+            var path = Path.GetFullPath(Path.Combine(directory, value.FileName));
+            var info = new FileInfo(path);
+            return info.Exists ? new BitmapFileKey(path, info.Length, info.LastWriteTimeUtc) : null;
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     private async Task LoadBackgroundAppearanceCoreAsync(CancellationToken cancellationToken = default)
     {
         var generation = Interlocked.Increment(ref backgroundLoadGeneration);
@@ -350,28 +376,57 @@ public sealed partial class SettingsViewModel : ViewModelBase
         var instanceDirectory = selected is not null && !string.IsNullOrWhiteSpace(dependencies.GetVersionRoot())
             ? GetInstanceAppearanceDirectory(selected.Id)
             : null;
-        var instanceBitmap = TryLoadBackgroundBitmap(
-            instanceDirectory,
-            instanceAppearance.BackgroundImage);
-        var globalBitmap = TryLoadBackgroundBitmap(GlobalAppearanceDirectory, dependencies.GetSettings().BackgroundImage);
-        var validInstance = instanceBitmap is not null;
-        var activeBitmap = validInstance ? instanceBitmap : globalBitmap;
-        var activeSettings = validInstance ? instanceAppearance.BackgroundImage : dependencies.GetSettings().BackgroundImage;
+        var globalSettings = dependencies.GetSettings().BackgroundImage;
+        var currentActiveKey = activeBackgroundKey;
+        var currentActiveBitmap = ActiveBackgroundImage;
+
+        var (validInstance, resolvedKey, loadedBitmap, reusedActive) = await Task.Run(() =>
+        {
+            var instanceKey = TryGetBackgroundFileKey(instanceDirectory, instanceAppearance.BackgroundImage);
+            if (instanceKey is { } instKey)
+            {
+                if (currentActiveBitmap is not null && currentActiveKey == instKey)
+                {
+                    return (true, (BitmapFileKey?)instKey, (Bitmap?)null, true);
+                }
+                var bmp = TryLoadBitmapFromPath(instKey.FullPath);
+                if (bmp is not null)
+                {
+                    return (true, (BitmapFileKey?)instKey, bmp, false);
+                }
+            }
+
+            var globalKey = TryGetBackgroundFileKey(GlobalAppearanceDirectory, globalSettings);
+            if (globalKey is { } globKey)
+            {
+                if (currentActiveBitmap is not null && currentActiveKey == globKey)
+                {
+                    return (false, (BitmapFileKey?)globKey, (Bitmap?)null, true);
+                }
+                var bmp = TryLoadBitmapFromPath(globKey.FullPath);
+                if (bmp is not null)
+                {
+                    return (false, (BitmapFileKey?)globKey, bmp, false);
+                }
+            }
+            return (false, (BitmapFileKey?)null, (Bitmap?)null, false);
+        }, cancellationToken);
+
         if (generation != Interlocked.Read(ref backgroundLoadGeneration))
         {
-            instanceBitmap?.Dispose();
-            globalBitmap?.Dispose();
+            loadedBitmap?.Dispose();
             return;
         }
 
+        var activeSettings = validInstance ? instanceAppearance.BackgroundImage : globalSettings;
         selectedInstanceAppearance = instanceAppearance;
         persistedSelectedInstanceAppearance = instanceAppearance;
         persistedSelectedInstanceAppearanceId = selected?.Id;
         HasInstanceBackgroundOverride = validInstance;
-        ReplaceActiveBackgroundBitmap(activeBitmap);
-        if (validInstance)
+        if (!reusedActive)
         {
-            globalBitmap?.Dispose();
+            activeBackgroundKey = resolvedKey;
+            ReplaceActiveBackgroundBitmap(loadedBitmap);
         }
         ActiveBackgroundOpacity = ActiveBackgroundImage is null
             ? 0
@@ -386,13 +441,30 @@ public sealed partial class SettingsViewModel : ViewModelBase
         var directory = IsEditingInstanceBackground && dependencies.GetSelectedInstance() is { } instance
             ? GetInstanceAppearanceDirectory(instance.Id)
             : GlobalAppearanceDirectory;
-        var preview = TryLoadBackgroundBitmap(directory, settingsForScope);
-        if (preview is null && IsEditingInstanceBackground)
+        var key = TryGetBackgroundFileKey(directory, settingsForScope);
+        if (key is null && IsEditingInstanceBackground)
         {
             settingsForScope = dependencies.GetSettings().BackgroundImage;
-            preview = TryLoadBackgroundBitmap(GlobalAppearanceDirectory, settingsForScope);
+            key = TryGetBackgroundFileKey(GlobalAppearanceDirectory, settingsForScope);
         }
-        ReplaceBackgroundPreviewBitmap(preview);
+
+        if (key is null)
+        {
+            previewBackgroundKey = null;
+            ReplaceBackgroundPreviewBitmap(null);
+        }
+        else if (ActiveBackgroundImage is not null && activeBackgroundKey == key)
+        {
+            previewBackgroundKey = key;
+            ReplaceBackgroundPreviewBitmap(ActiveBackgroundImage);
+        }
+        else if (BackgroundPreviewImage is null || previewBackgroundKey != key)
+        {
+            var preview = TryLoadBitmapFromPath(key.Value.FullPath);
+            previewBackgroundKey = preview is not null ? key : null;
+            ReplaceBackgroundPreviewBitmap(preview);
+        }
+
         SetBackgroundOpacityWithoutSaving(settingsForScope?.OpacityPercent ?? 0);
         NotifyBackgroundState();
     }
@@ -406,15 +478,10 @@ public sealed partial class SettingsViewModel : ViewModelBase
         BackgroundImageSettings? value) =>
         value is not null && File.Exists(Path.Combine(directory, value.FileName)) ? value : null;
 
-    private static Bitmap? TryLoadBackgroundBitmap(string? directory, BackgroundImageSettings? value)
+    private static Bitmap? TryLoadBitmapFromPath(string path)
     {
-        if (directory is null || value is null || !BackgroundImageSettings.IsSafeFileName(value.FileName))
-        {
-            return null;
-        }
         try
         {
-            var path = Path.Combine(directory, value.FileName);
             return File.Exists(path) ? new Bitmap(path) : null;
         }
         catch (Exception exception) when (exception is ArgumentException
@@ -550,7 +617,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
         try
         {
             await previous;
-            await Task.Delay(300, cancellationToken);
+            var flush = backgroundOpacityFlushSignal.CaptureWaitTask();
+            if (!Volatile.Read(ref backgroundOpacityFlushing))
+            {
+                await backgroundOpacityFlushSignal.WaitOrDelayAsync(flush, TimeSpan.FromMilliseconds(300), cancellationToken);
+            }
             await save();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -608,6 +679,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         Task pending;
         lock (backgroundOpacitySaveLock)
         {
+            Volatile.Write(ref backgroundOpacityFlushing, true);
+            backgroundOpacityFlushSignal.Signal();
             pending = backgroundOpacitySaveQueue;
         }
         await pendingRefresh;
@@ -618,6 +691,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         refreshCancellation?.Dispose();
         backgroundOpacitySaveDelay?.Dispose();
         backgroundOpacitySaveDelay = null;
+        activeBackgroundKey = null;
+        previewBackgroundKey = null;
         ReplaceActiveBackgroundBitmap(null);
         ReplaceBackgroundPreviewBitmap(null);
     }
@@ -626,7 +701,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         var previous = ActiveBackgroundImage;
         ActiveBackgroundImage = next;
-        if (!ReferenceEquals(previous, next))
+        if (!ReferenceEquals(previous, next) && !ReferenceEquals(previous, BackgroundPreviewImage))
         {
             previous?.Dispose();
         }
@@ -636,7 +711,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         var previous = BackgroundPreviewImage;
         BackgroundPreviewImage = next;
-        if (!ReferenceEquals(previous, next))
+        if (!ReferenceEquals(previous, next) && !ReferenceEquals(previous, ActiveBackgroundImage))
         {
             previous?.Dispose();
         }
@@ -1060,13 +1135,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
         dependencies.SetSettings(dependencies.GetSettings() with { Language = value.Value });
         dependencies.ApplyLanguage(value.Value);
-        RebuildSettingOptions();
-        RebuildCustomModLinksOptions();
-        dependencies.RebuildModStatusOptions();
-        dependencies.RebuildMarketCatalog();
-        dependencies.RebuildInstalledModCatalogProjection();
-        dependencies.RefreshGameDirectoryLabels();
-        dependencies.NotifyPreflightLabels();
         dependencies.QueueSettingsSave();
     }
 

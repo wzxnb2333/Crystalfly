@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using Crystalfly.App.Services;
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Networking;
@@ -31,9 +32,12 @@ public sealed class SteamDownloadQueueExecutor(
     private readonly SemaphoreSlim steamDownloadGate = new(1, 1);
     private readonly Func<bool> isLoggedOn = isLoggedOn ?? (static () => true);
     private readonly TimeSpan loginPollInterval = loginPollInterval ?? TimeSpan.FromMilliseconds(500);
+    private readonly AsyncWakeSignal loginStateSignal = new();
     private readonly InstanceOperationCoordinator operationCoordinator = operationCoordinator ?? new();
     private readonly Func<string, IReadOnlyDictionary<string, string>?> resolveRepairHashes =
         resolveRepairHashes ?? (static _ => null);
+
+    public void NotifyLoginStateChanged() => loginStateSignal.Signal();
 
     public bool RequiresGameExit(DownloadQueueItem item) =>
         SteamDownloadQueueGroupFactory.IsSteamRepairItem(item)
@@ -77,10 +81,15 @@ public sealed class SteamDownloadQueueExecutor(
         CancellationToken transferCancellation = linkedCancellation?.Token ?? cancellationToken;
         ulong? requestedManifest = ParseManifestId(item.PackagePath);
         string staging = SteamDownloadQueueGroupFactory.GetStagingDirectory(group);
-        while (!isLoggedOn())
+        while (true)
         {
+            var wake = loginStateSignal.CaptureWaitTask();
+            if (isLoggedOn())
+            {
+                break;
+            }
             progress.Report(new PackageTransferProgress(0, 0, 0, "Waiting for Steam login"));
-            await Task.Delay(loginPollInterval, transferCancellation);
+            await loginStateSignal.WaitOrDelayAsync(wake, loginPollInterval, transferCancellation);
         }
         var steamGateTaken = false;
         Exception? failure = null;
@@ -88,10 +97,15 @@ public sealed class SteamDownloadQueueExecutor(
         {
             await steamDownloadGate.WaitAsync(transferCancellation);
             steamGateTaken = true;
-            while (!isLoggedOn())
+            while (true)
             {
+                var wake = loginStateSignal.CaptureWaitTask();
+                if (isLoggedOn())
+                {
+                    break;
+                }
                 progress.Report(new PackageTransferProgress(0, 0, 0, "Waiting for Steam login"));
-                await Task.Delay(loginPollInterval, transferCancellation);
+                await loginStateSignal.WaitOrDelayAsync(wake, loginPollInterval, transferCancellation);
             }
             DeleteDirectory(staging);
             SteamDownloadResult result;

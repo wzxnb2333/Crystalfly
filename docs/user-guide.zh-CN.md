@@ -14,7 +14,7 @@
 | `1.5.12459` | BepInEx 5.4.23.4；暂无匹配的 Modding API | — |
 | 当前已验证稳定版 | Modding API v78 或 BepInEx 5.4.23.4 | `latest` |
 
-`1.5.12459` 已于 2026-09-27 根据 Steam 原版 manifest 和文件哈希完成身份校验，不再作为“未验证，仅限原版”下载项。参见[校验证据](build-verification-1.5.12459.md)。这不表示 Modding API 兼容：v77 对应 `1.5.78.11833`，当前 v78 发布包对应 `1.5.12620.0`，均不能套用于 `1.5.12459`。
+`1.5.12459` 已于 2026-09-27 根据 Steam 原版 manifest 和文件哈希完成身份校验，不再作为“未验证，仅限原版”下载项。这不表示 Modding API 兼容：v77 对应 `1.5.78.11833`，当前 v78 发布包对应 `1.5.12620.0`，均不能套用于 `1.5.12459`。
 
 “当前稳定版”由远程 catalog 的 Steam public manifest 决定，不在界面或兼容逻辑中写死版本号。普通实例的所有游戏版本均可安装和修复 BepInEx，包括自定义版本和未知 Steam manifest；旧远程目录的版本白名单不会重新锁定 BepInEx。不会仅因尚未核验加载器兼容性而警告或阻止启动；Modding API 和具体模组仍按各自兼容清单检查，正式速通环境保持不可安装模组加载器。
 
@@ -108,7 +108,7 @@ dotnet build '.\Crystalfly.slnx' -c Release --no-restore
 
 pwsh -NoProfile -File '.\scripts\build-release.ps1' -Version '1.1.8'
 
-# 无更新签名的本地构建与固定目录覆盖；不会生成 update-manifest.v1.json。
+# 无更新签名的本地构建与静默覆盖安装；不会生成 update-manifest.v1.json。
 pwsh -NoProfile -File '.\scripts\build-and-install.ps1' -Version '1.1.8' -UnsignedLocal
 
 # 仅在需要完整回归时显式加上 -RunTests；两个构建脚本均支持。
@@ -119,4 +119,4 @@ pwsh -NoProfile -File '.\scripts\build-release.ps1' -Version '1.1.8' -RunTests
 
 两个构建脚本默认跳过测试套件，只构建发布所需项目；显式传入 `-RunTests` 才会先构建完整解决方案并运行全部测试。打包文件一致性、签名和校验和检查仍然保留。
 
-脚本会自动查找 Inno Setup 6；自定义安装位置可传入 `-IsccPath '<ISCC.exe 路径>'`。发布构建从已忽略的 `.env.update-signing` 读取 `CRYSTALFLY_UPDATE_SIGNING_KEY`，并使用 `tools/Crystalfly.ReleaseTool` 生成签名更新清单；私钥文件不得提交。仅本地验收时可显式传入 `-UnsignedLocal`，此模式不会生成 `update-manifest.v1.json`，不得将其作为公开 Release 上传。`build-and-install.ps1` 会从 `Directory.Build.props` 读取版本号，执行 Release 构建，验证产物后以管理员权限静默更新 `D:\Program Files\Crystalfly`，最后核对已安装版本。运行中的 Crystalfly 会使流程停止，不会强制关闭程序。首次安装时，安装包默认使用系统 Program Files 目录下的 Crystalfly 文件夹，升级时沿用原安装位置，需要管理员权限。便携 ZIP 可直接解压到其他目录。本地输出位于 `artifacts`：self-contained publish、独立更新程序、带 `portable.flag` 的便携 ZIP、Inno Setup 安装包、`update-manifest.v1.json` 和 `SHA256SUMS.txt`。产物尚未使用 Authenticode 签名；客户端仍会验证更新清单的 Ed25519 签名及资产 SHA-256、大小和版本。详细设计见 [架构文档](architecture.md)。
+脚本会自动查找 Inno Setup 6；自定义安装位置可传入 `-IsccPath '<ISCC.exe 路径>'`。发布构建从已忽略的 `.env.update-signing` 读取 `CRYSTALFLY_UPDATE_SIGNING_KEY`，并使用 `tools/Crystalfly.ReleaseTool` 生成签名更新清单；私钥文件不得提交。仅本地验收时可显式传入 `-UnsignedLocal`，此模式不会生成 `update-manifest.v1.json`，不得将其作为公开 Release 上传。`build-and-install.ps1` 会从 `Directory.Build.props` 读取版本号，执行 Release 构建并验证产物，随后自动检测现有安装位置（未安装时默认使用系统 Program Files 目录下的 `Crystalfly`，也可通过 `-InstallDirectory` 或环境变量 `CRYSTALFLY_INSTALL_DIR` 指定），以管理员权限静默更新并核对已安装版本。运行中的 Crystalfly 会使流程停止，不会强制关闭程序。首次安装时，安装包默认使用系统 Program Files 目录下的 Crystalfly 文件夹，升级时沿用原安装位置，需要管理员权限。便携 ZIP 可直接解压到其他目录。本地输出位于 `artifacts`：self-contained publish、独立更新程序、带 `portable.flag` 的便携 ZIP、Inno Setup 安装包、`update-manifest.v1.json` 和 `SHA256SUMS.txt`。产物尚未使用 Authenticode 签名；客户端仍会验证更新清单的 Ed25519 签名及资产 SHA-256、大小和版本。

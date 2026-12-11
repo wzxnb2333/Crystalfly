@@ -13,13 +13,13 @@
     </UserControl.KeyBindings>
 
     <Grid Margin="16"
-          RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12">
+          RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
         <TextBlock Classes="cfp-section-title"
+                   Margin="0,0,32,0"
                    Text="{Binding Main.Loc[InstallToInstance]}"
                    TextWrapping="Wrap" />
         <TextBlock Grid.Row="1"
                    Classes="cfp-meta"
-                   Margin="0,4,0,8"
                    Text="{Binding SelectionSummary}"
                    MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectionSummary}"
                    TextWrapping="Wrap" />
@@ -120,29 +120,27 @@
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
-        <TextBlock Grid.Row="3"
-                   Margin="0,12,0,0"
-                   Foreground="{DynamicResource CfErrorBrush}"
-                   Text="{Binding DialogError}"
-                   TextWrapping="Wrap"
-                   IsVisible="{Binding DialogError, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
-        <StackPanel Grid.Row="4"
-                    Margin="0,16,0,0"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    Spacing="8">
-            <Button Classes="cfp-secondary"
-                    Command="{Binding CancelCommand}"
-                    IsEnabled="{Binding CanCancel}"
-                    Content="{Binding Main.Loc[Cancel]}"
-                    MinWidth="96"
-                    AutomationProperties.Name="{Binding Main.Loc[Cancel]}" />
-            <Button Classes="cfp-primary"
-                    Command="{Binding InstallCommand}"
-                    IsEnabled="{Binding CanInstall}"
-                    Content="{Binding Main.Loc[AddToDownloadQueue]}"
-                    MinWidth="128"
-                    AutomationProperties.Name="{Binding Main.Loc[AddToDownloadQueue]}" />
+        <StackPanel Grid.Row="3" Spacing="12">
+            <TextBlock Foreground="{DynamicResource CfErrorBrush}"
+                       Text="{Binding DialogError}"
+                       TextWrapping="Wrap"
+                       IsVisible="{Binding DialogError, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        Spacing="8">
+                <Button Classes="cfp-secondary"
+                        Command="{Binding CancelCommand}"
+                        IsEnabled="{Binding CanCancel}"
+                        Content="{Binding Main.Loc[Cancel]}"
+                        MinWidth="96"
+                        AutomationProperties.Name="{Binding Main.Loc[Cancel]}" />
+                <Button Classes="cfp-primary"
+                        Command="{Binding InstallCommand}"
+                        IsEnabled="{Binding CanInstall}"
+                        Content="{Binding Main.Loc[AddToDownloadQueue]}"
+                        MinWidth="128"
+                        AutomationProperties.Name="{Binding Main.Loc[AddToDownloadQueue]}" />
+            </StackPanel>
         </StackPanel>
     </Grid>
 </UserControl>

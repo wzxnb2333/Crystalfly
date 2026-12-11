@@ -11,18 +11,23 @@
         <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
     </UserControl.KeyBindings>
 
-    <StackPanel Margin="16" Spacing="12">
+    <Grid Margin="16" RowDefinitions="Auto,*,Auto" RowSpacing="12" MaxHeight="480">
         <TextBlock Classes="cfp-section-title"
+                   Margin="0,0,32,0"
                    Text="{Binding Title}"
                    TextWrapping="Wrap" />
-        <TextBlock Text="{Binding Message}"
-                   TextWrapping="Wrap" />
-        <ScrollViewer MaxHeight="200" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <TextBlock Classes="cfp-meta"
-                       Text="{Binding Target}"
-                       TextWrapping="Wrap" />
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="8" Margin="0,0,12,0">
+                <TextBlock Text="{Binding Message}"
+                           TextWrapping="Wrap" />
+                <TextBlock Classes="cfp-meta"
+                           Text="{Binding Target}"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding Target, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
         </ScrollViewer>
-        <StackPanel Orientation="Horizontal"
+        <StackPanel Grid.Row="2"
+                    Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Spacing="8">
             <Button Classes="cfp-secondary"
@@ -42,5 +47,5 @@
                     MinWidth="96"
                     AutomationProperties.Name="{Binding ConfirmText}" />
         </StackPanel>
-    </StackPanel>
+    </Grid>
 </UserControl>

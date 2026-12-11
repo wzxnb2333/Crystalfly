@@ -43,4 +43,5 @@ internal sealed record InstancesDependencies(
     Func<string, bool> HasBlockingDownloadForPath,
     Action NotifyOperationCompleted,
     bool AutoRequestGameDirectoryDiscovery,
-    CancellationToken LifetimeCancellation);
+    CancellationToken LifetimeCancellation,
+    Func<bool>? IsStoragePageVisible = null);

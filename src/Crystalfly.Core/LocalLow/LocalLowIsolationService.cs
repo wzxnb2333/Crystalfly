@@ -85,7 +85,7 @@ public sealed class LocalLowIsolationService
             return;
         }
 
-        var recovery = await RecoverPendingAsync(
+        var (recovery, recoveredTakeover) = await RecoverPendingCoreAsync(
             cancellationToken,
             allowActiveSessionCompletion);
         if (recovery.Any(result => result.State == TransactionState.NeedsAttention
@@ -95,7 +95,15 @@ public sealed class LocalLowIsolationService
                 "An active LocalLow session must finish before instance baselines can be initialized.");
         }
 
-        var takeover = await EnsureTakeoverAsync(cancellationToken);
+        var takeover = await EnsureTakeoverAsync(recoveredTakeover, cancellationToken);
+        string? backupNonLogHash = null;
+        if (ids.Any(instanceId => !Directory.Exists(GetInstanceLocalLowPath(instanceId))))
+        {
+            backupNonLogHash = await LocalLowDirectory.HashAsync(
+                takeover.BackupPath,
+                includeLogs: false,
+                cancellationToken);
+        }
         // Baseline work is disk-bound (directory copy plus SHA-256 hashing), and every
         // instance writes only to its own paths, so instances can be initialized in
         // parallel. The bound keeps concurrent sequential read streams from thrashing
@@ -106,7 +114,7 @@ public sealed class LocalLowIsolationService
             await gate.WaitAsync(cancellationToken);
             try
             {
-                await EnsureInstanceBaselineAsync(instanceId, takeover, cancellationToken);
+                await EnsureInstanceBaselineAsync(instanceId, takeover, backupNonLogHash, cancellationToken);
             }
             finally
             {
@@ -121,7 +129,7 @@ public sealed class LocalLowIsolationService
         CancellationToken cancellationToken = default)
     {
         ValidateSegment(instanceId, nameof(instanceId));
-        var recovery = await RecoverPendingAsync(cancellationToken);
+        var (recovery, recoveredTakeover) = await RecoverPendingCoreAsync(cancellationToken);
         if (recovery.Any(result => result.State == TransactionState.NeedsAttention
             || IsActiveSession(result)))
         {
@@ -129,8 +137,8 @@ public sealed class LocalLowIsolationService
                 "LocalLow recovery needs attention before another instance can start.");
         }
 
-        var takeover = await EnsureTakeoverAsync(cancellationToken);
-        var instancePath = await EnsureInstanceBaselineAsync(instanceId, takeover, cancellationToken);
+        var takeover = await EnsureTakeoverAsync(recoveredTakeover, cancellationToken);
+        var instancePath = await EnsureInstanceBaselineAsync(instanceId, takeover, backupNonLogHash: null, cancellationToken);
         var id = Guid.NewGuid().ToString("N");
         var journalDirectory = Path.Combine(transactionRoot, id);
         var journalPath = Path.Combine(journalDirectory, JournalFileName);
@@ -223,6 +231,11 @@ public sealed class LocalLowIsolationService
 
     public async Task<IReadOnlyList<LocalLowSessionJournal>> RecoverPendingAsync(
         CancellationToken cancellationToken = default,
+        bool allowActiveSessionCompletion = false) =>
+        (await RecoverPendingCoreAsync(cancellationToken, allowActiveSessionCompletion)).Results;
+
+    private async Task<(IReadOnlyList<LocalLowSessionJournal> Results, LocalLowTakeoverRecord? Takeover)> RecoverPendingCoreAsync(
+        CancellationToken cancellationToken = default,
         bool allowActiveSessionCompletion = false)
     {
         Directory.CreateDirectory(localLowStatePath);
@@ -279,7 +292,7 @@ public sealed class LocalLowIsolationService
             }
             results.Add(journal);
         }
-        return results;
+        return (results, takeover);
     }
 
     private static bool IsActiveSession(LocalLowSessionJournal journal) =>
@@ -290,10 +303,19 @@ public sealed class LocalLowIsolationService
             or LocalLowSessionPhase.SharedRestored;
 
     private async Task<LocalLowTakeoverRecord> EnsureTakeoverAsync(
+        LocalLowTakeoverRecord? recoveredTakeover,
         CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(sharedPath);
         Directory.CreateDirectory(localLowStatePath);
+        if (recoveredTakeover is not null)
+        {
+            if (recoveredTakeover.State == TransactionState.NeedsAttention)
+            {
+                throw new InvalidOperationException("The original shared LocalLow backup needs attention.");
+            }
+            return recoveredTakeover;
+        }
         var takeoverPath = Path.Combine(localLowStatePath, TakeoverFileName);
         if (File.Exists(takeoverPath))
         {
@@ -428,6 +450,7 @@ public sealed class LocalLowIsolationService
     private async Task<string> EnsureInstanceBaselineAsync(
         string instanceId,
         LocalLowTakeoverRecord takeover,
+        string? backupNonLogHash,
         CancellationToken cancellationToken)
     {
         var instancePath = GetInstanceLocalLowPath(instanceId);
@@ -440,7 +463,7 @@ public sealed class LocalLowIsolationService
         var parent = Path.GetDirectoryName(instancePath)!;
         Directory.CreateDirectory(parent);
         var stagingPath = instancePath + ".baseline-staging";
-        var expectedHash = await LocalLowDirectory.HashAsync(
+        var expectedHash = backupNonLogHash ?? await LocalLowDirectory.HashAsync(
             takeover.BackupPath,
             includeLogs: false,
             cancellationToken);

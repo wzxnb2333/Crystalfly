@@ -27,8 +27,8 @@ public partial class MainViewModel
     private static readonly TimeSpan SpeedrunActivityCacheLifetime = TimeSpan.FromMinutes(15);
     private static TimeSpan SpeedrunActivityRefreshInterval = TimeSpan.FromMinutes(15);
 
-    public ObservableCollection<SpeedrunActivityItemViewModel> SpeedrunActivities { get; } = [];
-    public ObservableCollection<SpeedrunActivityItemViewModel> VisibleSpeedrunActivities { get; } = [];
+    public ObservableCollection<SpeedrunActivityItemViewModel> SpeedrunActivities { get; } = new BatchObservableCollection<SpeedrunActivityItemViewModel>();
+    public ObservableCollection<SpeedrunActivityItemViewModel> VisibleSpeedrunActivities { get; } = new BatchObservableCollection<SpeedrunActivityItemViewModel>();
     public ObservableCollection<LiveSplitFavoriteItemViewModel> LiveSplitFavorites { get; } = [];
     public bool HasLiveSplitFavorites => LiveSplitFavorites.Count > 0;
 
@@ -144,6 +144,7 @@ public partial class MainViewModel
     {
         RefreshSaveGallery();
         if (value == "Versions") _ = Instances.RefreshStorageUsageAsync();
+        if (value == "Settings") EnsureUpdatesReleaseNotesVisible();
         if (value == "Speedrun" && IsSpeedrunActivityTab)
         {
             EnsureSpeedrunActivityLoaded();
@@ -506,14 +507,8 @@ public partial class MainViewModel
     private static DateTimeOffset? Latest(DateTimeOffset? left, DateTimeOffset? right) =>
         left is null ? right : right is null || left >= right ? left : right;
 
-    private static void Replace<T>(ObservableCollection<T> target, IEnumerable<T> values)
-    {
-        target.Clear();
-        foreach (T value in values)
-        {
-            target.Add(value);
-        }
-    }
+    private static void Replace<T>(ObservableCollection<T> target, IEnumerable<T> values) =>
+        target.ReplaceAll(values);
 }
 
 public sealed record SpeedrunActivityItemViewModel(

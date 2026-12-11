@@ -17,6 +17,7 @@ public sealed class ThunderstorePackageIconLoader(HttpClient client, string cach
     private readonly Dictionary<string, byte[]> memoryCache = new(StringComparer.Ordinal);
     private readonly Queue<string> memoryOrder = new();
     private int memoryBytes;
+    private volatile bool cacheRootValidated;
 
     public async Task<Bitmap?> LoadAsync(string iconUrl, CancellationToken cancellationToken = default)
     {
@@ -25,18 +26,21 @@ public sealed class ThunderstorePackageIconLoader(HttpClient client, string cach
         try { uri = ThunderstoreCatalogSource.TrustedUri(uri.AbsoluteUri); }
         catch (InvalidDataException) { return null; }
 
-        var cachePath = TryCachePath(uri);
-        // Controls own their Bitmap; cache only bounded encoded bytes so disposal stays independent.
-        if (cachePath is not null)
+        return await Task.Run(async () =>
         {
-            byte[]? bytes;
-            lock (memoryCache) memoryCache.TryGetValue(cachePath, out bytes);
-            if (bytes is not null) return Decode(bytes);
-        }
-        var gate = iconGates[(int)((uint)StringComparer.Ordinal.GetHashCode(uri.AbsoluteUri) % (uint)iconGates.Length)];
-        await gate.WaitAsync(cancellationToken);
-        try { return await LoadCoreAsync(uri, cachePath, cancellationToken); }
-        finally { gate.Release(); }
+            var cachePath = TryCachePath(uri);
+            // Controls own their Bitmap; cache only bounded encoded bytes so disposal stays independent.
+            if (cachePath is not null)
+            {
+                byte[]? bytes;
+                lock (memoryCache) memoryCache.TryGetValue(cachePath, out bytes);
+                if (bytes is not null) return Decode(bytes);
+            }
+            var gate = iconGates[(int)((uint)StringComparer.Ordinal.GetHashCode(uri.AbsoluteUri) % (uint)iconGates.Length)];
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try { return await LoadCoreAsync(uri, cachePath, cancellationToken).ConfigureAwait(false); }
+            finally { gate.Release(); }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<Bitmap?> LoadCoreAsync(Uri uri, string? cachePath, CancellationToken cancellationToken)
@@ -96,7 +100,12 @@ public sealed class ThunderstorePackageIconLoader(HttpClient client, string cach
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.AbsoluteUri)));
             var path = Path.GetFullPath(Path.Combine(fullCacheRoot, hash + ".png"));
             if (!path.StartsWith(fullCacheRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return null;
-            InstanceDirectory.RejectReparseAncestors(path);
+            if (!cacheRootValidated)
+            {
+                InstanceDirectory.RejectReparseAncestors(fullCacheRoot);
+                cacheRootValidated = true;
+            }
+            if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return null;
             return path;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { return null; }

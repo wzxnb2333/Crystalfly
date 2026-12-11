@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -19,132 +20,180 @@ public sealed record SaveEntry(string Path, string Value, string Kind)
 /// </summary>
 public static class SaveGameEditor
 {
+    private static readonly JsonSerializerOptions CompactOptions = new() { WriteIndented = false };
+    private static readonly char[] SpecialKeyChars = ['.', '[', ']', '\\', '"'];
+    private static readonly char[] PathStopChars = ['.', '['];
+
     public static IReadOnlyList<SaveEntry> Flatten(string json)
     {
-        JsonNode node;
+        JsonDocument document;
         try
         {
-            node = JsonNode.Parse(json)
-                ?? throw new InvalidDataException("Save data is not valid JSON.");
+            document = JsonDocument.Parse(json);
         }
-        catch (System.Text.Json.JsonException exception)
+        catch (JsonException exception)
         {
             throw new InvalidDataException("Save data is not valid JSON.", exception);
         }
 
-        var entries = new List<SaveEntry>();
-        FlattenNode(node, string.Empty, entries);
-        return entries;
+        using (document)
+        {
+            if (document.RootElement.ValueKind == JsonValueKind.Null)
+            {
+                throw new InvalidDataException("Save data is not valid JSON.");
+            }
+            var entries = new List<SaveEntry>(256);
+            FlattenElement(document.RootElement, string.Empty, entries);
+            return entries;
+        }
     }
 
     public static string Rebuild(string originalJson, IReadOnlyList<SaveEntry> entries)
     {
         var node = JsonNode.Parse(originalJson)
             ?? throw new InvalidDataException("Save data is not valid JSON.");
-        foreach (var entry in entries)
+        for (var i = 0; i < entries.Count; i++)
         {
-            SetByPath(node, entry.Path, entry);
+            SetByPath(node, entries[i]);
         }
 
-        return node.ToJsonString(new JsonSerializerOptions { WriteIndented = false });
+        return node.ToJsonString(CompactOptions);
     }
 
-    private static void FlattenNode(JsonNode node, string prefix, List<SaveEntry> entries)
+    private static void FlattenElement(JsonElement element, string prefix, List<SaveEntry> entries)
     {
-        switch (node)
+        switch (element.ValueKind)
         {
-            case JsonObject obj:
-                foreach (var property in obj)
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject())
                 {
-                    var path = PropertyPath(prefix, property.Key);
-                    if (property.Value is null)
+                    var path = PropertyPath(prefix, property.Name);
+                    if (property.Value.ValueKind == JsonValueKind.Null)
                     {
                         entries.Add(new SaveEntry(path, string.Empty, SaveEntry.KindNull));
                     }
                     else
                     {
-                        FlattenNode(property.Value, path, entries);
+                        FlattenElement(property.Value, path, entries);
                     }
                 }
-
                 break;
-            case JsonArray array:
-                for (var i = 0; i < array.Count; i++)
+            case JsonValueKind.Array:
+                var index = 0;
+                foreach (var item in element.EnumerateArray())
                 {
-                    var path = $"{prefix}[{i}]";
-                    if (array[i] is null)
+                    var path = $"{prefix}[{index}]";
+                    if (item.ValueKind == JsonValueKind.Null)
                     {
                         entries.Add(new SaveEntry(path, string.Empty, SaveEntry.KindNull));
                     }
                     else
                     {
-                        FlattenNode(array[i]!, path, entries);
+                        FlattenElement(item, path, entries);
                     }
+                    index++;
                 }
-
                 break;
-            case JsonValue value:
-                entries.Add(CreateValueEntry(prefix, value));
+            case JsonValueKind.True:
+                entries.Add(new SaveEntry(prefix, "true", SaveEntry.KindBoolean));
+                break;
+            case JsonValueKind.False:
+                entries.Add(new SaveEntry(prefix, "false", SaveEntry.KindBoolean));
+                break;
+            case JsonValueKind.Number:
+                entries.Add(new SaveEntry(prefix, element.GetRawText(), SaveEntry.KindNumber));
+                break;
+            case JsonValueKind.String:
+                entries.Add(new SaveEntry(prefix, element.GetString() ?? string.Empty, SaveEntry.KindString));
+                break;
+            case JsonValueKind.Null:
+                entries.Add(new SaveEntry(prefix, string.Empty, SaveEntry.KindNull));
                 break;
         }
     }
 
-    private static SaveEntry CreateValueEntry(string path, JsonValue value)
+    private static void SetByPath(JsonNode root, SaveEntry entry)
     {
-        if (value.TryGetValue<bool>(out var boolVal))
+        var path = entry.Path;
+        if (string.IsNullOrEmpty(path))
         {
-            return new SaveEntry(path, boolVal ? "true" : "false", SaveEntry.KindBoolean);
+            return;
         }
 
-        if (value.GetValueKind() == JsonValueKind.Number)
-        {
-            return new SaveEntry(path, value.ToJsonString(), SaveEntry.KindNumber);
-        }
-
-        return new SaveEntry(path, value.ToString(), SaveEntry.KindString);
-    }
-
-    private static void SetByPath(JsonNode root, string path, SaveEntry entry)
-    {
-        var segments = ParsePath(path);
         JsonNode? current = root;
-        for (var i = 0; i < segments.Count - 1; i++)
+        var i = 0;
+        while (true)
         {
-            current = NavigateSegment(current, segments[i]);
+            var segment = ReadNextSegment(path, ref i);
+            if (!segment.HasValue)
+            {
+                return;
+            }
+            if (i >= path.Length)
+            {
+                if (segment.IsIndex)
+                {
+                    if (current is JsonArray arr && (uint)segment.Index < (uint)arr.Count)
+                    {
+                        var existing = arr[segment.Index];
+                        if (!MatchesExisting(existing, entry))
+                        {
+                            arr[segment.Index] = CreateJsonNode(entry);
+                        }
+                    }
+                }
+                else
+                {
+                    if (current is JsonObject obj && obj.TryGetPropertyValue(segment.Key!, out var existing))
+                    {
+                        if (!MatchesExisting(existing, entry))
+                        {
+                            obj[segment.Key!] = CreateJsonNode(entry);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (segment.IsIndex)
+            {
+                current = current is JsonArray arr && (uint)segment.Index < (uint)arr.Count
+                    ? arr[segment.Index]
+                    : null;
+            }
+            else
+            {
+                current = current is JsonObject obj && obj.TryGetPropertyValue(segment.Key!, out var next)
+                    ? next
+                    : null;
+            }
             if (current is null)
             {
                 return;
             }
         }
-
-        var last = segments[^1];
-        var newValue = CreateJsonNode(entry);
-        if (last.IsIndex)
-        {
-            if (current is JsonArray arr && last.Index < arr.Count)
-            {
-                arr[last.Index] = newValue;
-            }
-        }
-        else
-        {
-            if (current is JsonObject obj && obj.ContainsKey(last.Key!))
-            {
-                obj[last.Key!] = newValue;
-            }
-        }
     }
 
-    private static JsonNode? NavigateSegment(JsonNode? node, PathSegment segment)
+    private static bool MatchesExisting(JsonNode? existing, SaveEntry entry)
     {
-        if (node is null)
+        if (entry.Kind == SaveEntry.KindNull)
         {
-            return null;
+            return existing is null;
         }
-
-        return segment.IsIndex
-            ? (node is JsonArray arr && segment.Index < arr.Count ? arr[segment.Index] : null)
-            : (node is JsonObject obj && obj.ContainsKey(segment.Key!) ? obj[segment.Key!] : null);
+        if (existing is not JsonValue value)
+        {
+            return false;
+        }
+        return entry.Kind switch
+        {
+            SaveEntry.KindBoolean => value.TryGetValue<bool>(out var boolVal)
+                && string.Equals(boolVal ? "true" : "false", entry.Value, StringComparison.Ordinal),
+            SaveEntry.KindNumber => value.GetValueKind() == JsonValueKind.Number
+                && string.Equals(value.ToJsonString(), entry.Value, StringComparison.Ordinal),
+            _ => value.GetValueKind() == JsonValueKind.String
+                && value.TryGetValue<string>(out var strVal)
+                && string.Equals(strVal, entry.Value, StringComparison.Ordinal)
+        };
     }
 
     private static JsonNode? CreateJsonNode(SaveEntry entry) => entry.Kind switch
@@ -174,77 +223,91 @@ public static class SaveGameEditor
     }
 
     private static string PropertyPath(string prefix, string key) =>
-        key.Length == 0 || key.IndexOfAny(['.', '[', ']', '\\', '"']) >= 0
+        key.Length == 0 || key.IndexOfAny(SpecialKeyChars) >= 0
             ? $"{prefix}[{JsonSerializer.Serialize(key)}]"
             : prefix.Length == 0 ? key : $"{prefix}.{key}";
 
-    private static List<PathSegment> ParsePath(string path)
+    private static PathSegment ReadNextSegment(string path, ref int i)
     {
-        var segments = new List<PathSegment>();
-        var i = 0;
-        while (i < path.Length)
+        if (i >= path.Length)
         {
-            if (path[i] == '[')
-            {
-                if (i + 1 < path.Length && path[i + 1] == '"')
-                {
-                    var endQuote = i + 2;
-                    while (endQuote < path.Length && path[endQuote] != '"')
-                    {
-                        endQuote += path[endQuote] == '\\' ? 2 : 1;
-                    }
-                    if (endQuote + 1 >= path.Length || path[endQuote + 1] != ']')
-                    {
-                        throw new FormatException("Invalid quoted save property path.");
-                    }
-                    var key = JsonSerializer.Deserialize<string>(path[(i + 1)..(endQuote + 1)])!;
-                    segments.Add(new PathSegment(key));
-                    i = endQuote + 2;
-                    if (i < path.Length && path[i] == '.')
-                    {
-                        i++;
-                    }
-                    continue;
-                }
-                var end = path.IndexOf(']', i);
-                if (end < 0)
-                {
-                    break;
-                }
+            return default;
+        }
 
-                segments.Add(new PathSegment(int.Parse(path[(i + 1)..end], System.Globalization.CultureInfo.InvariantCulture)));
-                i = end + 1;
+        if (path[i] == '[')
+        {
+            if (i + 1 < path.Length && path[i + 1] == '"')
+            {
+                var endQuote = i + 2;
+                while (endQuote < path.Length && path[endQuote] != '"')
+                {
+                    endQuote += path[endQuote] == '\\' ? 2 : 1;
+                }
+                if (endQuote + 1 >= path.Length || path[endQuote + 1] != ']')
+                {
+                    throw new FormatException("Invalid quoted save property path.");
+                }
+                var key = JsonSerializer.Deserialize<string>(path.AsSpan(i + 1, endQuote - i))!;
+                i = endQuote + 2;
                 if (i < path.Length && path[i] == '.')
                 {
                     i++;
                 }
+                return new PathSegment(key);
             }
-            else
-            {
-                var end = path.IndexOfAny(['.', '['], i);
-                if (end < 0)
-                {
-                    segments.Add(new PathSegment(path[i..]));
-                    break;
-                }
 
-                segments.Add(new PathSegment(path[i..end]));
-                i = end;
-                if (path[i] == '.')
-                {
-                    i++;
-                }
+            var end = path.IndexOf(']', i);
+            if (end < 0)
+            {
+                i = path.Length;
+                return default;
             }
+
+            var index = int.Parse(path.AsSpan(i + 1, end - i - 1), CultureInfo.InvariantCulture);
+            i = end + 1;
+            if (i < path.Length && path[i] == '.')
+            {
+                i++;
+            }
+            return new PathSegment(index);
         }
 
-        return segments;
+        var stop = path.IndexOfAny(PathStopChars, i);
+        if (stop < 0)
+        {
+            var segmentKey = i == 0 ? path : path[i..];
+            i = path.Length;
+            return new PathSegment(segmentKey);
+        }
+
+        var keyPart = path[i..stop];
+        i = stop;
+        if (path[i] == '.')
+        {
+            i++;
+        }
+        return new PathSegment(keyPart);
     }
 
-    private readonly record struct PathSegment(int Index)
+    private readonly record struct PathSegment
     {
-        public string? Key { get; } = null;
+        public bool HasValue { get; }
+        public int Index { get; }
+        public string? Key { get; }
         public bool IsIndex => Key is null;
 
-        public PathSegment(string key) : this(0) => Key = key;
+        public PathSegment(int index)
+        {
+            HasValue = true;
+            Index = index;
+            Key = null;
+        }
+
+        public PathSegment(string key)
+        {
+            HasValue = true;
+            Index = 0;
+            Key = key;
+        }
     }
 }

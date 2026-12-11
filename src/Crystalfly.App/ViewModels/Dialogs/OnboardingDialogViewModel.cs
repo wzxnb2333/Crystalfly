@@ -62,6 +62,8 @@ public sealed partial class OnboardingDialogViewModel : ViewModelBase, IDialogCo
 
     public ObservableCollection<OnboardingTaskItemViewModel> Tasks { get; }
 
+    public string OnboardingTitle => translate("OnboardingSection");
+
     public string CurrentTitle => SelectedTask?.Title ?? translate("OnboardingSection");
 
     public string CurrentDescription => SelectedTask?.Description ?? translate("OnboardingSectionHint");

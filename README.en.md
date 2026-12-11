@@ -139,7 +139,7 @@ Silksong has its own field dictionary and DAT import/export. Configuration editi
 
 ### Make it yours
 
-Choose system, light, dark, or the built-in Amethyst theme. Amethyst features an illustrated mine inspired by Crystal Peak in Hollow Knight. Sunbeams cross the cavern, dust drifts through the light, and the crystal tips glimmer. Hollow Knight and Silksong also have their own title-menu themes. Game themes load artwork from a registered local installation. Your instance background takes precedence over the global background, and a custom accent overrides the theme color. Reduced or disabled motion shows a still frame. The interface supports English and Simplified Chinese. Offline mode uses existing valid caches. GitHub downloads support route tests, smart selection, and fallback. App updates verify signed manifests and provide progress, cancellation, and retry.
+Choose system, light, dark, or the built-in Amethyst, Hollow Knight, and Silksong themes. Amethyst features an illustrated mine inspired by Crystal Peak in Hollow Knight, where sunbeams cross the cavern, dust drifts through the light, and crystal tips glimmer; Hollow Knight and Silksong both ship with built-in title-menu scenes that work without a registered local game installation. Your instance background takes precedence over the global background, and a custom accent overrides the theme color. Reduced or disabled motion shows a still frame. The interface supports English and Simplified Chinese. Offline mode uses existing valid caches. GitHub downloads support route tests, smart selection, and fallback. App updates verify signed manifests and provide progress, cancellation, and retry.
 
 <details>
 <summary><strong>More screens · Downloads & personalization</strong></summary>
@@ -207,14 +207,10 @@ dotnet run --project '.\src\Crystalfly.App\Crystalfly.App.csproj'
 
 | Document | What it covers |
 | :--- | :--- |
-| [Usage and maintenance](docs/user-guide.en.md) | HK compatibility, install and launch rules, storage, and release builds |
-| [Silksong & Thunderstore](docs/silksong-thunderstore.md) (Chinese) | Version management, installation, isolated saves, and migration |
-| [Silksong verification](docs/silksong-verification.md) (Chinese) | Validation scope, results, and known limitations |
-| [Architecture](docs/architecture.md) | Modules, file transactions, storage, and recovery |
-| [Product design](docs/design.md) · [Glossary](docs/glossary.md) (Chinese) | User workflows, UI guidelines, and project terminology |
-| [Design archive](docs/archive/README.md) | Past implementation plans and design specifications by date |
-| [HK translations](docs/mod-translations.zh-CN.md) · [Silksong translations](docs/silksong-mod-translations.zh-CN.md) (Chinese) | Translation sources, fallback, and maintenance |
-| [Contribution guidelines](AGENTS.md) | Code style, focused checks, and local builds |
+| [Usage and maintenance](docs/user-guide.en.md) | Compatibility, install and launch rules, storage, and release builds |
+| [Error reporting and privacy](docs/error-reporting.md#english-notice) | Sanitized report fields, hosting, retention, and source builds |
+| [Preset share service](services/preset-share/README.md) | Hosted share service deployment, API, and limits |
+| [Contribution guidelines](AGENTS.md) | Workspace hygiene, focused checks, and local delivery |
 
 Use [Issues](https://github.com/wzxnb2333/Crystalfly/issues) for bugs and suggestions. Include the app version, reproduction steps, and a sanitized error report. Keep credentials, game files, and personal saves out of public reports.
 

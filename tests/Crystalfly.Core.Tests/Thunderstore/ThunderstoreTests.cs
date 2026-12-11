@@ -294,6 +294,24 @@ public sealed partial class ThunderstoreTests : IDisposable
     }
 
     [Fact]
+    public void Latest_version_cache_preserves_record_equality_and_tracks_with_updates()
+    {
+        var v1 = new ThunderstoreVersion { Name = "Mod", FullName = "Author-Mod-1.0.0", VersionNumber = "1.0.0", IsActive = true };
+        var v2 = new ThunderstoreVersion { Name = "Mod", FullName = "Author-Mod-2.0.0", VersionNumber = "2.0.0", IsActive = true };
+        var v3Inactive = new ThunderstoreVersion { Name = "Mod", FullName = "Author-Mod-3.0.0", VersionNumber = "3.0.0", IsActive = false };
+        ThunderstoreVersion[] versions = [v1, v3Inactive];
+        var first = new ThunderstorePackage { Owner = "Author", Name = "Mod", FullName = "Author-Mod", Versions = versions };
+        var second = new ThunderstorePackage { Owner = "Author", Name = "Mod", FullName = "Author-Mod", Versions = versions };
+
+        Assert.Equal("1.0.0", first.Latest?.VersionNumber);
+        Assert.Equal(first, second);
+
+        var updated = first with { Versions = [v1, v2, v3Inactive] };
+        Assert.Equal("2.0.0", updated.Latest?.VersionNumber);
+        Assert.Equal("1.0.0", first.Latest?.VersionNumber);
+    }
+
+    [Fact]
     public void Package_link_rejects_other_communities_and_dependency_parses_from_right()
     {
         Assert.Equal(("Team-With-Dashes-Mod", "1.2.3"), ThunderstoreIdentity.Dependency("Team-With-Dashes-Mod-1.2.3"));

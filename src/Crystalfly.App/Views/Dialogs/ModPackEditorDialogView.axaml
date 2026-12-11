@@ -13,12 +13,14 @@
 
     <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="12">
         <TextBlock Classes="cfp-section-title"
+                   Margin="0,0,32,0"
                    Text="{Binding Title}"
                    TextWrapping="Wrap" />
         <TextBlock Grid.Row="1"
                    Text="{Binding Message}"
                    TextWrapping="Wrap" />
         <TextBox Grid.Row="2"
+                 Classes="cfp-input"
                  Text="{Binding Name, Mode=TwoWay}"
                  PlaceholderText="{Binding NamePlaceholder}"
                  MinWidth="320"
@@ -32,6 +34,8 @@
             <TextBlock Text="{Binding ModeLabel}"
                        VerticalAlignment="Center" />
             <ComboBox Grid.Column="1"
+                      Classes="cfp-input"
+                      HorizontalAlignment="Stretch"
                       ItemsSource="{Binding ModeOptions}"
                       SelectedItem="{Binding SelectedMode, Mode=TwoWay}"
                       AutomationProperties.Name="{Binding ModeLabel}">

@@ -39,8 +39,9 @@ public sealed class ModHealthService
 
         try
         {
+            var verifiedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var installRoot = pathPolicy.ResolveUnderInstance(receipt.InstallRoot);
-            pathPolicy.EnsureNoReparsePoints(installRoot.FullPath);
+            pathPolicy.EnsureNoReparsePoints(installRoot.FullPath, verifiedDirectories);
             var missing = new List<string>();
             var modified = new List<string>();
             var currentFileSha256ByPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -48,7 +49,7 @@ public sealed class ModHealthService
             foreach (var file in receipt.Files)
             {
                 var path = pathPolicy.ResolveUnderOwnedRoot(file.RelativePath, installRoot);
-                pathPolicy.EnsureNoReparsePoints(path.FullPath);
+                pathPolicy.EnsureNoReparsePoints(path.FullPath, verifiedDirectories);
                 if (!IsModAssembly(file.RelativePath))
                 {
                     continue;
@@ -72,21 +73,33 @@ public sealed class ModHealthService
                     pending.Add(new FileCheck(file.RelativePath, path.RelativePath, path.FullPath, file.Sha256));
                 }
             }
-            var owned = installed.SelectMany(mod => mod.Files)
-                .Select(file => Normalize(file.RelativePath))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var extraFiles = !pathPolicy.IsSharedRoot(installRoot) && Directory.Exists(installRoot.FullPath)
                 ? pathPolicy.EnumerateFilesSafely(
                     installRoot.FullPath,
                     rejectReparsePoints: true)
                 : [];
-            var extra = extraFiles.Count != 0
-                ? extraFiles
+            string[] extra;
+            if (extraFiles.Count != 0)
+            {
+                var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 0; i < installed.Count; i++)
+                {
+                    var files = installed[i].Files;
+                    for (var j = 0; j < files.Count; j++)
+                    {
+                        owned.Add(Normalize(files[j].RelativePath));
+                    }
+                }
+                extra = extraFiles
                     .Select(pathPolicy.ToRelativePath)
                     .Where(path => !owned.Contains(path) && IsModAssembly(path))
                     .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-                    .ToArray()
-                : [];
+                    .ToArray();
+            }
+            else
+            {
+                extra = [];
+            }
             foreach (string relativePath in extra)
             {
                 var extraPath = pathPolicy.ResolveUnderOwnedRoot(relativePath, installRoot);

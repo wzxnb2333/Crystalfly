@@ -9,9 +9,11 @@ namespace Crystalfly.App.ViewModels;
 
 public sealed partial class SaveEntryViewModel : ObservableObject
 {
-    private LocalizationViewModel localization = new();
+    private LocalizationViewModel localization;
     private readonly GameId gameId;
     private SaveFieldLocalization.Field? localizedField;
+    private string? cachedLocalizedValue;
+    private bool localizedValueComputed;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayName))]
@@ -34,13 +36,31 @@ public sealed partial class SaveEntryViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsBoolean))]
     public partial string Kind { get; set; }
 
-    partial void OnPathChanged(string value) => localizedField = SaveFieldCatalog.Find(gameId, value);
+    partial void OnPathChanged(string value)
+    {
+        localizedField = SaveFieldCatalog.Find(gameId, value);
+        localizedValueComputed = false;
+    }
+
+    partial void OnValueChanged(string value) => localizedValueComputed = false;
 
     public string DisplayName => IsChinese ? localizedField?.Name ?? Path : Path;
     public string Description => IsChinese
         ? localizedField?.Description ?? localization["SaveFieldUntranslated"]
         : localization["SaveFieldRawHint"];
-    public string? LocalizedValue => IsChinese ? SaveFieldCatalog.ValueName(gameId, localizedField?.ValueType, Value) : null;
+    public string? LocalizedValue
+    {
+        get
+        {
+            if (!IsChinese) return null;
+            if (!localizedValueComputed)
+            {
+                cachedLocalizedValue = SaveFieldCatalog.ValueName(gameId, localizedField?.ValueType, Value);
+                localizedValueComputed = true;
+            }
+            return cachedLocalizedValue;
+        }
+    }
     public bool HasLocalizedValue => LocalizedValue is not null;
     public bool HasLocalizedName => DisplayName != Path;
     public string FieldToolTip => HasLocalizedName
@@ -76,9 +96,11 @@ public sealed partial class SaveEntryViewModel : ObservableObject
     }
     public string BooleanDisplayValue => localization[BooleanValue ? "SaveBooleanTrue" : "SaveBooleanFalse"];
     private bool IsChinese => localization.Culture.TwoLetterISOLanguageName == "zh";
+    internal LocalizationViewModel Localization => localization;
 
-    public SaveEntryViewModel(SaveEntry entry, GameId gameId = GameId.HollowKnight)
+    public SaveEntryViewModel(SaveEntry entry, GameId gameId = GameId.HollowKnight, LocalizationViewModel? localization = null)
     {
+        this.localization = localization ?? new LocalizationViewModel();
         this.gameId = gameId;
         Path = entry.Path;
         Value = entry.Value;
@@ -90,6 +112,7 @@ public sealed partial class SaveEntryViewModel : ObservableObject
     internal void RefreshLocalization(LocalizationViewModel value)
     {
         localization = value;
+        localizedValueComputed = false;
         OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(Description));
         OnPropertyChanged(nameof(HasLocalizedName));
@@ -112,6 +135,7 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
     private string originalSha256 = string.Empty;
     private string currentSlot = string.Empty;
     private int slotLoadVersion;
+    private bool lastCommonView;
     private IReadOnlyList<string> profilePrefixes = [];
     private LocalizationViewModel localization;
 
@@ -119,12 +143,9 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
     public partial IReadOnlyList<SaveEntryViewModel> Entries { get; set; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DisplayedEntries))]
     public partial IReadOnlyList<SaveEntryViewModel> VisibleEntries { get; set; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DisplayedEntries))]
-    [NotifyPropertyChangedFor(nameof(IsCommonView))]
     public partial bool ShowAllFields { get; set; }
     public IReadOnlyList<SaveEntryViewModel> CommonEntries { get; private set; } = [];
     public bool IsCommonView => !ShowAllFields && CommonEntries.Count > 0 && string.IsNullOrWhiteSpace(SearchText);
@@ -179,9 +200,18 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         await snapshotService.ImportSaveAsync(instanceId, slot, path, targetVersion, acceptVersionRisk: true);
         await InitializeAsync(targetSlot: slot);
     }, default);
-    public Task ExportFileAsync(string path) => RunCommandAsync(() => snapshotService.ExportSaveAsync(
-        instanceId, snapshotId, currentSlot, path,
-        editedJson: IsDirty ? SaveGameEditor.Rebuild(originalJson, Entries.Select(e => e.ToEntry()).ToArray()) : null), default);
+    public Task ExportFileAsync(string path) => RunCommandAsync(async () =>
+    {
+        string? editedJson = null;
+        if (IsDirty)
+        {
+            var baseJson = originalJson;
+            var entries = Entries.Select(e => e.ToEntry()).ToArray();
+            editedJson = await Task.Run(() => SaveGameEditor.Rebuild(baseJson, entries));
+        }
+        await snapshotService.ExportSaveAsync(
+            instanceId, snapshotId, currentSlot, path, editedJson: editedJson);
+    }, default);
 
     public event Action<Exception?>? OperationErrorChanged;
 
@@ -218,20 +248,59 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         CommonEntries = value.Where(e => e.Path is "playerData.health" or "playerData.maxHealth" or "playerData.geo"
             || (gameId == GameId.Silksong ? e.Path is "playerData.silk" or "playerData.ShellShards"
                 : e.Path is "playerData.MPCharge" or "playerData.hasDash")).ToArray();
-        OnPropertyChanged(nameof(CommonEntries));
-        OnPropertyChanged(nameof(IsCommonView));
-        OnPropertyChanged(nameof(DisplayedEntries));
-        foreach (var entry in value)
+        for (var i = 0; i < value.Count; i++)
         {
-            entry.RefreshLocalization(localization);
+            if (!ReferenceEquals(value[i].Localization, localization))
+            {
+                value[i].RefreshLocalization(localization);
+            }
         }
+        OnPropertyChanged(nameof(CommonEntries));
+        var previousVisible = VisibleEntries;
         RefreshVisibleEntries();
+        if (ReferenceEquals(previousVisible, VisibleEntries))
+        {
+            NotifyDisplayedEntries();
+        }
     }
+
+    partial void OnVisibleEntriesChanged(IReadOnlyList<SaveEntryViewModel> value) => NotifyDisplayedEntries();
+
+    partial void OnShowAllFieldsChanged(bool value) => NotifyDisplayedEntries();
 
     partial void OnSearchTextChanged(string value)
     {
+        var previousVisible = VisibleEntries;
         RefreshVisibleEntries();
-        OnPropertyChanged(nameof(IsCommonView));
+        if (ReferenceEquals(previousVisible, VisibleEntries))
+        {
+            NotifyDisplayedEntries();
+        }
+    }
+
+    private void NotifyDisplayedEntries()
+    {
+        var isCommon = IsCommonView;
+        var wasCommon = lastCommonView;
+        lastCommonView = isCommon;
+        if (wasCommon && !isCommon)
+        {
+            // Detach UniformGrid in favor of VirtualizingStackPanel BEFORE binding all entries,
+            // otherwise UniformGrid synchronously materializes every field in the save file.
+            OnPropertyChanged(nameof(IsCommonView));
+            OnPropertyChanged(nameof(DisplayedEntries));
+        }
+        else if (!wasCommon && isCommon)
+        {
+            // Shrink DisplayedEntries to CommonEntries BEFORE attaching UniformGrid,
+            // otherwise UniformGrid briefly materializes all visible entries.
+            OnPropertyChanged(nameof(DisplayedEntries));
+            OnPropertyChanged(nameof(IsCommonView));
+        }
+        else
+        {
+            OnPropertyChanged(nameof(DisplayedEntries));
+        }
     }
 
     partial void OnIsLoadedChanged(bool value) => OnPropertyChanged(nameof(HasNoSearchResults));
@@ -306,8 +375,9 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         await RunCommandAsync(async () =>
         {
             var version = slotLoadVersion;
+            var baseJson = originalJson;
             var entries = Entries.Select(entry => entry.ToEntry()).ToArray();
-            var json = SaveGameEditor.Rebuild(originalJson, entries);
+            var json = await Task.Run(() => SaveGameEditor.Rebuild(baseJson, entries), cancellationToken);
             var savedHash = await snapshotService.UpdateSaveAsync(instanceId, snapshotId, currentSlot, json, cancellationToken, originalSha256);
             if (version == slotLoadVersion)
             {
@@ -356,12 +426,18 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         var service = snapshotService;
         var instId = instanceId;
         var snapId = snapshotId;
+        var currentLocalization = localization;
         try
         {
             var (source, viewModels) = await Task.Run(async () =>
             {
                 var data = await service.ReadSaveForEditingAsync(instId, snapId, slot, cancellationToken, requirePlayerData: allowRecovery);
-                return (data, data.Entries.Select(entry => new SaveEntryViewModel(entry, gameId)).ToArray());
+                var result = new SaveEntryViewModel[data.Entries.Count];
+                for (var i = 0; i < data.Entries.Count; i++)
+                {
+                    result[i] = new SaveEntryViewModel(data.Entries[i], gameId, currentLocalization);
+                }
+                return (data, result);
             }, cancellationToken);
             if (version != slotLoadVersion)
             {

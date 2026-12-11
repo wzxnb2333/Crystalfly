@@ -4,60 +4,68 @@ namespace Crystalfly.Core.Serialization;
 
 public static class AtomicJsonStore
 {
-    public static async Task WriteAsync<T>(
+    public static Task WriteAsync<T>(
         string path,
         T value,
-        CancellationToken cancellationToken = default)
-    {
-        var targetPath = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(targetPath)
-            ?? throw new ArgumentException("Path must include a directory.", nameof(path));
-        Directory.CreateDirectory(directory);
-
-        var temporaryPath = Path.Combine(directory, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
-        try
+        CancellationToken cancellationToken = default) =>
+        Task.Run(async () =>
         {
-            await using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                4096,
-                FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await JsonSerializer.SerializeAsync(stream, value, CrystalflyJson.Options, cancellationToken);
-                await stream.FlushAsync(cancellationToken);
-            }
+            var targetPath = Path.GetFullPath(path);
+            var directory = Path.GetDirectoryName(targetPath)
+                ?? throw new ArgumentException("Path must include a directory.", nameof(path));
+            Directory.CreateDirectory(directory);
 
-            if (File.Exists(targetPath))
+            var temporaryPath = Path.Combine(directory, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
+            var moved = false;
+            try
             {
-                File.Replace(temporaryPath, targetPath, targetPath + ".bak", ignoreMetadataErrors: true);
-            }
-            else
-            {
-                File.Move(temporaryPath, targetPath);
-            }
-        }
-        finally
-        {
-            File.Delete(temporaryPath);
-        }
-    }
+                await using (var stream = new FileStream(
+                    temporaryPath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    65536,
+                    FileOptions.Asynchronous))
+                {
+                    await JsonSerializer.SerializeAsync(stream, value, CrystalflyJson.Options, cancellationToken).ConfigureAwait(false);
+                    await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    stream.Flush(flushToDisk: true);
+                }
 
-    public static async Task<T> ReadAsync<T>(
+                if (File.Exists(targetPath))
+                {
+                    File.Replace(temporaryPath, targetPath, targetPath + ".bak", ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    File.Move(temporaryPath, targetPath);
+                }
+                moved = true;
+            }
+            finally
+            {
+                if (!moved)
+                {
+                    File.Delete(temporaryPath);
+                }
+            }
+        }, cancellationToken);
+
+    public static Task<T> ReadAsync<T>(
         string path,
-        CancellationToken cancellationToken = default)
-    {
-        try
+        CancellationToken cancellationToken = default) =>
+        Task.Run(async () =>
         {
-            return await ReadFileAsync<T>(path, cancellationToken);
-        }
-        catch (Exception exception) when (exception is JsonException or FileNotFoundException
-            && File.Exists(path + ".bak"))
-        {
-            return await ReadFileAsync<T>(path + ".bak", cancellationToken);
-        }
-    }
+            try
+            {
+                return await ReadFileAsync<T>(path, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is JsonException or FileNotFoundException
+                && File.Exists(path + ".bak"))
+            {
+                return await ReadFileAsync<T>(path + ".bak", cancellationToken).ConfigureAwait(false);
+            }
+        }, cancellationToken);
 
     private static async Task<T> ReadFileAsync<T>(string path, CancellationToken cancellationToken)
     {
@@ -66,9 +74,9 @@ public static class AtomicJsonStore
             FileMode.Open,
             FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete,
-            4096,
+            65536,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
-        return await JsonSerializer.DeserializeAsync<T>(stream, CrystalflyJson.Options, cancellationToken)
+        return await JsonSerializer.DeserializeAsync<T>(stream, CrystalflyJson.Options, cancellationToken).ConfigureAwait(false)
             ?? throw new JsonException($"JSON did not contain a {typeof(T).Name} value.");
     }
 }

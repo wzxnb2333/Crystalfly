@@ -332,7 +332,8 @@ public partial class MainWindow
                 viewModel.Loc["Confirm"],
                 viewModel.Loc["Cancel"],
                 plan.Items.Any(item => item.Action != ModDependencyRepairAction.Unresolved),
-                isDangerous: false);
+                isDangerous: false,
+                loc: viewModel.Loc);
             var confirmed = await OverlayDialog.ShowCustomAsync<
                 DependencyPlanDialogView,
                 DependencyPlanDialogViewModel,
@@ -377,7 +378,8 @@ public partial class MainWindow
             viewModel.Loc["Uninstall"],
             viewModel.Loc["Cancel"],
             canConfirm: true,
-            isDangerous: true);
+            isDangerous: true,
+            loc: viewModel.Loc);
         var confirmed = await OverlayDialog.ShowCustomAsync<
             DependencyPlanDialogView,
             DependencyPlanDialogViewModel,

@@ -28,7 +28,7 @@ public sealed class SaveEditorViewModelTests : IDisposable
 
     [Theory]
     [InlineData(GameId.Silksong, "playerData.PreMemoryState.ShellShards", "进入记忆前的状态 · 甲壳碎片")]
-    [InlineData(GameId.Silksong, "QuestCompletionData.savedData[7].Data.IsAccepted", "心愿完成记录 · 第 8 项 · 已接受")]
+    [InlineData(GameId.Silksong, "QuestCompletionData.savedData[7].Data.IsAccepted", "祈愿完成记录 · 第 8 项 · 已接受")]
     [InlineData(GameId.Silksong, "playerData.ToolEquips.savedData[2].Data.Slots[10].EquippedTool", "纹章工具配置 · 第 3 项 · 槽位 11 · 已装备工具")]
     [InlineData(GameId.HollowKnight, "playerData.killedBlowFly", "肥波 · 击败记录")]
     [InlineData(GameId.HollowKnight, "sceneData.geoRocks[3].hitsLeft", "场景数据 · 吉欧矿石 · 第 4 项 · 剩余敲击次数")]
@@ -49,6 +49,42 @@ public sealed class SaveEditorViewModelTests : IDisposable
         var entry = new SaveEntryViewModel(new(path, "Hunter", SaveEntry.KindString), GameId.Silksong);
         Assert.Equal(path, entry.DisplayName);
         Assert.Null(entry.LocalizedValue);
+    }
+
+    [Fact]
+    public void Silksong_catalog_matches_official_terminology_for_abilities_stations_items_and_areas()
+    {
+        Assert.Equal("织忆弦针", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasNeedolin")?.Name);
+        Assert.Equal("疾风步（冲刺）", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasDash")?.Name);
+        Assert.Equal("蛛攀术（蹬墙跳）", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasWalljump")?.Name);
+        Assert.Equal("雪灵披风（二段跳）", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasDoubleJump")?.Name);
+        Assert.Equal("飘泊者披风（滑翔）", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasBrolly")?.Name);
+        Assert.Equal("飞针冲刺（飞针索）", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasHarpoonDash")?.Name);
+        Assert.Equal("丝之矛", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasNeedleThrow")?.Name);
+        Assert.Equal("灵丝风暴", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasThreadSphere")?.Name);
+        Assert.Equal("十字绣（弹反）", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasParry")?.Name);
+        Assert.Equal("制作匣升级", SaveFieldCatalog.Find(GameId.Silksong, "playerData.ToolKitUpgrades")?.Name);
+        Assert.Equal("盟地商人的面具碎片", SaveFieldCatalog.Find(GameId.Silksong, "playerData.MerchantEnclaveShellFragment")?.Name);
+        Assert.Equal("已开通罪石牢狱钟道站", SaveFieldCatalog.Find(GameId.Silksong, "playerData.UnlockedPeakStation")?.Name);
+        Assert.Equal("已开通始源钟殿圣脉枢管", SaveFieldCatalog.Find(GameId.Silksong, "playerData.UnlockedEnclaveTube")?.Name);
+        Assert.Equal("持有怠惰之钥", SaveFieldCatalog.Find(GameId.Silksong, "playerData.HasSlabKeyA")?.Name);
+        Assert.Equal("已取得甲壳标记", SaveFieldCatalog.Find(GameId.Silksong, "playerData.hasMarker_a")?.Name);
+        Assert.Equal("已遭遇崇高圣母 灵丝", SaveFieldCatalog.Find(GameId.Silksong, "playerData.encounteredSilk")?.Name);
+        Assert.Equal("已击败痛苦的特罗比奥", SaveFieldCatalog.Find(GameId.Silksong, "playerData.defeatedTormentedTrobbio")?.Name);
+        Assert.Equal("已遇见织姬", SaveFieldCatalog.Find(GameId.Silksong, "playerData.MetSeamstress")?.Name);
+
+        Assert.Equal("远野", SaveFieldCatalog.ValueName(GameId.Silksong, "FastTravelLocations", "BoneforestEast"));
+        Assert.Equal("风蚀长阶", SaveFieldCatalog.ValueName(GameId.Silksong, "FastTravelLocations", "CoralTower"));
+        Assert.Equal("罪石牢狱", SaveFieldCatalog.ValueName(GameId.Silksong, "FastTravelLocations", "Peak"));
+        Assert.Equal("忆境纪念盒", SaveFieldCatalog.ValueName(GameId.Silksong, "EventTypes", "MemoryLocket"));
+        Assert.Equal("简易钥匙", SaveFieldCatalog.ValueName(GameId.Silksong, "EventTypes", "SimpleKey"));
+        Assert.Equal("灵丝轴碎片", SaveFieldCatalog.ValueName(GameId.Silksong, "EventTypes", "SpoolPiece"));
+        Assert.Equal("第二幕魂丝陷阱结局", SaveFieldCatalog.ValueName(GameId.Silksong, "CompletionState", "Act2SoulSnare"));
+        Assert.Equal("无名镇", SaveFieldCatalog.ValueName(GameId.Silksong, "scene", "abandoned_town"));
+        Assert.Equal("终界站", SaveFieldCatalog.ValueName(GameId.Silksong, "scene", "tube_hub"));
+        Assert.Equal("忆境 · 原初罪者", SaveFieldCatalog.ValueName(GameId.Silksong, "scene", "memory_first_sinner"));
+        Assert.Equal("过场 · 钟道兽 · 旅行", SaveFieldCatalog.ValueName(GameId.Silksong, "scene", "cinematic_stag_travel"));
+        Assert.Equal("织姬的小屋", SaveFieldCatalog.ValueName(GameId.Silksong, "ExtraRestZones", "SeamstressHut"));
     }
 
     [Fact]
@@ -256,6 +292,42 @@ public sealed class SaveEditorViewModelTests : IDisposable
         Assert.IsType<SaveChangedException>(error);
         Assert.True(editor.IsDirty);
         Assert.False(File.Exists(target));
+    }
+
+    [Fact]
+    public async Task Replacing_entries_under_active_search_never_notifies_stale_displayed_entries()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(root, "instances/instance/local-low"));
+        await SaveFileCodec.EncryptAsync(Path.Combine(directory.FullName, "user1.dat"), """{"playerData":{"geo":10,"health":5}}""");
+        await SaveFileCodec.EncryptAsync(Path.Combine(directory.FullName, "user2.dat"), """{"playerData":{"geo":99,"health":8}}""");
+
+        var service = new NamedSnapshotService(root, $"Crystalfly.StaleDisplayed.{Guid.NewGuid():N}", new IdleProcessProbe());
+        var editor = new SaveEditorViewModel(service, "instance", null, "存档");
+        await editor.InitializeAsync();
+
+        editor.SearchText = "geo";
+        Assert.Equal("10", Assert.Single(editor.DisplayedEntries).Value);
+
+        var observedDisplayed = new List<IReadOnlyList<SaveEntryViewModel>>();
+        var staleObserved = false;
+        editor.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SaveEditorViewModel.DisplayedEntries))
+            {
+                var currentSet = new HashSet<SaveEntryViewModel>(editor.Entries);
+                if (editor.DisplayedEntries.Any(entry => !currentSet.Contains(entry)))
+                {
+                    staleObserved = true;
+                }
+                observedDisplayed.Add(editor.DisplayedEntries);
+            }
+        };
+
+        await editor.SelectSlotAsync("user2.dat");
+
+        Assert.False(staleObserved);
+        Assert.NotEmpty(observedDisplayed);
+        Assert.Equal("99", Assert.Single(editor.DisplayedEntries).Value);
     }
 
     public void Dispose()

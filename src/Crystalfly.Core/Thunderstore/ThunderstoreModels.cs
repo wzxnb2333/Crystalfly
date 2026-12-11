@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using Crystalfly.Core.Models;
 
@@ -5,6 +6,8 @@ namespace Crystalfly.Core.Thunderstore;
 
 public sealed record ThunderstorePackage
 {
+    private static readonly ConditionalWeakTable<IReadOnlyList<ThunderstoreVersion>, LatestBox> LatestCache = new();
+
     [JsonPropertyName("name")] public string Name { get; init; } = "";
     [JsonPropertyName("owner")] public string Owner { get; init; } = "";
     [JsonPropertyName("full_name")] public string FullName { get; init; } = "";
@@ -15,9 +18,31 @@ public sealed record ThunderstorePackage
     [JsonPropertyName("date_updated")] public DateTimeOffset UpdatedAt { get; init; }
     [JsonPropertyName("versions")] public IReadOnlyList<ThunderstoreVersion> Versions { get; init; } = [];
     [JsonIgnore] public bool IsModpack => Categories.Contains("Modpacks", StringComparer.OrdinalIgnoreCase);
-    [JsonIgnore] public ThunderstoreVersion? Latest => Versions.Where(version => version.IsActive)
-        .OrderByDescending(version => ThunderstoreIdentity.Version(version.VersionNumber)).FirstOrDefault();
+    [JsonIgnore] public ThunderstoreVersion? Latest => LatestCache.GetValue(Versions, ComputeLatest).Value;
     public override string ToString() => FullName;
+
+    private static LatestBox ComputeLatest(IReadOnlyList<ThunderstoreVersion> versions)
+    {
+        ThunderstoreVersion? best = null;
+        Version? bestVersion = null;
+        for (var i = 0; i < versions.Count; i++)
+        {
+            var candidate = versions[i];
+            if (!candidate.IsActive)
+            {
+                continue;
+            }
+            var parsed = ThunderstoreIdentity.Version(candidate.VersionNumber);
+            if (bestVersion is null || parsed > bestVersion)
+            {
+                bestVersion = parsed;
+                best = candidate;
+            }
+        }
+        return new LatestBox(best);
+    }
+
+    private sealed record LatestBox(ThunderstoreVersion? Value);
 }
 
 public sealed record ThunderstoreVersion

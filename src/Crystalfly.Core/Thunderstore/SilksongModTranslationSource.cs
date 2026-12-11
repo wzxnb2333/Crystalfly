@@ -13,12 +13,19 @@ public sealed class SilksongModTranslationSource
     private const int MaximumCatalogBytes = 16 * 1024 * 1024;
     private const int MaximumDocumentBytes = 1024 * 1024;
     private static readonly Uri RemoteRoot = new("https://raw.githubusercontent.com/wzxnb2333/Crystalfly/main/catalog/");
+    private static readonly Lazy<CatalogSnapshot> EmbeddedSnapshot =
+        new(() =>
+        {
+            var catalog = Validate(LoadEmbedded());
+            return new CatalogSnapshot(catalog, BuildIndex(catalog));
+        });
     private readonly HttpClient? client;
     private readonly string? cacheRoot;
     private readonly INetworkPolicy? networkPolicy;
-    private readonly SilksongModTranslationCatalog embedded;
+    private readonly CatalogSnapshot? customBaseline;
     private readonly SemaphoreSlim refreshGate = new(1, 1);
-    public SilksongModTranslationCatalog Catalog { get; private set; }
+    private volatile CatalogSnapshot? state;
+    public SilksongModTranslationCatalog Catalog => CurrentSnapshot().Catalog;
 
     public SilksongModTranslationSource(HttpClient? client = null, string? cacheRoot = null,
         INetworkPolicy? networkPolicy = null, SilksongModTranslationCatalog? baseline = null)
@@ -26,20 +33,38 @@ public sealed class SilksongModTranslationSource
         this.client = client;
         this.cacheRoot = cacheRoot is null ? null : Path.GetFullPath(cacheRoot);
         this.networkPolicy = networkPolicy;
-        embedded = Validate(baseline ?? LoadEmbedded());
-        Catalog = embedded;
+        if (baseline is not null)
+        {
+            var validated = Validate(baseline);
+            customBaseline = new CatalogSnapshot(validated, BuildIndex(validated));
+            state = customBaseline;
+        }
+        else if (!EmbeddedSnapshot.IsValueCreated)
+        {
+            // Warm the 426 KB embedded translation catalog on a background thread so
+            // creating the ViewModel on startup or game-switch never blocks the UI thread.
+            _ = Task.Run(static () => _ = EmbeddedSnapshot.Value);
+        }
     }
 
+    private CatalogSnapshot BaselineSnapshot() => customBaseline ?? EmbeddedSnapshot.Value;
+
+    private CatalogSnapshot CurrentSnapshot() => state ?? BaselineSnapshot();
+
     public SilksongModTranslationEntry? Find(string fullName) =>
-        Catalog.Mods.FirstOrDefault(item => item.FullName.Equals(fullName, StringComparison.Ordinal));
+        CurrentSnapshot().Index.TryGetValue(fullName, out var entry) ? entry : null;
 
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    public async Task RefreshAsync(bool offline, CancellationToken token = default)
+    public Task RefreshAsync(bool offline, CancellationToken token = default) =>
+        Task.Run(() => RefreshCoreAsync(offline, token), token);
+
+    private async Task RefreshCoreAsync(bool offline, CancellationToken token)
     {
-        await refreshGate.WaitAsync(token);
+        await refreshGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
+            var baseline = BaselineSnapshot();
             if (cacheRoot is not null)
             {
                 try
@@ -47,10 +72,12 @@ public sealed class SilksongModTranslationSource
                     var path = SafeCachePath("index.json");
                     if (File.Exists(path))
                     {
-                        await using var input = File.OpenRead(path);
-                        var bytes = await ThunderstoreCatalogSource.ReadBoundedAsync(input, MaximumCatalogBytes, token);
+                        await using var input = new FileStream(
+                            path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
+                            FileOptions.Asynchronous | FileOptions.SequentialScan);
+                        var bytes = await ThunderstoreCatalogSource.ReadBoundedAsync(input, MaximumCatalogBytes, token).ConfigureAwait(false);
                         var cached = Parse(bytes);
-                        if (cached.UpdatedAt >= embedded.UpdatedAt) Catalog = Merge(embedded, cached);
+                        if (cached.UpdatedAt >= baseline.Catalog.UpdatedAt) SetCatalog(Merge(baseline.Catalog, cached));
                     }
                 }
                 catch (Exception error) when (Recoverable(error, token)) { }
@@ -60,12 +87,13 @@ public sealed class SilksongModTranslationSource
             linked.CancelAfter(TimeSpan.FromSeconds(15));
             try
             {
-                var bytes = await DownloadAsync(new(RemoteRoot, "silksong-mod-translations.zh-CN.v1.json"), MaximumCatalogBytes, linked.Token);
+                var bytes = await DownloadAsync(new(RemoteRoot, "silksong-mod-translations.zh-CN.v1.json"), MaximumCatalogBytes, linked.Token).ConfigureAwait(false);
                 var update = Parse(bytes);
-                if (update.UpdatedAt < Catalog.UpdatedAt) return;
-                var merged = Merge(Catalog, update);
-                if (cacheRoot is not null) await AtomicJsonStore.WriteAsync(SafeCachePath("index.json"), merged, linked.Token);
-                Catalog = merged;
+                var current = CurrentSnapshot().Catalog;
+                if (update.UpdatedAt < current.UpdatedAt) return;
+                var merged = Merge(current, update);
+                if (cacheRoot is not null) await AtomicJsonStore.WriteAsync(SafeCachePath("index.json"), merged, linked.Token).ConfigureAwait(false);
+                SetCatalog(merged);
             }
             catch (Exception error) when (Recoverable(error, token)) { }
         }
@@ -82,18 +110,19 @@ public sealed class SilksongModTranslationSource
         if (document.Missing) return new("", null, true);
         var stem = name[..^3];
         var relative = $"{fullName}/{version}/{stem}";
-        var original = await ReadTextAsync(relative + ".en.md", document.SourceSha256!, offline, token);
+        var original = await ReadTextAsync(relative + ".en.md", document.SourceSha256!, offline, token).ConfigureAwait(false);
         if (original is null) return null;
         if (string.IsNullOrWhiteSpace(original)) return new("", null, true);
         var chinese = document.TranslationSha256 is null ? null
-            : await ReadTextAsync(relative + ".zh-CN.md", document.TranslationSha256, offline, token);
+            : await ReadTextAsync(relative + ".zh-CN.md", document.TranslationSha256, offline, token).ConfigureAwait(false);
         // A failed translation-only update must not hide a verified baseline of the same original.
-        var baselineDocument = embedded.Mods.FirstOrDefault(item => item.FullName == fullName)?.Versions
+        var baselineIndex = BaselineSnapshot().Index;
+        var baselineDocument = (baselineIndex.TryGetValue(fullName, out var baselineEntry) ? baselineEntry : null)?.Versions
             .FirstOrDefault(item => item.Version == version)?.Documents.GetValueOrDefault(name);
         if (chinese is null && baselineDocument?.TranslationSha256 is { } baselineHash
             && baselineDocument.SourceSha256?.Equals(document.SourceSha256, StringComparison.OrdinalIgnoreCase) == true
             && !baselineHash.Equals(document.TranslationSha256, StringComparison.OrdinalIgnoreCase))
-            chinese = await ReadTextAsync(relative + ".zh-CN.md", baselineHash, offline: true, token);
+            chinese = await ReadTextAsync(relative + ".zh-CN.md", baselineHash, offline: true, token).ConfigureAwait(false);
         return new(original, chinese, false);
     }
 
@@ -107,7 +136,7 @@ public sealed class SilksongModTranslationSource
                 if (File.Exists(path))
                 {
                     await using var stream = File.OpenRead(path);
-                    var bytes = await ThunderstoreCatalogSource.ReadBoundedAsync(stream, MaximumDocumentBytes, token);
+                    var bytes = await ThunderstoreCatalogSource.ReadBoundedAsync(stream, MaximumDocumentBytes, token).ConfigureAwait(false);
                     if (Matches(bytes, expectedHash)) return Decode(bytes);
                 }
             }
@@ -116,7 +145,7 @@ public sealed class SilksongModTranslationSource
         await using var resource = typeof(SilksongModTranslationSource).Assembly.GetManifestResourceStream(ResourcePrefix + relative);
         if (resource is not null)
         {
-            var bytes = await ThunderstoreCatalogSource.ReadBoundedAsync(resource, MaximumDocumentBytes, token);
+            var bytes = await ThunderstoreCatalogSource.ReadBoundedAsync(resource, MaximumDocumentBytes, token).ConfigureAwait(false);
             if (Matches(bytes, expectedHash)) return Decode(bytes);
         }
         if (offline || client is null || networkPolicy?.IsOffline == true) return null;
@@ -124,7 +153,7 @@ public sealed class SilksongModTranslationSource
         linked.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            var bytes = await DownloadAsync(new(RemoteRoot, "silksong-mod-documents/" + relative), MaximumDocumentBytes, linked.Token);
+            var bytes = await DownloadAsync(new(RemoteRoot, "silksong-mod-documents/" + relative), MaximumDocumentBytes, linked.Token).ConfigureAwait(false);
             if (!Matches(bytes, expectedHash)) return null;
             var text = Decode(bytes);
             if (cacheRoot is not null)
@@ -132,13 +161,18 @@ public sealed class SilksongModTranslationSource
                 var path = SafeCachePath("documents/" + relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 var temporary = path + "." + Guid.NewGuid().ToString("N") + ".part";
+                var moved = false;
                 try
                 {
-                    await File.WriteAllBytesAsync(temporary, bytes, linked.Token);
+                    await File.WriteAllBytesAsync(temporary, bytes, linked.Token).ConfigureAwait(false);
                     InstanceDirectory.RejectReparseAncestors(path);
                     File.Move(temporary, path, overwrite: true);
+                    moved = true;
                 }
-                finally { File.Delete(temporary); }
+                finally
+                {
+                    if (!moved) File.Delete(temporary);
+                }
             }
             return text;
         }
@@ -147,11 +181,11 @@ public sealed class SilksongModTranslationSource
 
     private async Task<byte[]> DownloadAsync(Uri uri, int limit, CancellationToken token)
     {
-        using var response = await client!.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
+        using var response = await client!.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("Translation response is too large.");
-        await using var input = await response.Content.ReadAsStreamAsync(token);
-        return await ThunderstoreCatalogSource.ReadBoundedAsync(input, limit, token);
+        await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        return await ThunderstoreCatalogSource.ReadBoundedAsync(input, limit, token).ConfigureAwait(false);
     }
 
     private string SafeCachePath(string relative)
@@ -227,13 +261,34 @@ public sealed class SilksongModTranslationSource
         foreach (var item in overlay.Mods)
         {
             if (mods.TryGetValue(item.FullName, out var previous))
-                mods[item.FullName] = item with { Versions = previous.Versions.Where(v => !item.Versions.Any(u => u.Version == v.Version)).Concat(item.Versions).ToArray() };
+            {
+                var overlayVersions = new HashSet<string>(item.Versions.Count, StringComparer.Ordinal);
+                for (var i = 0; i < item.Versions.Count; i++) overlayVersions.Add(item.Versions[i].Version);
+                mods[item.FullName] = item with { Versions = previous.Versions.Where(v => !overlayVersions.Contains(v.Version)).Concat(item.Versions).ToArray() };
+            }
             else mods[item.FullName] = item;
         }
         var categories = new Dictionary<string, string>(baseline.CategoryNames, StringComparer.Ordinal);
         foreach (var item in overlay.CategoryNames) categories[item.Key] = item.Value;
         return overlay with { Mods = mods.Values.OrderBy(item => item.FullName, StringComparer.Ordinal).ToArray(), CategoryNames = categories };
     }
+
+    private void SetCatalog(SilksongModTranslationCatalog catalog) =>
+        state = new CatalogSnapshot(catalog, BuildIndex(catalog));
+
+    private static Dictionary<string, SilksongModTranslationEntry> BuildIndex(SilksongModTranslationCatalog catalog)
+    {
+        var index = new Dictionary<string, SilksongModTranslationEntry>(catalog.Mods.Count, StringComparer.Ordinal);
+        for (var i = 0; i < catalog.Mods.Count; i++)
+        {
+            index[catalog.Mods[i].FullName] = catalog.Mods[i];
+        }
+        return index;
+    }
+
+    private sealed record CatalogSnapshot(
+        SilksongModTranslationCatalog Catalog,
+        Dictionary<string, SilksongModTranslationEntry> Index);
 
     private static void Text(string? text, int limit)
     {

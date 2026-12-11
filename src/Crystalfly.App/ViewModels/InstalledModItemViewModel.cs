@@ -51,7 +51,8 @@ public partial class InstalledModItemViewModel : ViewModelBase
         MarketModItemViewModel? marketDisplay = null,
         string? ownershipDisplayName = null,
         string? healthDisplayName = null,
-        string? instanceRoot = null)
+        string? instanceRoot = null,
+        string? precomputedInstallDate = null)
     {
         ArgumentNullException.ThrowIfNull(discovery);
         ArgumentNullException.ThrowIfNull(healthReport);
@@ -73,7 +74,7 @@ public partial class InstalledModItemViewModel : ViewModelBase
             healthReport.Status.ToString(),
             marketDisplay?.SearchText
         }.Where(value => !string.IsNullOrWhiteSpace(value)));
-        InstallDateText = FormatInstallDate(instanceRoot, receipt);
+        InstallDateText = precomputedInstallDate ?? FormatInstallDate(instanceRoot, receipt);
     }
 
     public ModDiscoveryEntry Discovery { get; }
@@ -237,7 +238,7 @@ public partial class InstalledModItemViewModel : ViewModelBase
         };
     }
 
-    private static string FormatInstallDate(string? instanceRoot, InstalledModReceipt? receipt)
+    internal static string FormatInstallDate(string? instanceRoot, InstalledModReceipt? receipt)
     {
         if (string.IsNullOrWhiteSpace(instanceRoot) || receipt is null || receipt.Files.Count == 0)
         {

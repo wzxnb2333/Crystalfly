@@ -131,6 +131,15 @@ public sealed partial class DownloadQueueGroupItemViewModel : ViewModelBase
         set => SetProperty(ref isExpanded, value);
     }
 
+    private static readonly string[] GroupProperties =
+    [
+        nameof(Name), nameof(TargetInstanceName), nameof(State), nameof(StateText),
+        nameof(StageText), nameof(Error), nameof(Progress), nameof(ProgressText),
+        nameof(SpeedText), nameof(CanCancel), nameof(CanRetry), nameof(HasError),
+        nameof(EtaText), nameof(ErrorCategory), nameof(ErrorCategoryText), nameof(ErrorSummaryText),
+        nameof(DurationText), nameof(HasDuration)
+    ];
+
     public void Update(DownloadQueueGroup value, LocalizationViewModel valueLocalization)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -138,16 +147,9 @@ public sealed partial class DownloadQueueGroupItemViewModel : ViewModelBase
         group = value;
         localization = valueLocalization;
         UpdateItems(value.Items, valueLocalization);
-        foreach (var property in new[]
-                 {
-                     nameof(Name), nameof(TargetInstanceName), nameof(State), nameof(StateText),
-                     nameof(StageText), nameof(Error), nameof(Progress), nameof(ProgressText),
-                     nameof(SpeedText), nameof(CanCancel), nameof(CanRetry), nameof(HasError),
-                     nameof(EtaText), nameof(ErrorCategory), nameof(ErrorCategoryText), nameof(ErrorSummaryText),
-                     nameof(DurationText), nameof(HasDuration)
-                 })
+        for (var i = 0; i < GroupProperties.Length; i++)
         {
-            OnPropertyChanged(property);
+            OnPropertyChanged(GroupProperties[i]);
         }
     }
 
@@ -155,8 +157,19 @@ public sealed partial class DownloadQueueGroupItemViewModel : ViewModelBase
         IReadOnlyList<DownloadQueueItem> values,
         LocalizationViewModel valueLocalization)
     {
-        if (Items.Count == values.Count
-            && Items.Select(item => item.Id).SequenceEqual(values.Select(item => item.Id), StringComparer.Ordinal))
+        var sameOrder = Items.Count == values.Count;
+        if (sameOrder)
+        {
+            for (var index = 0; index < values.Count; index++)
+            {
+                if (!string.Equals(Items[index].Id, values[index].Id, StringComparison.Ordinal))
+                {
+                    sameOrder = false;
+                    break;
+                }
+            }
+        }
+        if (sameOrder)
         {
             for (var index = 0; index < values.Count; index++)
             {
@@ -219,19 +232,38 @@ public sealed class DownloadQueueItemViewModel : ViewModelBase
 
     public bool HasError => !string.IsNullOrWhiteSpace(item.Error);
 
+    private static readonly string[] ItemProperties =
+    [
+        nameof(Name), nameof(Version), nameof(StateText), nameof(StageText),
+        nameof(Error), nameof(Progress), nameof(ProgressText), nameof(SpeedText),
+        nameof(EtaText), nameof(RetryCount), nameof(RetryText), nameof(HasRetries),
+        nameof(HasError)
+    ];
+
     public void Update(DownloadQueueItem value, LocalizationViewModel valueLocalization)
     {
-        item = value ?? throw new ArgumentNullException(nameof(value));
-        localization = valueLocalization ?? throw new ArgumentNullException(nameof(valueLocalization));
-        foreach (var property in new[]
-                 {
-                     nameof(Name), nameof(Version), nameof(StateText), nameof(StageText),
-                     nameof(Error), nameof(Progress), nameof(ProgressText), nameof(SpeedText),
-                     nameof(EtaText), nameof(RetryCount), nameof(RetryText), nameof(HasRetries),
-                     nameof(HasError)
-                 })
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(valueLocalization);
+        var previous = item;
+        var sameLocalization = ReferenceEquals(localization, valueLocalization);
+        item = value;
+        localization = valueLocalization;
+        if (sameLocalization
+            && string.Equals(previous.Name, value.Name, StringComparison.Ordinal)
+            && string.Equals(previous.Version, value.Version, StringComparison.Ordinal)
+            && previous.State == value.State
+            && string.Equals(previous.Stage, value.Stage, StringComparison.Ordinal)
+            && string.Equals(previous.Error, value.Error, StringComparison.Ordinal)
+            && previous.CompletedBytes == value.CompletedBytes
+            && previous.TotalBytes == value.TotalBytes
+            && previous.BytesPerSecond.Equals(value.BytesPerSecond)
+            && previous.RetryCount == value.RetryCount)
         {
-            OnPropertyChanged(property);
+            return;
+        }
+        for (var i = 0; i < ItemProperties.Length; i++)
+        {
+            OnPropertyChanged(ItemProperties[i]);
         }
     }
 }

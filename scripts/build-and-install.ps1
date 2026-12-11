@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Version,
+    [string]$InstallDirectory,
     [string]$IsccPath,
     [string]$ErrorReportingConfig,
     [switch]$UnsignedLocal,
@@ -9,7 +10,84 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$InstallDirectory = 'D:\Program Files\Crystalfly'
+$UninstallRegistryPaths = @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{5B0B81C8-D29A-46E5-A731-B889F5C2BE34}_is1',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{5B0B81C8-D29A-46E5-A731-B889F5C2BE34}_is1',
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{5B0B81C8-D29A-46E5-A731-B889F5C2BE34}_is1'
+)
+
+function Get-RegisteredInstallDirectory {
+    param(
+        [string[]]$RegistryPaths = $UninstallRegistryPaths
+    )
+
+    foreach ($registryPath in $RegistryPaths) {
+        if (-not (Test-Path -LiteralPath $registryPath)) {
+            continue
+        }
+
+        $entry = Get-ItemProperty -LiteralPath $registryPath -ErrorAction SilentlyContinue
+        foreach ($propertyName in 'InstallLocation', 'Inno Setup: App Path') {
+            $candidate = $entry.$propertyName
+            if (-not [string]::IsNullOrWhiteSpace($candidate)) {
+                return [string]$candidate
+            }
+        }
+    }
+
+    return $null
+}
+
+function Normalize-InstallDirectory {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.Path]::IsPathRooted($Path)) {
+        throw "Installation directory '$Path' must be an absolute path."
+    }
+
+    $fullPath = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    $root = ([IO.Path]::GetPathRoot($fullPath) ?? '').TrimEnd('\', '/')
+    if ([string]::IsNullOrWhiteSpace($fullPath) -or [string]::Equals($fullPath, $root, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Installation directory '$Path' must not be a drive root."
+    }
+
+    return $fullPath
+}
+
+function Resolve-InstallDirectory {
+    param(
+        [string]$RequestedDirectory,
+        [string]$EnvironmentDirectory = $env:CRYSTALFLY_INSTALL_DIR,
+        [string]$RegisteredDirectory,
+        [switch]$SkipRegistryLookup,
+        [string]$DefaultProgramFiles = $env:ProgramFiles
+    )
+
+    $candidate = $RequestedDirectory
+    if ([string]::IsNullOrWhiteSpace($candidate)) {
+        $candidate = $EnvironmentDirectory
+    }
+    if ([string]::IsNullOrWhiteSpace($candidate) -and -not $SkipRegistryLookup) {
+        $candidate = if ([string]::IsNullOrWhiteSpace($RegisteredDirectory)) {
+            Get-RegisteredInstallDirectory
+        }
+        else {
+            $RegisteredDirectory
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($candidate)) {
+        if ([string]::IsNullOrWhiteSpace($DefaultProgramFiles)) {
+            throw 'Unable to determine default installation directory. Pass -InstallDirectory or set CRYSTALFLY_INSTALL_DIR.'
+        }
+
+        $candidate = Join-Path $DefaultProgramFiles 'Crystalfly'
+    }
+
+    Normalize-InstallDirectory -Path $candidate
+}
 
 function Get-ProjectVersion {
     param(
@@ -51,19 +129,14 @@ function Get-InstallerArguments {
         [string]$TargetDirectory
     )
 
-    if (-not [string]::Equals(
-        [IO.Path]::GetFullPath($TargetDirectory).TrimEnd('\\'),
-        $InstallDirectory,
-        [StringComparison]::OrdinalIgnoreCase)) {
-        throw "The installation directory must be '$InstallDirectory'."
-    }
+    $normalizedDirectory = Normalize-InstallDirectory -Path $TargetDirectory
 
     @(
         '/VERYSILENT'
         '/SUPPRESSMSGBOXES'
         '/NORESTART'
         '/SP-'
-        ('/DIR="{0}"' -f $InstallDirectory)
+        ('/DIR="{0}"' -f $normalizedDirectory)
     )
 }
 
@@ -130,6 +203,8 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = Get-ProjectVersion -ProjectRoot $projectRoot
 }
 
+$resolvedInstallDirectory = Resolve-InstallDirectory -RequestedDirectory $InstallDirectory
+
 $buildScript = Join-Path $PSScriptRoot 'build-release.ps1'
 if (-not (Test-Path -LiteralPath $buildScript -PathType Leaf)) {
     throw "Release build script was not found at '$buildScript'."
@@ -149,7 +224,7 @@ if ($UnsignedLocal) {
 if ($RunTests) {
     $buildArguments += '-RunTests'
 }
-Assert-CrystalflyIsStopped -TargetDirectory $InstallDirectory
+Assert-CrystalflyIsStopped -TargetDirectory $resolvedInstallDirectory
 & pwsh @buildArguments
 if ($LASTEXITCODE -ne 0) {
     throw "Release build failed with exit code $LASTEXITCODE."
@@ -160,7 +235,7 @@ if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
     throw "Release build did not create '$installer'."
 }
 
-Invoke-Installer -InstallerPath $installer -Arguments (Get-InstallerArguments -TargetDirectory $InstallDirectory)
-Assert-InstalledVersion -TargetDirectory $InstallDirectory -ReleaseVersion $Version
+Invoke-Installer -InstallerPath $installer -Arguments (Get-InstallerArguments -TargetDirectory $resolvedInstallDirectory)
+Assert-InstalledVersion -TargetDirectory $resolvedInstallDirectory -ReleaseVersion $Version
 
-Write-Host "Crystalfly $Version was installed to '$InstallDirectory'."
+Write-Host "Crystalfly $Version was installed to '$resolvedInstallDirectory'."

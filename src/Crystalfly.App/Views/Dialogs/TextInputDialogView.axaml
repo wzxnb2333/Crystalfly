@@ -13,12 +13,14 @@
 
     <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="12">
         <TextBlock Classes="cfp-section-title"
+                   Margin="0,0,32,0"
                    Text="{Binding Title}"
                    TextWrapping="Wrap" />
         <TextBlock Grid.Row="1"
                    Text="{Binding Message}"
                    TextWrapping="Wrap" />
         <TextBox Grid.Row="2"
+                 Classes="cfp-input"
                  Text="{Binding Text, Mode=TwoWay}"
                  PlaceholderText="{Binding Placeholder}"
                  MinWidth="320"

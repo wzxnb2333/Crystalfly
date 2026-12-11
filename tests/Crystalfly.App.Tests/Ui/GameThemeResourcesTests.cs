@@ -68,7 +68,7 @@ public sealed class GameThemeResourcesTests
             Assert.Equal(byte.MaxValue, ResourceColor("DialogBackground", variant).A);
             Assert.Equal(byte.MaxValue, surface.A);
             Assert.InRange(ResourceColor("CfSurfaceTranslucentBrush", variant).A, (byte)180, (byte)224);
-            Assert.InRange(ResourceColor("CfChromeTranslucentBrush", variant).A, (byte)150, (byte)200);
+            Assert.InRange(ResourceColor("CfChromeTranslucentBrush", variant).A, (byte)150, (byte)224);
             Assert.Equal(ResourceColor("CfDangerBrush", ThemeVariant.Dark), ResourceColor("CfDangerBrush", variant));
             Assert.Equal(ResourceColor("CfWarningBrush", ThemeVariant.Dark), ResourceColor("CfWarningBrush", variant));
 

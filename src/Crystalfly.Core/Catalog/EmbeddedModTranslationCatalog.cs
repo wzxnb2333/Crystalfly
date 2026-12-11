@@ -8,7 +8,11 @@ public static class EmbeddedModTranslationCatalog
 {
     private const string ResourceName = "Crystalfly.Core.Data.mod-translations.zh-CN.v1.json";
 
-    public static ModTranslationCatalog Load()
+    private static readonly Lazy<ModTranslationCatalog> Cached = new(LoadCore);
+
+    public static ModTranslationCatalog Load() => Cached.Value;
+
+    private static ModTranslationCatalog LoadCore()
     {
         using var stream = typeof(EmbeddedModTranslationCatalog).Assembly
             .GetManifestResourceStream(ResourceName)

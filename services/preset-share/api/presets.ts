@@ -3,6 +3,12 @@ import { PresetValidationError } from "../src/core.js";
 import { PresetService } from "../src/preset-service.js";
 import { RedisPresetStore } from "../src/redis-store.js";
 
+let cachedService: PresetService | null = null;
+
+function getService(): PresetService {
+    return (cachedService ??= new PresetService(new RedisPresetStore()));
+}
+
 async function handler(request: Request): Promise<Response> {
     if (request.method === "OPTIONS") {
         return empty(request, 204);
@@ -13,7 +19,7 @@ async function handler(request: Request): Promise<Response> {
 
     try {
         const input = await readJsonBody(request);
-        const result = await new PresetService(new RedisPresetStore()).create(clientIp(request), input);
+        const result = await getService().create(clientIp(request), input);
         return json(request, 201, result);
     } catch (error) {
         return handleError(request, error);

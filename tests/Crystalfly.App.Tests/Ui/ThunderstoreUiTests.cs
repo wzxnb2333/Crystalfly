@@ -455,6 +455,41 @@ public sealed partial class ThunderstoreUiTests
     }
 
     [AvaloniaFact]
+    public void Market_rows_without_description_vertically_center_title_with_icon()
+    {
+        using var client = new HttpClient();
+        var model = CreateModel(client, UiLanguage.SimplifiedChinese);
+        var package = new ThunderstorePackage
+        {
+            Name = "NoDescriptionMod",
+            Owner = "Author",
+            FullName = "Author-NoDescriptionMod",
+            Versions = [new() { VersionNumber = "1.0.0", Name = "NoDescriptionMod", Description = "" }]
+        };
+        model.Packages.Add(package);
+        var view = new ThunderstoreView { DataContext = model };
+        var window = new Window { Content = view, Width = 700, Height = 600 };
+        window.Show();
+        try
+        {
+            Layout(window);
+            var icon = Assert.Single(view.GetVisualDescendants().OfType<ThunderstorePackageIconImage>());
+            var iconTile = Assert.Single(icon.GetVisualAncestors().OfType<Border>(), item => item.Width == 40 && item.Height == 40);
+            var row = Assert.Single(icon.GetVisualAncestors().OfType<ListBoxItem>());
+            var title = Assert.Single(row.GetVisualDescendants().OfType<TextBlock>(),
+                item => item.IsEffectivelyVisible && item.Text == "NoDescriptionMod");
+            var description = Assert.Single(row.GetVisualDescendants().OfType<TextBlock>(),
+                item => item.Classes.Contains("cfp-meta") && Grid.GetRow(item) == 1);
+            Assert.False(description.IsEffectivelyVisible);
+
+            var iconBounds = UiInteraction.Bounds(iconTile, window);
+            var titleBounds = UiInteraction.Bounds(title, window);
+            Assert.InRange(Math.Abs(iconBounds.Center.Y - titleBounds.Center.Y), 0, 1.5);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task Parent_visibility_cancels_and_restarts_visible_icon_requests()
     {
         var handler = new CancellationHandler();

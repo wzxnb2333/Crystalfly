@@ -90,22 +90,29 @@ function parsePresetCore(value: unknown): SharedPreset {
     return parsed;
 }
 
+const silksongPresetKeys = ["name", "gameId", "buildId", "packages"];
+const silksongPackageKeys = ["fullName", "version", "enabled", "pinned"];
+const silksongNamePattern = /^[A-Za-z0-9_-]+$/;
+const silksongVersionPattern = /^\d+\.\d+\.\d+$/;
+const controlCharPattern = /[\u0000-\u001f\u007f]/;
+
 function parseSilksongPreset(record: Record<string, unknown>): SilksongPreset {
-    requireExactKeys(record, ["name", "gameId", "buildId", "packages"], "丝之歌整合包");
+    requireExactKeys(record, silksongPresetKeys, "丝之歌整合包");
     if (!Array.isArray(record.packages) || record.packages.length > MAX_ENTRIES)
         throw new Error(`packages 必须是数组，最多 ${MAX_ENTRIES} 条目。`);
     const names = new Set<string>();
     const packages = record.packages.map((value, index) => {
         const item = requireObject(value, `packages[${index}]`);
-        requireExactKeys(item, ["fullName", "version", "enabled", "pinned"], `packages[${index}]`);
+        requireExactKeys(item, silksongPackageKeys, `packages[${index}]`);
         const fullName = requireText(item.fullName, "fullName", 200);
         const version = requireText(item.version, "version", 128);
-        if (!/^[A-Za-z0-9_-]+$/.test(fullName) || !/^\d+\.\d+\.\d+$/.test(version)
+        if (!silksongNamePattern.test(fullName) || !silksongVersionPattern.test(version)
             || version.split(".").some(part => Number(part) > 2147483647)
             || typeof item.enabled !== "boolean" || typeof item.pinned !== "boolean")
             throw new Error(`packages[${index}] 的包名、版本或状态无效。`);
-        if (names.has(fullName.toLowerCase())) throw new Error(`整合包包含重复条目：${fullName}。`);
-        names.add(fullName.toLowerCase());
+        const lowerName = fullName.toLowerCase();
+        if (names.has(lowerName)) throw new Error(`整合包包含重复条目：${fullName}。`);
+        names.add(lowerName);
         return { fullName, version, enabled: item.enabled, pinned: item.pinned };
     });
     return { name: requireText(record.name, "name", 120), gameId: "silksong",
@@ -222,7 +229,7 @@ function requireText(value: unknown, name: string, maximumLength: number): strin
         throw new Error(`${name} 必须是字符串。`);
     }
     const text = value.trim();
-    if (text.length === 0 || text.length > maximumLength || /[\u0000-\u001f\u007f]/.test(text)) {
+    if (text.length === 0 || text.length > maximumLength || controlCharPattern.test(text)) {
         throw new Error(`${name} 长度或字符无效。`);
     }
     return text;

@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using Crystalfly.Core.Networking;
 using Crystalfly.Core.Packages;
 using Crystalfly.Core.Serialization;
+using Crystalfly.App.Services;
 using Crystalfly.Core.Diagnostics;
 
 namespace Crystalfly.App.Downloads;
@@ -18,6 +19,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
     public Func<DownloadQueueGroup, bool>? IsTargetGameRunning { get; set; }
     private readonly Func<IReadOnlyList<DownloadQueueGroup>, CancellationToken, Task>? persistOverride;
     private readonly TimeSpan gameExitPollInterval;
+    private readonly AsyncWakeSignal gameExitSignal = new();
     private readonly INetworkPolicy? networkPolicy;
     private readonly InstanceOperationCoordinator? operationCoordinator;
     private readonly Channel<DownloadQueueGroup> channel = Channel.CreateUnbounded<DownloadQueueGroup>(
@@ -101,6 +103,11 @@ public sealed class DownloadQueueService : IAsyncDisposable
         }
     }
 
+    public void NotifyGameExited() => gameExitSignal.Signal();
+
+    private const long ProgressNotifyIntervalMs = 75;
+    private long lastProgressNotifyTickMs;
+
     public IReadOnlyList<DownloadQueueGroup> Groups
     {
         get
@@ -109,6 +116,77 @@ public sealed class DownloadQueueService : IAsyncDisposable
             {
                 return groups.Select(CloneGroup).ToArray();
             }
+        }
+    }
+
+    internal DownloadQueueSummary GetSummary()
+    {
+        lock (sync)
+        {
+            var activeCount = 0;
+            var totalBytesPerSecond = 0.0;
+            long activeCompletedBytes = 0;
+            long activeTotalBytes = 0;
+            var canRetryAll = false;
+            var canPauseAll = false;
+            var canResumeAll = false;
+            var canCancelAll = false;
+            var canClearCompleted = false;
+
+            for (var i = 0; i < groups.Count; i++)
+            {
+                var group = groups[i];
+                var state = group.State;
+                if (state is DownloadQueueGroupState.Pending
+                    or DownloadQueueGroupState.Running
+                    or DownloadQueueGroupState.WaitingForNetwork)
+                {
+                    activeCount++;
+                    totalBytesPerSecond += group.BytesPerSecond;
+                    activeCompletedBytes += group.CompletedBytes;
+                    activeTotalBytes += group.TotalBytes;
+                }
+                if (state == DownloadQueueGroupState.Failed)
+                {
+                    canRetryAll = true;
+                }
+                if (!canPauseAll
+                    && state is DownloadQueueGroupState.Pending or DownloadQueueGroupState.Running
+                    && group.Stage != "Waiting for Steam login")
+                {
+                    for (var j = 0; j < group.Items.Count; j++)
+                    {
+                        if (SteamDownloadQueueGroupFactory.IsSteamItem(group.Items[j]))
+                        {
+                            canPauseAll = true;
+                            break;
+                        }
+                    }
+                }
+                if (state == DownloadQueueGroupState.Pending && group.Stage == "Waiting for Steam login")
+                {
+                    canResumeAll = true;
+                }
+                if (state is not (DownloadQueueGroupState.Completed or DownloadQueueGroupState.Canceled))
+                {
+                    canCancelAll = true;
+                }
+                if (state == DownloadQueueGroupState.Completed)
+                {
+                    canClearCompleted = true;
+                }
+            }
+
+            return new DownloadQueueSummary(
+                activeCount,
+                totalBytesPerSecond,
+                activeCompletedBytes,
+                activeTotalBytes,
+                canRetryAll,
+                canPauseAll,
+                canResumeAll,
+                canCancelAll,
+                canClearCompleted);
         }
     }
 
@@ -1052,7 +1130,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
     {
         try
         {
-            if (executor.RequiresGameExit(item))
+            if (executor.RequiresGameExit(item) && (IsTargetGameRunning?.Invoke(group) ?? isGameRunning()))
             {
                 Update(group, item, () =>
                 {
@@ -1061,9 +1139,14 @@ public sealed class DownloadQueueService : IAsyncDisposable
                     item.BytesPerSecond = 0;
                 });
                 await PersistAsync(cancellationToken);
-                while (IsTargetGameRunning?.Invoke(group) ?? isGameRunning())
+                while (true)
                 {
-                    await Task.Delay(gameExitPollInterval, cancellationToken);
+                    var wake = gameExitSignal.CaptureWaitTask();
+                    if (!(IsTargetGameRunning?.Invoke(group) ?? isGameRunning()))
+                    {
+                        break;
+                    }
+                    await gameExitSignal.WaitOrDelayAsync(wake, gameExitPollInterval, cancellationToken);
                 }
             }
             Update(group, item, () =>
@@ -1123,23 +1206,57 @@ public sealed class DownloadQueueService : IAsyncDisposable
     private void ReportProgress(
         DownloadQueueGroup group,
         DownloadQueueItem item,
-        PackageTransferProgress progress) => Update(group, item, () =>
+        PackageTransferProgress progress)
     {
-        item.CompletedBytes = progress.CompletedBytes;
-        item.TotalBytes = progress.TotalBytes;
-        item.BytesPerSecond = progress.BytesPerSecond;
-        item.Stage = progress.Stage;
-    });
+        DownloadQueueGroup[]? snapshot = null;
+        lock (sync)
+        {
+            var previousCompleted = item.CompletedBytes;
+            var stageChanged = !string.Equals(item.Stage, progress.Stage, StringComparison.Ordinal);
+            item.CompletedBytes = progress.CompletedBytes;
+            item.TotalBytes = progress.TotalBytes;
+            item.BytesPerSecond = progress.BytesPerSecond;
+            item.Stage = progress.Stage;
+            group.Stage = progress.Stage;
+            UpdateGroupProgress(group);
+
+            var now = Environment.TickCount64;
+            var isTerminalProgress = progress.TotalBytes > 0 && progress.CompletedBytes >= progress.TotalBytes;
+            if (stageChanged
+                || previousCompleted == 0
+                || isTerminalProgress
+                || now - lastProgressNotifyTickMs >= ProgressNotifyIntervalMs)
+            {
+                lastProgressNotifyTickMs = now;
+                if (QueueChanged is not null)
+                {
+                    snapshot = groups.Select(CloneGroup).ToArray();
+                }
+            }
+        }
+        if (snapshot is not null)
+        {
+            NotifyChanged(snapshot);
+        }
+    }
 
     private void Update(DownloadQueueGroup group, DownloadQueueItem? item, Action action)
     {
+        DownloadQueueGroup[]? snapshot = null;
         lock (sync)
         {
             action();
             group.Stage = item?.Stage ?? group.Stage;
             UpdateGroupProgress(group);
+            if (QueueChanged is not null)
+            {
+                snapshot = groups.Select(CloneGroup).ToArray();
+            }
         }
-        NotifyChanged();
+        if (snapshot is not null)
+        {
+            NotifyChanged(snapshot);
+        }
     }
 
     private async Task PersistAsync(CancellationToken cancellationToken)
@@ -1535,11 +1652,23 @@ public sealed class DownloadQueueService : IAsyncDisposable
 
     private static void UpdateGroupProgress(DownloadQueueGroup group)
     {
-        group.CompletedBytes = group.Items.Sum(item => item.CompletedBytes);
-        group.TotalBytes = group.Items.Sum(item => item.TotalBytes);
-        group.BytesPerSecond = group.Items
-            .Where(item => item.State == DownloadQueueItemState.Transferring)
-            .Sum(item => item.BytesPerSecond);
+        long completed = 0;
+        long total = 0;
+        double speed = 0;
+        var items = group.Items;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            completed += item.CompletedBytes;
+            total += item.TotalBytes;
+            if (item.State == DownloadQueueItemState.Transferring)
+            {
+                speed += item.BytesPerSecond;
+            }
+        }
+        group.CompletedBytes = completed;
+        group.TotalBytes = total;
+        group.BytesPerSecond = speed;
     }
 
     private void CompletePendingGroup(Exception? failure = null)
@@ -1572,7 +1701,15 @@ public sealed class DownloadQueueService : IAsyncDisposable
 
     private void NotifyChanged()
     {
-        var snapshot = Groups;
+        if (QueueChanged is null)
+        {
+            return;
+        }
+        NotifyChanged(Groups);
+    }
+
+    private void NotifyChanged(IReadOnlyList<DownloadQueueGroup> snapshot)
+    {
         foreach (var handler in QueueChanged?.GetInvocationList() ?? [])
         {
             try
@@ -1624,3 +1761,14 @@ public sealed class DownloadQueueService : IAsyncDisposable
         public void Report(T value) => report(value);
     }
 }
+
+internal readonly record struct DownloadQueueSummary(
+    int ActiveCount,
+    double TotalBytesPerSecond,
+    long ActiveCompletedBytes,
+    long ActiveTotalBytes,
+    bool CanRetryAll,
+    bool CanPauseAll,
+    bool CanResumeAll,
+    bool CanCancelAll,
+    bool CanClearCompleted);

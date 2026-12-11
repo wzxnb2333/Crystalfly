@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace Crystalfly.Core.Mods;
 
 internal sealed class ModPathPolicy
@@ -82,16 +84,16 @@ internal sealed class ModPathPolicy
 
     public bool IsSharedRoot(ResolvedModPath root) => sharedRoots.Contains(Trim(root.FullPath));
 
-    public void EnsureNoReparsePoints(string fullPath)
+    public void EnsureNoReparsePoints(string fullPath, ISet<string>? verifiedDirectories = null)
     {
-        if (HasReparsePoint(fullPath))
+        if (HasReparsePoint(fullPath, verifiedDirectories))
         {
             throw new InvalidDataException(
                 $"Mod path traverses a reparse point: '{ToRelativePath(fullPath)}'.");
         }
     }
 
-    public bool HasReparsePoint(string fullPath)
+    public bool HasReparsePoint(string fullPath, ISet<string>? verifiedDirectories = null)
     {
         var resolved = Trim(Path.GetFullPath(fullPath));
         if (!IsAtOrUnder(resolved, instanceRoot))
@@ -99,19 +101,37 @@ internal sealed class ModPathPolicy
             throw new InvalidDataException("Mod path escapes the instance root.");
         }
         var current = instanceRoot;
-        if (IsReparsePoint(current))
+        if (verifiedDirectories is null || !verifiedDirectories.Contains(current))
         {
-            return true;
-        }
-        var relative = Path.GetRelativePath(instanceRoot, resolved);
-        foreach (var segment in relative.Split(
-                     Path.DirectorySeparatorChar,
-                     StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, segment);
             if (IsReparsePoint(current))
             {
                 return true;
+            }
+            verifiedDirectories?.Add(current);
+        }
+        var relative = Path.GetRelativePath(instanceRoot, resolved);
+        if (string.Equals(relative, ".", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var segments = relative.Split(
+            Path.DirectorySeparatorChar,
+            StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < segments.Length; i++)
+        {
+            current = Path.Combine(current, segments[i]);
+            var isAncestor = i < segments.Length - 1;
+            if (isAncestor && verifiedDirectories is not null && verifiedDirectories.Contains(current))
+            {
+                continue;
+            }
+            if (IsReparsePoint(current))
+            {
+                return true;
+            }
+            if (isAncestor)
+            {
+                verifiedDirectories?.Add(current);
             }
         }
         return false;
@@ -140,15 +160,23 @@ internal sealed class ModPathPolicy
             return [];
         }
 
+        var enumOptions = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.None,
+            IgnoreInaccessible = false,
+            RecurseSubdirectories = false
+        };
         var files = new List<string>();
         var pending = new Stack<string>();
         pending.Push(root);
         while (pending.TryPop(out var current))
         {
-            foreach (var entry in Directory.EnumerateFileSystemEntries(
-                         current, "*", SearchOption.TopDirectoryOnly))
+            var entries = new FileSystemEnumerable<(string FullPath, FileAttributes Attributes)>(
+                current,
+                static (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.Attributes),
+                enumOptions);
+            foreach (var (entry, attributes) in entries)
             {
-                var attributes = File.GetAttributes(entry);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
                     if (rejectReparsePoints)

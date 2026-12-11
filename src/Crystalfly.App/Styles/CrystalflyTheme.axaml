@@ -1,5 +1,7 @@
 ﻿<Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:Crystalfly.App.Views.Controls"
+        xmlns:u="https://irihi.tech/ursa">
     <Styles.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
@@ -122,27 +124,85 @@
                     <SolidColorBrush x:Key="CfErrorSurfaceBrush" Color="#4A1D1A" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
-            <ControlTheme x:Key="CfButtonTheme" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <ControlTheme x:Key="CfButtonTheme" TargetType="Button">
+                <Setter Property="Padding" Value="{DynamicResource ButtonDefaultPadding}" />
+                <Setter Property="MinHeight" Value="{DynamicResource ButtonDefaultHeight}" />
+                <Setter Property="Foreground" Value="{DynamicResource ButtonDefaultPrimaryForeground}" />
+                <Setter Property="Background" Value="{DynamicResource ButtonDefaultBackground}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource ButtonDefaultBorderBrush}" />
+                <Setter Property="BorderThickness" Value="{DynamicResource ButtonBorderThickness}" />
+                <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontSize" Value="{DynamicResource ButtonDefaultFontSize}" />
+                <Setter Property="FontWeight" Value="{DynamicResource ButtonDefaultFontWeight}" />
+                <Setter Property="BackgroundSizing" Value="OuterBorderEdge" />
+                <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="Template">
                     <ControlTemplate TargetType="Button">
-                        <Panel Name="PressFeedbackHitArea" Background="Transparent" UseLayoutRounding="False">
+                        <Panel Name="PressFeedbackHitArea" UseLayoutRounding="False">
+                            <controls:ButtonPressHitArea UseLayoutRounding="False" />
                             <ContentPresenter Name="PART_ContentPresenter"
                                               Padding="{TemplateBinding Padding}"
                                               HorizontalAlignment="Stretch"
                                               VerticalAlignment="Stretch"
                                               HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              Background="{TemplateBinding Background}"
                                               BackgroundSizing="{TemplateBinding BackgroundSizing}"
+                                              BorderBrush="{TemplateBinding BorderBrush}"
                                               BorderThickness="{TemplateBinding BorderThickness}"
+                                              Foreground="{TemplateBinding Foreground}"
                                               CornerRadius="{TemplateBinding CornerRadius}"
                                               Content="{TemplateBinding Content}"
                                               ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              RecognizesAccessKey="True"
                                               TextElement.FontSize="{TemplateBinding FontSize}"
                                               TextElement.FontWeight="{TemplateBinding FontWeight}"
                                               UseLayoutRounding="False" />
                         </Panel>
                     </ControlTemplate>
                 </Setter>
+                <Style Selector="^.Primary">
+                    <Setter Property="Foreground" Value="{DynamicResource ButtonDefaultPrimaryForeground}" />
+                </Style>
+                <Style Selector="^.Secondary">
+                    <Setter Property="Foreground" Value="{DynamicResource ButtonDefaultSecondaryForeground}" />
+                </Style>
+                <Style Selector="^.Tertiary">
+                    <Setter Property="Foreground" Value="{DynamicResource ButtonDefaultTertiaryForeground}" />
+                </Style>
+                <Style Selector="^.Success">
+                    <Setter Property="Foreground" Value="{DynamicResource ButtonDefaultSuccessForeground}" />
+                </Style>
+                <Style Selector="^.Warning">
+                    <Setter Property="Foreground" Value="{DynamicResource ButtonDefaultWarningForeground}" />
+                </Style>
+                <Style Selector="^.Danger">
+                    <Setter Property="Foreground" Value="{DynamicResource ButtonDefaultDangerForeground}" />
+                </Style>
+                <Style Selector="^:pointerover">
+                    <Setter Property="Background" Value="{DynamicResource ButtonDefaultPointeroverBackground}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource ButtonDefaultPointeroverBorderBrush}" />
+                </Style>
+                <Style Selector="^:pressed">
+                    <Setter Property="Background" Value="{DynamicResource ButtonDefaultPressedBackground}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource ButtonDefaultPressedBorderBrush}" />
+                </Style>
+                <Style Selector="^:disabled">
+                    <Setter Property="Foreground" Value="{DynamicResource ButtonDefaultDisabledForeground}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource ButtonDefaultDisabledBorderBrush}" />
+                </Style>
+                <Style Selector="^.Large">
+                    <Setter Property="MinHeight" Value="{DynamicResource ButtonLargeHeight}" />
+                    <Setter Property="Padding" Value="{DynamicResource ButtonLargePadding}" />
+                </Style>
+                <Style Selector="^.Small">
+                    <Setter Property="MinHeight" Value="{DynamicResource ButtonSmallHeight}" />
+                    <Setter Property="Padding" Value="{DynamicResource ButtonSmallPadding}" />
+                </Style>
             </ControlTheme>
         </ResourceDictionary>
     </Styles.Resources>
@@ -282,10 +342,20 @@
     <Style Selector="Window.background-active Border.cfp-card">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceTranslucentBrush}" />
     </Style>
+    <Style Selector="Window.background-active Button.cfp-window-button">
+        <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CfChromeTranslucentBrush}" />
+    </Style>
 
-    <Style Selector="Button.cfp-background-scope.active">
+    <Style Selector="Button.cfp-secondary.cfp-background-scope.active">
         <Setter Property="Background" Value="{DynamicResource CfAccentSoftBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfAccentBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfAccentTextBrush}" />
+    </Style>
+    <Style Selector="Button.cfp-secondary.cfp-background-scope.active:pointerover,
+                     Button.cfp-secondary.cfp-background-scope.active:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentHoverBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfAccentTextBrush}" />
     </Style>
 
@@ -306,6 +376,7 @@
         <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfGraphNodeBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
     </Style>
@@ -334,6 +405,7 @@
         <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfAccentBrush}" />
         <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="Padding" Value="0" />
     </Style>
 
     <Style Selector="Button.cfp-dependency-node.selected:pointerover,
@@ -349,6 +421,7 @@
     <Style Selector="Button.cfp-dependency-node:focus-visible">
         <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
         <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="Padding" Value="0" />
     </Style>
 
     <Style Selector="TextBlock.cfp-dependency-action">
@@ -380,7 +453,20 @@
     <Style Selector="Border.cfp-divider-row">
         <Setter Property="BorderBrush" Value="{DynamicResource CfDividerBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
-        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="Padding" Value="0,8" />
+    </Style>
+    <Style Selector="StackPanel > Border.cfp-divider-row:last-child">
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Border.cfp-card Expander">
+        <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="Border.cfp-card Expander /template/ ToggleButton#ExpanderHeader">
+        <Setter Property="Padding" Value="0,6" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Border.cfp-card Expander /template/ Border#ExpanderContent">
+        <Setter Property="Padding" Value="0,6,0,0" />
     </Style>
 
     <Style Selector="Border.cfp-badge">
@@ -513,10 +599,30 @@
         <Setter Property="CornerRadius" Value="8" />
     </Style>
 
+    <Style Selector="Button.cfp-filter-chip:pointerover">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-filter-chip:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+    </Style>
+
     <Style Selector="Button.cfp-filter-chip.active">
         <Setter Property="Background" Value="{DynamicResource CfAccentSoftBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfAccentTextBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfAccentBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-filter-chip.active:pointerover">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentHoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-filter-chip.active:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedBrush}" />
+        <Setter Property="Opacity" Value="0.90" />
     </Style>
 
     <Style Selector="Border.cfp-speedrun-activity-row">
@@ -618,10 +724,28 @@
         <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
         <Setter Property="BorderThickness" Value="2" />
     </Style>
+    <Style Selector="Button.cfp-icon.active">
+        <Setter Property="Background" Value="{DynamicResource CfAccentSoftBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource CfAccentTextBrush}" />
+    </Style>
+    <Style Selector="Button.cfp-icon.active:pointerover">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentHoverBrush}" />
+    </Style>
+    <Style Selector="Button.cfp-icon.active:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedBrush}" />
+        <Setter Property="Opacity" Value="0.90" />
+    </Style>
+    <Style Selector="Button.cfp-icon.active:focus-visible">
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
 
     <Style Selector="Button.cfp-icon:disabled">
         <Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}" />
-        <Setter Property="Opacity" Value="0.6" />
+        <Setter Property="Opacity" Value="0.78" />
     </Style>
 
     <Style Selector="Button.cfp-icon.danger">
@@ -668,16 +792,25 @@
         <Setter Property="CornerRadius" Value="6" />
     </Style>
 
-    <Style Selector="Button.cfp-window-button:pointerover,
-                     Button.cfp-window-button:pressed">
+    <Style Selector="Button.cfp-window-button:pointerover">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
     </Style>
 
-    <Style Selector="Button.cfp-window-close:pointerover,
-                     Button.cfp-window-close:pressed">
+    <Style Selector="Button.cfp-window-button:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-window-close:pointerover">
         <Setter Property="Background" Value="{DynamicResource CfDangerBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfOnDangerBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-window-close:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfDangerHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfOnDangerBrush}" />
+        <Setter Property="Opacity" Value="0.90" />
     </Style>
 
     <Style Selector="Button.cfp-window-button:focus-visible">
@@ -690,15 +823,20 @@
         <Setter Property="Foreground" Value="{DynamicResource CfOnAccentBrush}" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="Padding" Value="13,8" />
-        <Setter Property="MinHeight" Value="40" />
+        <Setter Property="Padding" Value="12,6" />
+        <Setter Property="MinHeight" Value="36" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
-    <Style Selector="Button.cfp-primary:pointerover,
-                     Button.cfp-primary:pressed">
+    <Style Selector="Button.cfp-primary:pointerover">
         <Setter Property="Background" Value="{DynamicResource CfAccentHoverBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfOnAccentBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-primary:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfAccentBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfOnAccentBrush}" />
+        <Setter Property="Opacity" Value="0.88" />
     </Style>
 
     <Style Selector="Button.cfp-accent">
@@ -711,10 +849,15 @@
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
-    <Style Selector="Button.cfp-accent:pointerover,
-                     Button.cfp-accent:pressed">
+    <Style Selector="Button.cfp-accent:pointerover">
         <Setter Property="Background" Value="{DynamicResource CfAccentHoverBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfOnAccentBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-accent:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfAccentBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfOnAccentBrush}" />
+        <Setter Property="Opacity" Value="0.88" />
     </Style>
 
     <Style Selector="Button.cfp-secondary">
@@ -727,9 +870,13 @@
         <Setter Property="MinHeight" Value="36" />
     </Style>
 
-    <Style Selector="Button.cfp-secondary:pointerover,
-                     Button.cfp-secondary:pressed">
+    <Style Selector="Button.cfp-secondary:pointerover">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-secondary:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
     </Style>
 
@@ -737,8 +884,12 @@
         <Setter Property="Foreground" Value="{DynamicResource CfDangerBrush}" />
     </Style>
 
-    <Style Selector="Button.cfp-secondary.danger:pointerover,
-                     Button.cfp-secondary.danger:pressed">
+    <Style Selector="Button.cfp-secondary.danger:pointerover">
+        <Setter Property="Foreground" Value="{DynamicResource CfDangerHoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-secondary.danger:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfErrorSurfaceBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfDangerHoverBrush}" />
     </Style>
 
@@ -800,10 +951,15 @@
         <Setter Property="HorizontalAlignment" Value="Stretch" />
     </Style>
 
-    <Style Selector="Button.cfp-danger:pointerover,
-                     Button.cfp-danger:pressed">
+    <Style Selector="Button.cfp-danger:pointerover">
         <Setter Property="Background" Value="{DynamicResource CfDangerHoverBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfOnDangerBrush}" />
+    </Style>
+
+    <Style Selector="Button.cfp-danger:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfDangerBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfOnDangerBrush}" />
+        <Setter Property="Opacity" Value="0.88" />
     </Style>
 
     <Style Selector="Button.cfp-nav:disabled,
@@ -815,7 +971,7 @@
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Opacity" Value="0.65" />
+        <Setter Property="Opacity" Value="0.78" />
         <Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}" />
     </Style>
 
@@ -842,6 +998,10 @@
         <Setter Property="BorderThickness" Value="2" />
     </Style>
 
+    <Style Selector="Button.cfp-secondary:focus-visible">
+        <Setter Property="Padding" Value="9,4" />
+    </Style>
+
     <Style Selector="Button.cfp-primary:focus-visible">
         <Setter Property="BorderBrush" Value="{DynamicResource CfOnAccentBrush}" />
         <Setter Property="BorderThickness" Value="2" />
@@ -858,14 +1018,10 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="8,6" />
-        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="MinHeight" Value="36" />
-    </Style>
-
-    <Style Selector="Button.cfp-local-nav > Grid">
-        <Setter Property="Width" Value="144" />
     </Style>
 
     <Style Selector="Button.cfp-local-nav:pointerover">
@@ -887,9 +1043,6 @@
 
     <Style Selector="Button.cfp-local-nav:pressed">
         <Setter Property="Opacity" Value="0.86" />
-        <Setter Property="RenderTransform">
-            <TranslateTransform Y="1" />
-        </Setter>
     </Style>
 
 
@@ -946,6 +1099,7 @@
     <Style Selector="ListBox.cfp-list > ListBoxItem:focus-visible">
         <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
         <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="Padding" Value="6,4" />
     </Style>
 
     <Style Selector="ListBox.cfp-market-list > ListBoxItem">
@@ -1169,7 +1323,19 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}" />
     </Style>
+    <Style Selector="Button.cfp-directory-action:pointerover">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+    </Style>
+    <Style Selector="Button.cfp-directory-action:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+    </Style>
     <Style Selector="Button.cfp-directory-action.danger:pointerover">
+        <Setter Property="Foreground" Value="{DynamicResource CfErrorBrush}" />
+    </Style>
+    <Style Selector="Button.cfp-directory-action.danger:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfErrorSurfaceBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfErrorBrush}" />
     </Style>
     <Style Selector="ListBox.cfp-instance-list">
@@ -1207,10 +1373,17 @@
     <Style Selector="Button.cfp-instance-menu-item">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="Padding" Value="12,8" />
+    </Style>
+    <Style Selector="Button.cfp-instance-menu-item:pointerover">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}" />
+    </Style>
+    <Style Selector="Button.cfp-instance-menu-item:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedBrush}" />
     </Style>
     <Style Selector="Button.cfp-instance-action.active"><Setter Property="Foreground" Value="{DynamicResource CfAccentBrush}"/></Style>
     <Style Selector="Button.cfp-quick-action.active">
@@ -1234,10 +1407,20 @@
         <Setter Property="Margin" Value="0,0,0,60" />
     </Style>
     <Style Selector="Border.cfp-mod-bulk-bar"><Setter Property="Padding" Value="8,6"/><Setter Property="Background" Value="{DynamicResource CfAccentSoftBrush}"/><Setter Property="CornerRadius" Value="8"/></Style>
-    <Style Selector="WrapPanel.cfp-mod-quick-actions"><Setter Property="Height" Value="34"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+    <Style Selector="WrapPanel.cfp-mod-quick-actions"><Setter Property="VerticalAlignment" Value="Center"/></Style>
     <Style Selector="Grid.cfp-installed-mod-row"><Setter Property="MinHeight" Value="40"/></Style>
-    <Style Selector="StackPanel.cfp-installed-mod-actions"><Setter Property="Opacity" Value="0"/><Setter Property="IsHitTestVisible" Value="False"/></Style>
-    <Style Selector="Grid.cfp-installed-mod-row:pointerover StackPanel.cfp-installed-mod-actions, Grid.cfp-installed-mod-row:focus-within StackPanel.cfp-installed-mod-actions, ListBox.cfp-installed-mod-list > ListBoxItem:focus-within StackPanel.cfp-installed-mod-actions"><Setter Property="Opacity" Value="1"/><Setter Property="IsHitTestVisible" Value="True"/></Style>
+    <Style Selector="Border.cfp-installed-mod-actions">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}" />
+        <Setter Property="Opacity" Value="0" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Grid.cfp-installed-mod-row.selected Border.cfp-installed-mod-actions">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedHoverBrush}" />
+    </Style>
+    <Style Selector="Grid.cfp-installed-mod-row:pointerover Border.cfp-installed-mod-actions, Grid.cfp-installed-mod-row:focus-within Border.cfp-installed-mod-actions, ListBox.cfp-installed-mod-list > ListBoxItem:focus-within Border.cfp-installed-mod-actions">
+        <Setter Property="Opacity" Value="1" />
+        <Setter Property="IsHitTestVisible" Value="True" />
+    </Style>
     <Style Selector="TextBlock.cfp-installed-mod-name.disabled"><Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}"/><Setter Property="TextDecorations" Value="Strikethrough"/></Style>
     <Style Selector="Button.cfp-download-fab"><Setter Property="CornerRadius" Value="22"/><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="44"/><Setter Property="MinWidth" Value="44"/></Style>
     <Style Selector="Border.cfp-latency-result"><Setter Property="Padding" Value="8,6"/><Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}"/><Setter Property="CornerRadius" Value="8"/></Style>
@@ -1246,9 +1429,25 @@
          per-row accent element stays the single selection indicator (including multi-select). -->
     <Style Selector="Grid.cfp-installed-mod-row Border.cfp-installed-mod-accent"><Setter Property="Opacity" Value="0"/></Style>
     <Style Selector="Grid.cfp-installed-mod-row.selected Border.cfp-installed-mod-accent"><Setter Property="Opacity" Value="1"/></Style>
-    <!-- The installed-mod list has its own per-row accent indicator; do not add the generic
-         list selection border on top of it. -->
-    <Style Selector="ListBox.cfp-installed-mod-list > ListBoxItem:selected"><Setter Property="BorderThickness" Value="0"/></Style>
+    <!-- The installed-mod list has its own per-row accent indicator; lock divider thickness,
+         divider brush, and horizontal padding across all hover/selection states so rows
+         never jump horizontally by 2-3px or paint a second left bar. -->
+    <Style Selector="ListBox.cfp-installed-mod-list > ListBoxItem:pointerover,
+                     ListBox.cfp-installed-mod-list > ListBoxItem:selected,
+                     ListBox.cfp-installed-mod-list > ListBoxItem:selected:pointerover,
+                     ListBox.cfp-installed-mod-list > ListBoxItem:selected:pressed">
+        <Setter Property="BorderBrush" Value="{DynamicResource CfDividerBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="Padding" Value="8,6" />
+    </Style>
+    <Style Selector="ListBox.cfp-installed-mod-list > ListBoxItem:last-child,
+                     ListBox.cfp-installed-mod-list > ListBoxItem:last-child:pointerover,
+                     ListBox.cfp-installed-mod-list > ListBoxItem:last-child:selected,
+                     ListBox.cfp-installed-mod-list > ListBoxItem:last-child:selected:pointerover,
+                     ListBox.cfp-installed-mod-list > ListBoxItem:last-child:selected:pressed">
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="8,6" />
+    </Style>
 
     <!-- Brand mark in the title bar -->
     <Style Selector="Image.cfp-brand-mark">
@@ -1262,15 +1461,42 @@
         <Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="MinWidth" Value="0" />
     </Style>
     <Style Selector="Button.cfp-icon:pointerover">
         <Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedHoverBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
     </Style>
+    <Style Selector="Button.cfp-icon:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentBrush}" />
+        <Setter Property="Opacity" Value="0.90" />
+    </Style>
     <Style Selector="Button.cfp-icon:disabled">
-        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfDividerBrush}" />
     </Style>
     <Style Selector="Button.cfp-icon:focus-visible">
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="Button.cfp-icon.active">
+        <Setter Property="Background" Value="{DynamicResource CfAccentSoftBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource CfAccentTextBrush}" />
+    </Style>
+    <Style Selector="Button.cfp-icon.active:pointerover">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CfAccentHoverBrush}" />
+    </Style>
+    <Style Selector="Button.cfp-icon.active:pressed">
+        <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedBrush}" />
+        <Setter Property="Opacity" Value="0.90" />
+    </Style>
+    <Style Selector="Button.cfp-icon.active:focus-visible">
         <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
         <Setter Property="BorderThickness" Value="2" />
     </Style>
@@ -1319,6 +1545,43 @@
         <Setter Property="Background" Value="Transparent" />
     </Style>
 
+    <!-- Rotating disclosure chevron for collapsible sections. -->
+    <Style Selector="LucideIcon.cfp-community-chevron">
+        <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        <Setter Property="RenderTransform" Value="rotate(0deg)" />
+    </Style>
+    <Style Selector="LucideIcon.cfp-community-chevron.expanded">
+        <Setter Property="RenderTransform" Value="rotate(180deg)" />
+    </Style>
+    <Style Selector="Window.cfp-motion-full LucideIcon.cfp-community-chevron">
+        <Setter Property="Transitions">
+            <Transitions>
+                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.24" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+
+    <!-- Disable residual Semi/Ursa transitions and infinite indeterminate loops when motion is off. -->
+    <Style Selector="Window.cfp-motion-off ToggleSwitch">
+        <Setter Property="KnobTransitions" Value="{x:Null}" />
+    </Style>
+    <Style Selector="Window.cfp-motion-off ToggleSwitch /template/ Border#SwitchBackgroundBorder">
+        <Setter Property="Transitions" Value="{x:Null}" />
+    </Style>
+    <Style Selector="Window.cfp-motion-off ToggleSwitch /template/ Panel#PART_MovingKnobs">
+        <Setter Property="Transitions" Value="{x:Null}" />
+    </Style>
+    <Style Selector="Window.cfp-motion-off Expander /template/ PathIcon#PART_PathIcon">
+        <Setter Property="Transitions" Value="{x:Null}" />
+    </Style>
+    <Style Selector="Window.cfp-motion-off ProgressBar:indeterminate /template/ Border#IndeterminateProgressBarIndicator">
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="Opacity" Value="0.65" />
+    </Style>
+    <Style Selector="Window.cfp-motion-off ProgressBar:indeterminate /template/ Border#IndeterminateProgressBarIndicator2">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+
     <!-- Determinate progress glides between reported values; only under full motion. -->
     <Style Selector="Window.cfp-motion-full ProgressBar:not(:indeterminate)">
         <Setter Property="Transitions">
@@ -1326,6 +1589,83 @@
                 <DoubleTransition Property="Value" Duration="0:0:0.32" Easing="CubicEaseOut" />
             </Transitions>
         </Setter>
+    </Style>
+
+    <!-- Motion-mode-aware Ursa ToastCard entrance and exit (replaces Ursa's 100px ScaleY slam). -->
+    <Style Selector="Window.cfp-motion-full u|ToastCard /template/ LayoutTransformControl#PART_LayoutTransformControl">
+        <Style.Animations>
+            <Animation Duration="0:0:0.20" Easing="CubicEaseOut" FillMode="Forward">
+                <KeyFrame Cue="0%">
+                    <Setter Property="Opacity" Value="0" />
+                    <Setter Property="TranslateTransform.Y" Value="-10" />
+                </KeyFrame>
+                <KeyFrame Cue="100%">
+                    <Setter Property="Opacity" Value="1" />
+                    <Setter Property="TranslateTransform.Y" Value="0" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+    <Style Selector="Window.cfp-motion-full u|ToastCard[IsClosing=True] /template/ LayoutTransformControl#PART_LayoutTransformControl">
+        <Style.Animations>
+            <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="Forward">
+                <KeyFrame Cue="0%">
+                    <Setter Property="Opacity" Value="1" />
+                    <Setter Property="TranslateTransform.Y" Value="0" />
+                </KeyFrame>
+                <KeyFrame Cue="100%">
+                    <Setter Property="Opacity" Value="0" />
+                    <Setter Property="TranslateTransform.Y" Value="-8" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+    <Style Selector="Window.cfp-motion-full u|ToastCard[IsClosing=True]">
+        <Style.Animations>
+            <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="Forward">
+                <KeyFrame Cue="100%">
+                    <Setter Property="IsClosed" Value="True" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+
+    <Style Selector="Window.cfp-motion-reduced u|ToastCard /template/ LayoutTransformControl#PART_LayoutTransformControl">
+        <Style.Animations>
+            <Animation Duration="0:0:0.12" Easing="CubicEaseOut" FillMode="Forward">
+                <KeyFrame Cue="0%">
+                    <Setter Property="Opacity" Value="0" />
+                </KeyFrame>
+                <KeyFrame Cue="100%">
+                    <Setter Property="Opacity" Value="1" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+    <Style Selector="Window.cfp-motion-reduced u|ToastCard[IsClosing=True] /template/ LayoutTransformControl#PART_LayoutTransformControl">
+        <Style.Animations>
+            <Animation Duration="0:0:0.12" Easing="CubicEaseOut" FillMode="Forward">
+                <KeyFrame Cue="0%">
+                    <Setter Property="Opacity" Value="1" />
+                </KeyFrame>
+                <KeyFrame Cue="100%">
+                    <Setter Property="Opacity" Value="0" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+    <Style Selector="Window.cfp-motion-reduced u|ToastCard[IsClosing=True]">
+        <Style.Animations>
+            <Animation Duration="0:0:0.12" Easing="CubicEaseOut" FillMode="Forward">
+                <KeyFrame Cue="100%">
+                    <Setter Property="IsClosed" Value="True" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+
+    <Style Selector="Window:not(.cfp-motion-full):not(.cfp-motion-reduced) u|ToastCard[IsClosing=True]">
+        <Setter Property="IsClosed" Value="True" />
     </Style>
 
 </Styles>

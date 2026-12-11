@@ -153,9 +153,125 @@ internal static class PortableUpdateInstaller
     {
         string stagingPrefix = Path.TrimEndingDirectorySeparator(stagingDirectory)
             + Path.DirectorySeparatorChar;
-        bool hasProgramFile = false;
         HashSet<string> normalizedPaths = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> directoriesToCreate = new(StringComparer.OrdinalIgnoreCase);
+        List<(int EntryIndex, string Destination, long Length)> filesToExtract = [];
 
+        using (FileStream stream = new(
+            archivePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            81920,
+            FileOptions.SequentialScan))
+        using (ZipArchive archive = new(stream, ZipArchiveMode.Read, leaveOpen: false))
+        {
+            for (int index = 0; index < archive.Entries.Count; index++)
+            {
+                ZipArchiveEntry entry = archive.Entries[index];
+                cancellationToken.ThrowIfCancellationRequested();
+                if (IsSymbolicLink(entry))
+                {
+                    throw new InvalidDataException($"ZIP entry '{entry.FullName}' is an unsafe reparse point.");
+                }
+
+                string entryName = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                if (string.IsNullOrWhiteSpace(entryName))
+                {
+                    continue;
+                }
+                if (Path.IsPathFullyQualified(entryName)
+                    || entryName.Contains(':', StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException($"ZIP entry '{entry.FullName}' has an unsafe path.");
+                }
+
+                string destination = Path.GetFullPath(entryName, stagingDirectory);
+                if (!destination.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"ZIP entry '{entry.FullName}' has an unsafe path.");
+                }
+                string relative = Path.GetRelativePath(stagingDirectory, destination);
+                if (!normalizedPaths.Add(relative))
+                {
+                    throw new InvalidDataException($"ZIP contains duplicate path '{entry.FullName}'.");
+                }
+
+                bool isDirectory = string.IsNullOrEmpty(entry.Name);
+                if (IsPreservedDataPath(relative))
+                {
+                    continue;
+                }
+                if (isDirectory)
+                {
+                    directoriesToCreate.Add(destination);
+                    continue;
+                }
+
+                directoriesToCreate.Add(Path.GetDirectoryName(destination)!);
+                filesToExtract.Add((index, destination, entry.Length));
+            }
+        }
+
+        if (filesToExtract.Count == 0)
+        {
+            throw new InvalidDataException("Portable update package contains no program files.");
+        }
+
+        foreach (string directory in directoriesToCreate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(directory);
+        }
+
+        int workerCount = filesToExtract.Count < 8
+            ? 1
+            : Math.Clamp(Environment.ProcessorCount, 2, 4);
+        if (workerCount == 1)
+        {
+            await ExtractPartitionAsync(archivePath, filesToExtract, 0, filesToExtract.Count, cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        int nextIndex = -1;
+        Task[] workers = new Task[workerCount];
+        for (int worker = 0; worker < workerCount; worker++)
+        {
+            workers[worker] = Task.Run(async () =>
+            {
+                await using FileStream workerStream = new(
+                    archivePath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.Read,
+                    81920,
+                    FileOptions.Asynchronous | FileOptions.RandomAccess);
+                using ZipArchive workerArchive = new(workerStream, ZipArchiveMode.Read, leaveOpen: false);
+                while (true)
+                {
+                    int workIndex = Interlocked.Increment(ref nextIndex);
+                    if (workIndex >= filesToExtract.Count)
+                    {
+                        break;
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var (entryIndex, destination, length) = filesToExtract[workIndex];
+                    await ExtractSingleEntryAsync(workerArchive.Entries[entryIndex], destination, length, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }, cancellationToken);
+        }
+        await Task.WhenAll(workers).ConfigureAwait(false);
+    }
+
+    private static async Task ExtractPartitionAsync(
+        string archivePath,
+        List<(int EntryIndex, string Destination, long Length)> files,
+        int start,
+        int end,
+        CancellationToken cancellationToken)
+    {
         await using FileStream stream = new(
             archivePath,
             FileMode.Open,
@@ -164,65 +280,35 @@ internal static class PortableUpdateInstaller
             81920,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
         using ZipArchive archive = new(stream, ZipArchiveMode.Read, leaveOpen: false);
-        foreach (ZipArchiveEntry entry in archive.Entries)
+        for (int i = start; i < end; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (IsSymbolicLink(entry))
-            {
-                throw new InvalidDataException($"ZIP entry '{entry.FullName}' is an unsafe reparse point.");
-            }
-
-            string entryName = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
-            if (string.IsNullOrWhiteSpace(entryName))
-            {
-                continue;
-            }
-            if (Path.IsPathFullyQualified(entryName)
-                || entryName.Contains(':', StringComparison.Ordinal))
-            {
-                throw new InvalidDataException($"ZIP entry '{entry.FullName}' has an unsafe path.");
-            }
-
-            string destination = Path.GetFullPath(entryName, stagingDirectory);
-            if (!destination.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException($"ZIP entry '{entry.FullName}' has an unsafe path.");
-            }
-            string relative = Path.GetRelativePath(stagingDirectory, destination);
-            if (!normalizedPaths.Add(relative))
-            {
-                throw new InvalidDataException($"ZIP contains duplicate path '{entry.FullName}'.");
-            }
-
-            bool isDirectory = string.IsNullOrEmpty(entry.Name);
-            if (IsPreservedDataPath(relative))
-            {
-                continue;
-            }
-            if (isDirectory)
-            {
-                Directory.CreateDirectory(destination);
-                continue;
-            }
-
-            hasProgramFile = true;
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            await using Stream source = entry.Open();
-            await using FileStream output = new(
-                destination,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                81920,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            await source.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
-            await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+            var (entryIndex, destination, length) = files[i];
+            await ExtractSingleEntryAsync(archive.Entries[entryIndex], destination, length, cancellationToken)
+                .ConfigureAwait(false);
         }
+    }
 
-        if (!hasProgramFile)
-        {
-            throw new InvalidDataException("Portable update package contains no program files.");
-        }
+    private static async Task ExtractSingleEntryAsync(
+        ZipArchiveEntry entry,
+        string destination,
+        long length,
+        CancellationToken cancellationToken)
+    {
+        int bufferSize = (int)Math.Clamp(length, 4096, 262144);
+        await using Stream source = entry.Open();
+        await using FileStream output = new(
+            destination,
+            new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = bufferSize,
+                PreallocationSize = Math.Max(0, length),
+                Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+            });
+        await source.CopyToAsync(output, bufferSize, cancellationToken).ConfigureAwait(false);
     }
 
     private static void ValidatePreparedDirectory(string staging)
@@ -382,11 +468,11 @@ internal static class PortableUpdateInstaller
 
     private static bool IsPreservedDataPath(string relativePath)
     {
-        string firstSegment = relativePath.Split(
-            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-            2,
-            StringSplitOptions.RemoveEmptyEntries)[0];
-        return string.Equals(firstSegment, PreservedDataDirectory, StringComparison.OrdinalIgnoreCase);
+        ReadOnlySpan<char> span = relativePath.AsSpan().TrimStart(Path.DirectorySeparatorChar);
+        span = span.TrimStart(Path.AltDirectorySeparatorChar);
+        int separator = span.IndexOfAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        ReadOnlySpan<char> firstSegment = separator >= 0 ? span[..separator] : span;
+        return firstSegment.Equals(PreservedDataDirectory, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsSymbolicLink(ZipArchiveEntry entry)

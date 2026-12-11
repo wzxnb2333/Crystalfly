@@ -117,18 +117,23 @@ public static class PackageInstaller
                         networkCancellation.Token);
                     response.EnsureSuccessStatusCode();
                     downloadSize = ResolveRemoteSize(response.Content.Headers.ContentLength, expectedSize);
+                    string actualHash;
                     await using (var source = await response.Content.ReadAsStreamAsync(networkCancellation.Token))
                     await using (var destination = new FileStream(
                         downloadPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920,
-                        FileOptions.Asynchronous | FileOptions.WriteThrough))
+                        FileOptions.Asynchronous | FileOptions.SequentialScan))
                     {
-                        await CopyWithSizeLimitAsync(
+                        actualHash = await CopyAndHashWithSizeLimitAsync(
                             source,
                             destination,
                             downloadSize,
                             "Downloading",
                             progress,
                             networkCancellation.Token);
+                    }
+                    if (!StringComparer.OrdinalIgnoreCase.Equals(normalizedHash, actualHash))
+                    {
+                        throw new InvalidDataException("Package SHA-256 mismatch.");
                     }
                 }
                 catch (OperationCanceledException exception) when (networkCancellation.IsOfflineTransition)
@@ -142,7 +147,6 @@ public static class PackageInstaller
                         networkGate!.Release();
                     }
                 }
-                await VerifyPackageAsync(downloadPath, downloadSize, normalizedHash, cancellationToken);
                 await WriteCacheAsync(downloadPath, cachePath, downloadSize, cancellationToken);
                 return cachePath;
             }
@@ -235,17 +239,24 @@ public static class PackageInstaller
                         networkCancellation.Token);
                     response.EnsureSuccessStatusCode();
                     downloadSize = ResolveRemoteSize(response.Content.Headers.ContentLength, expectedSize);
-                    await using var source = await response.Content.ReadAsStreamAsync(networkCancellation.Token);
-                    await using var destination = new FileStream(
+                    string actualHash;
+                    await using (var source = await response.Content.ReadAsStreamAsync(networkCancellation.Token))
+                    await using (var destination = new FileStream(
                         packagePath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920,
-                        FileOptions.Asynchronous | FileOptions.WriteThrough);
-                    await CopyWithSizeLimitAsync(
-                        source,
-                        destination,
-                        downloadSize,
-                        "Downloading",
-                        progress,
-                        networkCancellation.Token);
+                        FileOptions.Asynchronous | FileOptions.SequentialScan))
+                    {
+                        actualHash = await CopyAndHashWithSizeLimitAsync(
+                            source,
+                            destination,
+                            downloadSize,
+                            "Downloading",
+                            progress,
+                            networkCancellation.Token);
+                    }
+                    if (!StringComparer.OrdinalIgnoreCase.Equals(normalizedHash, actualHash))
+                    {
+                        throw new InvalidDataException("Package SHA-256 mismatch.");
+                    }
                 }
                 catch (OperationCanceledException exception) when (networkCancellation.IsOfflineTransition)
                 {
@@ -253,7 +264,6 @@ public static class PackageInstaller
                 }
             }
 
-            await VerifyPackageAsync(packagePath, downloadSize, normalizedHash, cancellationToken);
             return await InstallVerifiedAsync(
                 packagePath, targetRoot, transactionRoot, workspace, downloadSize, normalizedHash, cancellationToken);
         }
@@ -447,6 +457,50 @@ public static class PackageInstaller
         }
     }
 
+    private static async Task<string> CopyAndHashWithSizeLimitAsync(
+        Stream source,
+        Stream destination,
+        long expectedSize,
+        string stage,
+        IProgress<PackageTransferProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var buffer = new byte[81920];
+        long total = 0;
+        var stopwatch = Stopwatch.StartNew();
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        int read;
+        while ((read = await source.ReadAsync(buffer, cancellationToken)) != 0)
+        {
+            total += read;
+            if (total > expectedSize)
+            {
+                throw new InvalidDataException($"Package exceeds expected size {expectedSize}.");
+            }
+            hasher.AppendData(buffer, 0, read);
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            progress?.Report(new PackageTransferProgress(
+                total,
+                expectedSize,
+                stopwatch.Elapsed.TotalSeconds <= 0
+                    ? total
+                    : total / stopwatch.Elapsed.TotalSeconds,
+                stage));
+        }
+        if (total != expectedSize)
+        {
+            throw new InvalidDataException($"Package size mismatch. Expected {expectedSize}, received {total}.");
+        }
+        progress?.Report(new PackageTransferProgress(
+            total,
+            expectedSize,
+            stopwatch.Elapsed.TotalSeconds <= 0
+                ? total
+                : total / stopwatch.Elapsed.TotalSeconds,
+            stage));
+        return Convert.ToHexString(hasher.GetHashAndReset());
+    }
+
     private static async Task CopyWithSizeLimitAsync(
         Stream source,
         Stream destination,
@@ -595,6 +649,7 @@ public static class PackageInstaller
     {
         var temporaryPath = Path.Combine(
             Path.GetDirectoryName(cachePath)!, $".{Path.GetFileName(cachePath)}.{Guid.NewGuid():N}.tmp");
+        var moved = false;
         try
         {
             await using (var source = new FileStream(
@@ -602,16 +657,19 @@ public static class PackageInstaller
                 FileOptions.Asynchronous | FileOptions.SequentialScan))
             await using (var destination = new FileStream(
                 temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920,
-                FileOptions.Asynchronous | FileOptions.WriteThrough))
+                FileOptions.Asynchronous))
             {
                 await CopyWithSizeLimitAsync(
                     source, destination, expectedSize, "Caching", progress: null, cancellationToken);
+                await destination.FlushAsync(cancellationToken);
+                destination.Flush(flushToDisk: true);
             }
             File.Move(temporaryPath, cachePath, overwrite: true);
+            moved = true;
         }
         finally
         {
-            if (File.Exists(temporaryPath))
+            if (!moved && File.Exists(temporaryPath))
             {
                 File.Delete(temporaryPath);
             }

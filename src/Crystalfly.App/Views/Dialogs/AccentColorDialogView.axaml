@@ -13,7 +13,9 @@
 
     <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="12">
         <TextBlock Classes="cfp-section-title"
-                   Text="{Binding Title}" />
+                   Margin="0,0,32,0"
+                   Text="{Binding Title}"
+                   TextWrapping="Wrap" />
 
         <ColorView Grid.Row="1"
                    Color="{Binding SelectedColor, Mode=TwoWay}"
@@ -26,7 +28,7 @@
 
         <Grid Grid.Row="2"
               ColumnDefinitions="Auto,*,Auto,*"
-              RowDefinitions="Auto,Auto,Auto"
+              RowDefinitions="Auto,Auto"
               ColumnSpacing="10"
               RowSpacing="8">
             <TextBlock VerticalAlignment="Center" Text="{Binding OriginalLabel}" />
@@ -47,25 +49,26 @@
                     Background="{Binding NewBrush}" />
 
             <TextBlock Grid.Row="1"
-                       VerticalAlignment="Center"
+                       VerticalAlignment="Top"
+                       Margin="0,9,0,0"
                        Text="{Binding HexLabel}" />
-            <TextBox Grid.Row="1"
-                     Grid.Column="1"
-                     Grid.ColumnSpan="3"
-                     Text="{Binding HexText, Mode=TwoWay}"
-                     MaxLength="7"
-                     u:FocusHelper.DialogFocusHint="True"
-                     AutomationProperties.Name="{Binding HexLabel}">
-                <TextBox.KeyBindings>
-                    <KeyBinding Gesture="Enter" Command="{Binding ConfirmCommand}" />
-                </TextBox.KeyBindings>
-            </TextBox>
-            <TextBlock Grid.Row="2"
-                       Grid.Column="1"
-                       Grid.ColumnSpan="3"
-                       Classes="cfp-error-text"
-                       Text="{Binding InvalidColorText}"
-                       IsVisible="{Binding HasValidationError}" />
+            <StackPanel Grid.Row="1"
+                        Grid.Column="1"
+                        Grid.ColumnSpan="3"
+                        Spacing="4">
+                <TextBox Classes="cfp-input"
+                         Text="{Binding HexText, Mode=TwoWay}"
+                         MaxLength="7"
+                         u:FocusHelper.DialogFocusHint="True"
+                         AutomationProperties.Name="{Binding HexLabel}">
+                    <TextBox.KeyBindings>
+                        <KeyBinding Gesture="Enter" Command="{Binding ConfirmCommand}" />
+                    </TextBox.KeyBindings>
+                </TextBox>
+                <TextBlock Classes="cfp-error-text"
+                           Text="{Binding InvalidColorText}"
+                           IsVisible="{Binding HasValidationError}" />
+            </StackPanel>
         </Grid>
 
         <StackPanel Grid.Row="3"

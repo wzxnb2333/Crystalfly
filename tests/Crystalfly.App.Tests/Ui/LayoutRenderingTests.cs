@@ -6,6 +6,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -565,6 +566,308 @@ public sealed class LayoutRenderingTests
             var point = Assert.IsType<Point>(button.TranslatePoint(new Rect(button.Bounds.Size).Center, window));
             Assert.True(new Rect(window.ClientSize).Contains(point));
             UiInteraction.Click(window, button, point);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Dialog_close_button_aligns_with_16px_header_margin()
+    {
+        var localization = new LocalizationViewModel();
+        var dialogViewModel = new ApplicationUpdateDialogViewModel(
+            localization,
+            "1.1.4",
+            "Release notes",
+            (_, _) => Task.FromResult(false));
+        var window = new MainWindow { Width = 900, Height = 600 };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        try
+        {
+            _ = OverlayDialog.ShowCustomAsync<
+                ApplicationUpdateDialogView,
+                ApplicationUpdateDialogViewModel,
+                ApplicationUpdateDialogResult>(
+                dialogViewModel,
+                MainWindow.OverlayHostId,
+                new OverlayDialogOptions
+                {
+                    TopLevelHashCode = window.GetHashCode(),
+                    CanLightDismiss = false,
+                    CanDragMove = false,
+                    IsCloseButtonVisible = true,
+                    CanResize = false
+                });
+
+            CustomDialogControl[] dialogs = [];
+            for (var attempt = 0; attempt < 50 && dialogs.Length == 0; attempt++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+                dialogs = window.GetVisualDescendants().OfType<CustomDialogControl>().ToArray();
+            }
+
+            var dialog = Assert.Single(dialogs);
+            window.UpdateLayout();
+            var close = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(),
+                button => button.Name == "PART_CloseButton" && button.IsEffectivelyVisible);
+            var view = Assert.Single(dialog.GetVisualDescendants().OfType<ApplicationUpdateDialogView>());
+            var header = Assert.Single(view.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Classes.Contains("cfp-section-title"));
+
+            Assert.Equal(new Thickness(0, 15, 16, 0), close.Margin);
+            var closeOrigin = Assert.IsType<Point>(close.TranslatePoint(default, dialog));
+            var viewOrigin = Assert.IsType<Point>(view.TranslatePoint(default, dialog));
+            var headerOrigin = Assert.IsType<Point>(header.TranslatePoint(default, dialog));
+            var rightGap = (viewOrigin.X + view.Bounds.Width) - (closeOrigin.X + close.Bounds.Width);
+            Assert.True(Math.Abs(rightGap - 16) <= 1.5,
+                $"rightGap={rightGap:F1}, dialog={dialog.Bounds}, viewOrigin={viewOrigin}, view={view.Bounds}, closeOrigin={closeOrigin}, close={close.Bounds}, closeMargin={close.Margin}, headerOrigin={headerOrigin}, header={header.Bounds}");
+            Assert.InRange(Math.Abs((closeOrigin.Y + close.Bounds.Height / 2) - (headerOrigin.Y + 11)), 0, 1.5);
+            dialog.Close();
+        }
+        finally
+        {
+            CloseImmediately(window);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Download_build_rows_without_metadata_center_title_with_icon()
+    {
+        using var temp = Crystalfly.App.Tests.ViewModels.TempDirectory.Create();
+        await using var viewModel = new MainViewModel(temp.DirectoryPath)
+        {
+            CurrentPage = "Downloads",
+            CurrentDownloadSection = "GameVersions"
+        };
+        var plainBuild = new DownloadBuildOption("1.4.3.2", "1.4.3.2", 103UL);
+        var metaBuild = new DownloadBuildOption("1.5.12459", "1.5.12459", 101UL)
+        {
+            ReleaseDateText = "2025-09-11"
+        };
+        viewModel.DownloadBuilds.Add(plainBuild);
+        viewModel.DownloadBuilds.Add(metaBuild);
+        viewModel.VisibleDownloadBuilds.Add(plainBuild);
+        viewModel.VisibleDownloadBuilds.Add(metaBuild);
+
+        var window = new MainWindow { Width = 1100, Height = 720 };
+        window.Show();
+        window.DataContext = viewModel;
+        UiInteraction.Layout(window);
+
+        try
+        {
+            var list = window.FindControl<ListBox>("DownloadBuildList")!;
+            var rows = list.GetVisualDescendants().OfType<Grid>()
+                .Where(grid => grid.Classes.Contains("cfp-download-build-row"))
+                .ToArray();
+            Assert.Equal(2, rows.Length);
+
+            var plainRow = rows.Single(row => ReferenceEquals(row.DataContext, plainBuild));
+            var plainWrap = Assert.Single(plainRow.GetVisualDescendants().OfType<WrapPanel>());
+            Assert.False(plainWrap.IsVisible);
+
+            var icon = Assert.Single(plainRow.GetVisualDescendants().OfType<Border>(),
+                border => border.Classes.Contains("cfp-download-build-icon"));
+            var title = Assert.Single(plainRow.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Classes.Contains("cfp-row-title"));
+            var iconOrigin = Assert.IsType<Point>(icon.TranslatePoint(default, plainRow));
+            var titleOrigin = Assert.IsType<Point>(title.TranslatePoint(default, plainRow));
+            Assert.InRange(Math.Abs((iconOrigin.Y + icon.Bounds.Height / 2) - (titleOrigin.Y + title.Bounds.Height / 2)), 0, 1.0);
+
+            var metaRow = rows.Single(row => ReferenceEquals(row.DataContext, metaBuild));
+            var metaWrap = Assert.Single(metaRow.GetVisualDescendants().OfType<WrapPanel>());
+            Assert.True(metaWrap.IsVisible);
+        }
+        finally
+        {
+            CloseImmediately(window);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Hk_market_rows_without_description_center_title_with_icon()
+    {
+        using var temp = Crystalfly.App.Tests.ViewModels.TempDirectory.Create();
+        await using var viewModel = new MainViewModel(temp.DirectoryPath)
+        {
+            CurrentPage = "Downloads",
+            CurrentDownloadSection = "ModMarket"
+        };
+        var plainMod = new MarketModItemViewModel(
+            new ModManifest
+            {
+                Id = "plain-mod",
+                Name = "Plain Mod",
+                Version = "1.0.0",
+                DownloadUrl = "https://example.invalid/plain.zip",
+                Sha256 = new string('0', 64),
+                LoaderId = "modding-api"
+            },
+            null,
+            new Dictionary<string, string>(),
+            chinese: false);
+        var describedMod = new MarketModItemViewModel(
+            new ModManifest
+            {
+                Id = "desc-mod",
+                Name = "Described Mod",
+                Description = "Has details",
+                Version = "1.0.0",
+                DownloadUrl = "https://example.invalid/desc.zip",
+                Sha256 = new string('0', 64),
+                LoaderId = "modding-api"
+            },
+            null,
+            new Dictionary<string, string>(),
+            chinese: false);
+        viewModel.VisibleMarketDisplayMods.Add(plainMod);
+        viewModel.VisibleMarketDisplayMods.Add(describedMod);
+
+        var window = new MainWindow { Width = 1100, Height = 720 };
+        window.Show();
+        window.DataContext = viewModel;
+        UiInteraction.Layout(window);
+
+        try
+        {
+            var list = window.GetVisualDescendants().OfType<ListBox>()
+                .Single(control => control.Classes.Contains("cfp-market-list") && control.IsEffectivelyVisible);
+            var buttons = list.GetVisualDescendants().OfType<Button>()
+                .Where(button => button.Classes.Contains("cfp-market-item"))
+                .ToArray();
+            Assert.Equal(2, buttons.Length);
+
+            var plainButton = buttons.Single(button => ReferenceEquals(button.DataContext, plainMod));
+            var iconTile = Assert.Single(plainButton.GetVisualDescendants().OfType<Border>(),
+                border => border.Classes.Contains("cfp-icon-tile"));
+            var title = Assert.Single(plainButton.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Text == "Plain Mod");
+            var description = Assert.Single(plainButton.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Classes.Contains("cfp-meta") && text.Text != "1.0.0");
+            Assert.False(description.IsVisible);
+
+            var iconOrigin = Assert.IsType<Point>(iconTile.TranslatePoint(default, plainButton));
+            var titleOrigin = Assert.IsType<Point>(title.TranslatePoint(default, plainButton));
+            Assert.InRange(Math.Abs((iconOrigin.Y + iconTile.Bounds.Height / 2) - (titleOrigin.Y + title.Bounds.Height / 2)), 0, 1.0);
+
+            var describedButton = buttons.Single(button => ReferenceEquals(button.DataContext, describedMod));
+            var describedText = Assert.Single(describedButton.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Text == "Has details");
+            Assert.True(describedText.IsVisible);
+        }
+        finally
+        {
+            CloseImmediately(window);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Launch_card_long_instance_name_trims_with_ellipsis_and_exposes_tooltip()
+    {
+        using var temp = Crystalfly.App.Tests.ViewModels.TempDirectory.Create();
+        await using var model = new MainViewModel(
+            temp.DirectoryPath,
+            sharedLocalLowPathOverride: Path.Combine(temp.DirectoryPath, "saves"))
+        {
+            CurrentPage = "Launch"
+        };
+        var longName = string.Concat(Enumerable.Repeat("练习实例", 48));
+        model.SelectedInstance = new InstanceItemViewModel(
+            new InstanceRecord
+            {
+                Id = "long-name",
+                GameId = GameId.HollowKnight,
+                Name = longName,
+                RootPath = Path.Combine(temp.DirectoryPath, "game"),
+                BuildId = "1.5.78.11833",
+                CreatedAt = DateTimeOffset.UtcNow
+            },
+            "1.5.78.11833",
+            "modding-api",
+            0);
+
+        var window = new MainWindow { Width = 880, Height = 580 };
+        window.Show();
+        window.DataContext = model;
+        UiInteraction.Layout(window);
+
+        try
+        {
+            var card = window.FindControl<Border>("LaunchInstanceCard")!;
+            var title = Assert.Single(card.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Classes.Contains("cfp-section-title"));
+            Assert.Equal(TextTrimming.CharacterEllipsis, title.TextTrimming);
+            Assert.Equal(longName, ToolTip.GetTip(title));
+
+            var titleOrigin = Assert.IsType<Point>(title.TranslatePoint(default, card));
+            Assert.True(title.Bounds.Width > 0);
+            Assert.True(titleOrigin.X + title.Bounds.Width <= card.Bounds.Width - 183.5,
+                $"Instance title overflowed Column 0: right={titleOrigin.X + title.Bounds.Width:F1}, cardWidth={card.Bounds.Width:F1}.");
+        }
+        finally
+        {
+            CloseImmediately(window);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Compact_installed_mods_row_gives_title_full_width_and_overlays_opaque_actions()
+    {
+        using var temp = Crystalfly.App.Tests.ViewModels.TempDirectory.Create();
+        await using var model = new MainViewModel(temp.DirectoryPath)
+        {
+            CurrentPage = "Manage",
+            CurrentManageTab = "Mods"
+        };
+        var item = new InstalledModItemViewModel(
+            new InstalledModReceipt
+            {
+                Id = "long-installed-mod",
+                Name = "Very Long Hollow Knight Installed Mod Name With Details",
+                Version = "1.2.3.4",
+                LoaderId = "modding-api",
+                InstallRoot = "Mods/Long",
+                Enabled = true
+            },
+            new ModManifest
+            {
+                Id = "long-installed-mod",
+                Name = "Very Long Hollow Knight Installed Mod Name With Details",
+                Version = "1.2.3.4",
+                DownloadUrl = "https://example.invalid/long.zip",
+                Sha256 = new string('0', 64),
+                LoaderId = "modding-api",
+                RepositoryUrl = "https://github.com/example/very-long-repository-url-for-trimming-test"
+            },
+            static () => { });
+        model.ModManagement.InstalledMods.Add(item);
+        model.ModManagement.VisibleInstalledMods.Add(item);
+        model.ModManagement.SelectedInstalledMod = item;
+
+        var window = new MainWindow { Width = 880, Height = 580 };
+        window.Show();
+        window.DataContext = model;
+        UiInteraction.Layout(window);
+
+        try
+        {
+            var row = Assert.Single(window.GetVisualDescendants().OfType<Grid>(),
+                grid => grid.Classes.Contains("cfp-installed-mod-row") && grid.IsEffectivelyVisible);
+            var title = Assert.Single(row.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Classes.Contains("cfp-installed-mod-name"));
+            var actions = Assert.Single(row.GetVisualDescendants().OfType<Border>(),
+                border => border.Classes.Contains("cfp-installed-mod-actions"));
+            Assert.Equal("Very Long Hollow Knight Installed Mod Name With Details", ToolTip.GetTip(title));
+            Assert.False(actions.IsHitTestVisible);
+            // Title must stretch across the full content column rather than being squeezed by hidden action buttons.
+            Assert.True(title.Bounds.Width >= row.Bounds.Width - 40,
+                $"Expected full-width title >= {row.Bounds.Width - 40:F1}, got {title.Bounds.Width:F1}.");
+            Assert.NotNull(actions.Background);
+        }
+        finally
+        {
+            CloseImmediately(window);
         }
     }
 

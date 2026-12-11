@@ -3,6 +3,12 @@ import { empty, json, pathCode } from "../../src/http.js";
 import { PresetService } from "../../src/preset-service.js";
 import { RedisPresetStore } from "../../src/redis-store.js";
 
+let cachedService: PresetService | null = null;
+
+function getService(): PresetService {
+    return (cachedService ??= new PresetService(new RedisPresetStore()));
+}
+
 async function handler(request: Request): Promise<Response> {
     if (request.method === "OPTIONS") {
         return empty(request, 204);
@@ -14,7 +20,7 @@ async function handler(request: Request): Promise<Response> {
     }
 
     try {
-        const service = new PresetService(new RedisPresetStore());
+        const service = getService();
         if (request.method === "GET") {
             const preset = await service.get(code);
             return preset === null ? json(request, 404, { error: "分享预设不存在或已过期。" }) : json(request, 200, { code, preset });

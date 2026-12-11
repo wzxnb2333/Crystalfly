@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
+using System.IO.Enumeration;
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Models;
 
 namespace Crystalfly.Core.Instances;
 
@@ -41,19 +44,30 @@ public sealed class GameDirectoryTreeScanner
         IProgress<int>? progress)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var candidates = new List<GameDirectoryCandidate>();
-        var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var roots = getRoots().Where(static root => !string.IsNullOrWhiteSpace(root)).ToArray();
+        var candidates = new ConcurrentBag<GameDirectoryCandidate>();
+        var skipped = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+        var seen = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
         var visited = 0;
 
-        foreach (string root in getRoots())
+        if (roots.Length <= 1)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(root))
+            foreach (var root in roots)
             {
-                continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                ScanRoot(root, candidates, skipped, seen, cancellationToken, progress, ref visited);
             }
-            ScanRoot(root, candidates, skipped, seen, cancellationToken, progress, ref visited);
+        }
+        else
+        {
+            Parallel.ForEach(
+                roots,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Clamp(roots.Length, 2, 4),
+                    CancellationToken = cancellationToken
+                },
+                root => ScanRoot(root, candidates, skipped, seen, cancellationToken, progress, ref visited));
         }
 
         return new GameDirectoryScanResult
@@ -62,15 +76,15 @@ public sealed class GameDirectoryTreeScanner
             Candidates = candidates
                 .OrderBy(candidate => candidate.Path, StringComparer.OrdinalIgnoreCase)
                 .ToArray(),
-            SkippedPaths = skipped.Order(StringComparer.OrdinalIgnoreCase).ToArray()
+            SkippedPaths = skipped.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray()
         };
     }
 
     private void ScanRoot(
         string root,
-        ICollection<GameDirectoryCandidate> candidates,
-        ISet<string> skipped,
-        ISet<string> seen,
+        ConcurrentBag<GameDirectoryCandidate> candidates,
+        ConcurrentDictionary<string, byte> skipped,
+        ConcurrentDictionary<string, byte> seen,
         CancellationToken cancellationToken,
         IProgress<int>? progress,
         ref int visited)
@@ -82,21 +96,38 @@ public sealed class GameDirectoryTreeScanner
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            skipped.Add(root);
+            skipped.TryAdd(root, 0);
             return;
         }
 
+        try
+        {
+            InstanceDirectory.RejectReparseAncestors(fullRoot);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            skipped.TryAdd(fullRoot, 0);
+            return;
+        }
+
+        var enumOptions = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.None,
+            IgnoreInaccessible = false,
+            RecurseSubdirectories = false
+        };
         var pending = new Stack<(string Path, int Depth)>();
         pending.Push((fullRoot, 1));
         while (pending.Count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (path, depth) = pending.Pop();
-            if (++visited % 250 == 0)
+            var count = Interlocked.Increment(ref visited);
+            if (count % 250 == 0)
             {
-                progress?.Report(visited);
+                progress?.Report(count);
             }
-            if (!seen.Add(path))
+            if (!seen.TryAdd(path, 0))
             {
                 continue;
             }
@@ -104,28 +135,62 @@ public sealed class GameDirectoryTreeScanner
             {
                 continue;
             }
-            try
-            {
-                InstanceDirectory.RejectReparseAncestors(path);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                skipped.Add(path);
-                continue;
-            }
 
-            // Fast pre-check: only directories that contain a hollow_knight_Data
-            // sibling can be game roots, so skip the full integrity inspect
-            // otherwise. This keeps a full-drive walk cheap.
+            // Enumerate direct child directories once to simultaneously perform the fast
+            // game-data pre-check and collect non-reparse child directories for DFS.
             bool preCheck = false;
-            try
+            List<string>? nextChildren = null;
+            if (depth < maxDepth)
             {
-                preCheck = Crystalfly.Core.Models.GameDefinition.All.Any(game => Directory.Exists(Path.Combine(path, game.DataDirectoryName)));
+                try
+                {
+                    var children = new FileSystemEnumerable<(string FullPath, string Name, FileAttributes Attributes)>(
+                        path,
+                        static (ref FileSystemEntry entry) =>
+                            (entry.ToFullPath(), entry.FileName.ToString(), entry.Attributes),
+                        enumOptions)
+                    {
+                        ShouldIncludePredicate = static (ref FileSystemEntry entry) => entry.IsDirectory
+                    };
+                    nextChildren = [];
+                    foreach (var (childPath, childName, attributes) in children)
+                    {
+                        if ((attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            skipped.TryAdd(childPath, 0);
+                            continue;
+                        }
+                        if (!preCheck && IsGameDataDirectoryName(childName))
+                        {
+                            preCheck = true;
+                        }
+                        nextChildren.Add(childPath);
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+                {
+                    skipped.TryAdd(path, 0);
+                    continue;
+                }
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            else
             {
-                skipped.Add(path);
-                continue;
+                try
+                {
+                    for (var i = 0; i < GameDefinition.All.Count; i++)
+                    {
+                        if (Directory.Exists(Path.Combine(path, GameDefinition.All[i].DataDirectoryName)))
+                        {
+                            preCheck = true;
+                            break;
+                        }
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    skipped.TryAdd(path, 0);
+                    continue;
+                }
             }
 
             if (preCheck)
@@ -137,7 +202,7 @@ public sealed class GameDirectoryTreeScanner
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    skipped.Add(path);
+                    skipped.TryAdd(path, 0);
                     continue;
                 }
                 if (report.IsValid)
@@ -154,27 +219,31 @@ public sealed class GameDirectoryTreeScanner
                 }
                 if (!report.DirectoryExists || report.IsReparsePoint)
                 {
-                    skipped.Add(path);
+                    skipped.TryAdd(path, 0);
                     continue;
                 }
             }
 
-            if (depth >= maxDepth)
+            if (nextChildren is not null)
             {
-                continue;
-            }
-            try
-            {
-                foreach (string child in Directory.EnumerateDirectories(path, "*", SearchOption.TopDirectoryOnly))
+                for (var i = 0; i < nextChildren.Count; i++)
                 {
-                    pending.Push((child, depth + 1));
+                    pending.Push((nextChildren[i], depth + 1));
                 }
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+        }
+    }
+
+    private static bool IsGameDataDirectoryName(string name)
+    {
+        for (var i = 0; i < GameDefinition.All.Count; i++)
+        {
+            if (string.Equals(name, GameDefinition.All[i].DataDirectoryName, StringComparison.OrdinalIgnoreCase))
             {
-                skipped.Add(path);
+                return true;
             }
         }
+        return false;
     }
 
     private static bool IsMetadataDirectory(string path) =>

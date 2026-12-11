@@ -282,14 +282,20 @@ public sealed class ApplicationUpdateService
                 linkedCancellation.Token).ConfigureAwait(false);
             await using var destination = new FileStream(
                 tempPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                CopyBufferSize,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
+                new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    BufferSize = 262144,
+                    PreallocationSize = asset.Size,
+                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+                });
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             byte[] buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
             long totalBytes = 0;
+            long lastReportTimestamp = 0;
+            var reportedFirst = false;
             try
             {
                 while (true)
@@ -312,10 +318,21 @@ public sealed class ApplicationUpdateService
                     await destination.WriteAsync(
                         buffer.AsMemory(0, bytesRead),
                         linkedCancellation.Token).ConfigureAwait(false);
-                    progress?.Report(new(
-                        ApplicationUpdateProgressStage.Downloading,
-                        totalBytes,
-                        asset.Size));
+                    if (progress is not null)
+                    {
+                        var now = timeProvider.GetTimestamp();
+                        if (!reportedFirst
+                            || totalBytes == asset.Size
+                            || timeProvider.GetElapsedTime(lastReportTimestamp, now) >= TimeSpan.FromMilliseconds(75))
+                        {
+                            reportedFirst = true;
+                            lastReportTimestamp = now;
+                            progress.Report(new(
+                                ApplicationUpdateProgressStage.Downloading,
+                                totalBytes,
+                                asset.Size));
+                        }
+                    }
                 }
 
                 linkedCancellation.Token.ThrowIfCancellationRequested();

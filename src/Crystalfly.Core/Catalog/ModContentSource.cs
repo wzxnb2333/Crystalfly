@@ -28,21 +28,28 @@ public sealed class ModContentSource(HttpClient httpClient, string cacheRoot)
 
         var repositoryUrl = $"https://github.com/{owner}/{repository}";
         var cachePath = CachePath(repositoryUrl);
-        ModContentDocument? cached = await ReadCacheAsync(cachePath, repositoryUrl, cancellationToken);
+        ModContentDocument? cached = await ReadCacheAsync(cachePath, repositoryUrl, cancellationToken).ConfigureAwait(false);
         try
         {
-            var readme = await FetchTextAsync(
+            var readmeTask = FetchTextAsync(
                 new Uri($"https://api.github.com/repos/{owner}/{repository}/readme"),
                 cached?.ReadmeETag,
                 "application/vnd.github.raw+json",
                 static content => content,
                 cancellationToken);
-            var release = await FetchTextAsync(
+            var releaseTask = FetchTextAsync(
                 new Uri($"https://api.github.com/repos/{owner}/{repository}/releases/latest"),
                 cached?.ReleaseETag,
                 "application/vnd.github+json",
                 ParseReleaseBody,
                 cancellationToken);
+            await Task.WhenAll(readmeTask, releaseTask).ConfigureAwait(false);
+            var readme = await readmeTask.ConfigureAwait(false);
+            var release = await releaseTask.ConfigureAwait(false);
+            if (readme.NotModified && release.NotModified && cached is not null)
+            {
+                return new ModContentLoadResult(ModContentLoadStatus.Remote, cached, null);
+            }
             var document = new ModContentDocument
             {
                 RepositoryUrl = repositoryUrl,
@@ -56,7 +63,7 @@ public sealed class ModContentSource(HttpClient httpClient, string cacheRoot)
                 ReleaseETag = release.NotModified ? cached?.ReleaseETag : release.ETag,
                 UpdatedAt = DateTimeOffset.UtcNow
             };
-            await AtomicJsonStore.WriteAsync(cachePath, document, cancellationToken);
+            await AtomicJsonStore.WriteAsync(cachePath, document, cancellationToken).ConfigureAwait(false);
             return new ModContentLoadResult(ModContentLoadStatus.Remote, document, null);
         }
         catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
@@ -90,7 +97,7 @@ public sealed class ModContentSource(HttpClient httpClient, string cacheRoot)
         using var response = await httpClient.SendAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotModified)
         {
             return new FetchResult(null, etag, true);
@@ -100,7 +107,7 @@ public sealed class ModContentSource(HttpClient httpClient, string cacheRoot)
             return new FetchResult(null, null, false);
         }
         response.EnsureSuccessStatusCode();
-        var content = await response.Content.ReadAsStringAsync(cancellationToken);
+        var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         return new FetchResult(
             project(content),
             response.Headers.ETag?.ToString(),
@@ -116,7 +123,7 @@ public sealed class ModContentSource(HttpClient httpClient, string cacheRoot)
         {
             var cached = await AtomicJsonStore.ReadAsync<ModContentDocument>(
                 cachePath,
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
             if (cached.SchemaVersion != ModContentDocument.CurrentSchemaVersion
                 || !string.Equals(cached.RepositoryUrl, repositoryUrl, StringComparison.OrdinalIgnoreCase))
             {

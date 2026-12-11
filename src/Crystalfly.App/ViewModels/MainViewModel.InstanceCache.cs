@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Crystalfly.Core.Loaders;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Mods;
 using Crystalfly.Core.Thunderstore;
 
 namespace Crystalfly.App.ViewModels;
@@ -8,7 +9,8 @@ namespace Crystalfly.App.ViewModels;
 public partial class MainViewModel
 {
     private sealed record InstanceScanInspection(LoaderInspection LoaderInspection,
-        InstalledPackageReceipt? LoaderReceipt, ThunderstoreInstallState? ThunderstoreState);
+        InstalledPackageReceipt? LoaderReceipt, ThunderstoreInstallState? ThunderstoreState,
+        ModDiscoveryResult? ModDiscovery = null);
 
     // Presentation only: launching and mutating an instance still inspect the current files.
     private readonly Dictionary<string, IReadOnlyList<(InstanceRecord Record, LoaderState LoaderState,

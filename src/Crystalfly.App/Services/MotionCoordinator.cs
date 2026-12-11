@@ -10,6 +10,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
@@ -21,13 +22,25 @@ namespace Crystalfly.App.Services;
 
 public sealed class MotionCoordinator
 {
+    private sealed record LoadingWalkStrip(
+        TranslateTransform KnightTransform,
+        TranslateTransform? HornetTransform,
+        LoadingContainer Host);
+
+    private static readonly TimeSpan KnightWalkFrameInterval = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan HornetWalkFrameInterval = TimeSpan.FromMilliseconds(1000d / 15);
+    private const int KnightWalkFrameCount = 4;
+    private const double KnightWalkFrameWidth = 45;
+    private const int HornetWalkFrameCount = 10;
+    private const double HornetWalkFrameWidth = 60;
+
     private readonly Window owner;
     private readonly Func<bool> isFollowSystemMotion;
     private readonly Func<bool> isReducedMotion;
     private readonly Func<bool>? clientAreaAnimationsEnabled;
+    private bool? cachedClientAreaAnimationsEnabled;
     private bool watchingSystemMotion;
-    private readonly List<TranslateTransform> knightWalkTransforms = [];
-    private readonly List<LoadingContainer> knightLoadingHosts = [];
+    private readonly List<LoadingWalkStrip> loadingWalkStrips = [];
     private readonly HashSet<Control> entranceAnimationTargets = [];
     private readonly Dictionary<Control, long> entranceAnimationGenerations = [];
     private readonly Dictionary<Control, EntranceMotion> entranceAnimationTransforms = [];
@@ -36,17 +49,34 @@ public sealed class MotionCoordinator
     private readonly List<EntranceFrameState> completedEntranceAnimations = [];
     private readonly Dictionary<Control, (INotifyPropertyChanged Source, PropertyChangedEventHandler Handler)> downloadMotionSources = [];
     private readonly Dictionary<Control, string?> downloadMotionStageTexts = [];
+    private sealed class DialogExitState
+    {
+        public required Image Ghost { get; init; }
+        public required RenderTargetBitmap Bitmap { get; init; }
+        public required TranslateTransform? Translate { get; init; }
+        public required ScaleTransform? Scale { get; init; }
+        public long StartedTimestamp { get; set; }
+        public bool HasStarted { get; set; }
+    }
+
     private readonly Dictionary<Control, Transitions?> motionBaseTransitions = [];
+    private readonly Dictionary<TextBox, (Border Border, Transitions? BaseTransitions)> textBoxBorderTransitions = [];
     private readonly Dictionary<Button, MicroMotion> microInteractionTransforms = [];
+    private readonly Dictionary<CustomDialogControl, (Rect Bounds, EventHandler LayoutHandler)> trackedDialogs = [];
+    private readonly List<DialogExitState> activeDialogExits = [];
     private readonly Dictionary<DependencyGraphEdges, (Visual[] Ancestors, EventHandler<AvaloniaPropertyChangedEventArgs> Handler)> graphVisibilityObservers = [];
     private readonly SmoothWheelScroller smoothWheelScroller;
     private readonly LocalNavigationIndicators localNavigationIndicators;
     private long entranceAnimationGeneration;
     private DispatcherTimer? knightWalkTimer;
     private bool entranceAnimationFrameScheduled;
+    private bool dialogExitFrameScheduled;
     private bool isShutdown;
     private int knightWalkFrame;
+    private bool knightWalkUsesHornet;
     private IDisposable? loadedSubscription;
+    private Border? speedrunTabIndicator;
+    private EventHandler<SizeChangedEventArgs>? speedrunTabIndicatorSizeChanged;
     private long rowBatchTimestamp;
     private int rowBatchCount;
 
@@ -66,6 +96,8 @@ public sealed class MotionCoordinator
 
     /// <summary>Window class that lets XAML styles opt into motion only under full motion.</summary>
     internal const string FullMotionWindowClass = "cfp-motion-full";
+    internal const string ReducedMotionWindowClass = "cfp-motion-reduced";
+    internal const string OffMotionWindowClass = "cfp-motion-off";
 
     internal SmoothWheelScroller WheelScroller => smoothWheelScroller;
 
@@ -79,10 +111,14 @@ public sealed class MotionCoordinator
         }
         loadedSubscription ??= Control.LoadedEvent.AddClassHandler<Control>((control, _) =>
         {
-            if (TopLevel.GetTopLevel(control) != owner) return;
-            if (IsEntranceAnimationTarget(control)) RegisterMotionTarget(control, animate: true);
-            if (LocalNavigationIndicators.IsIndicator(control)) localNavigationIndicators.Register((Border)control);
-            ConfigureControlTransitions(control);
+            var isEntrance = IsEntranceAnimationTarget(control);
+            var isIndicator = LocalNavigationIndicators.IsIndicator(control);
+            var isTransition = IsTransitionTarget(control);
+            if (!isEntrance && !isIndicator && !isTransition) return;
+            if (!BelongsToOwner(control)) return;
+            if (isEntrance) RegisterMotionTarget(control, animate: true);
+            if (isIndicator) localNavigationIndicators.Register((Border)control);
+            if (isTransition) ConfigureControlTransitions(control);
         });
         smoothWheelScroller.Attach();
         SubscribeEntranceAnimations();
@@ -98,15 +134,17 @@ public sealed class MotionCoordinator
         // Static XAML surfaces only attach to the visual tree once their page
         // is shown (ScrollViewer templates apply lazily), so visual-descendant
         // scans miss subpages on pages that were never opened. Walk the logical
-        // tree too so every static motion target is registered up front and
-        // still animates when it first becomes visible.
-        foreach (var control in EnumerateLogicalControls(owner).Where(IsEntranceAnimationTarget))
+        // tree once to register both static motion targets and navigation indicators.
+        foreach (var control in EnumerateLogicalControls(owner))
         {
-            RegisterMotionTarget(control, animateNewTargets);
-        }
-        foreach (var indicator in EnumerateLogicalControls(owner).Where(LocalNavigationIndicators.IsIndicator))
-        {
-            localNavigationIndicators.Register((Border)indicator);
+            if (IsEntranceAnimationTarget(control))
+            {
+                RegisterMotionTarget(control, animateNewTargets);
+            }
+            if (LocalNavigationIndicators.IsIndicator(control))
+            {
+                localNavigationIndicators.Register((Border)control);
+            }
         }
         ConfigureMicroInteractionTransitions();
     }
@@ -167,9 +205,19 @@ public sealed class MotionCoordinator
         // A preference change must stop an already-running spatial animation too.
         CancelEntranceAnimations();
         owner.Classes.Set(FullMotionWindowClass, IsFullMotionEnabled());
+        owner.Classes.Set(ReducedMotionWindowClass, IsReducedMotionEnabled());
+        owner.Classes.Set(OffMotionWindowClass, !IsMotionEnabled());
+        if (owner.FindControl<OverlayDialogHost>("MainOverlayDialogHost") is { } overlayHost)
+        {
+            overlayHost.IsAnimationDisabled = !IsMotionEnabled();
+        }
         if (!IsFullMotionEnabled()) smoothWheelScroller.FinishAll();
         UpdateGameAvatar(animate: false);
         UpdateTopNavigationIndicator(animate: false);
+        if (speedrunTabIndicator is not null)
+        {
+            AnimateSpeedrunTabIndicator(speedrunTabIndicator, animate: false);
+        }
         localNavigationIndicators.UpdateAll(animate: false);
         ConfigureMicroInteractionTransitions();
         if (IsMotionEnabled() && replayVisiblePages)
@@ -185,28 +233,44 @@ public sealed class MotionCoordinator
 
     internal void UpdateGameAvatar(bool animate)
     {
+        var silksong = IsSilksongSelected();
+        UpdateKnightWalkAnimationState();
         if (owner.FindControl<Image>("KnightGameAvatar") is not { } knight
             || owner.FindControl<Image>("HornetGameAvatar") is not { } hornet)
             return;
-        var silksong = owner.DataContext is MainViewModel { IsSilksong: true };
-        var enabled = animate && owner.IsVisible
-            && owner.DataContext is MainViewModel { IsLaunchPage: true } && IsFullMotionEnabled();
+        var motionEnabled = animate && owner.IsVisible
+            && owner.DataContext is MainViewModel { IsLaunchPage: true } && IsMotionEnabled();
+        var fullMotion = motionEnabled && IsFullMotionEnabled();
+        var opacityDuration = IsFullMotionEnabled() ? TimeSpan.FromMilliseconds(180) : ReducedEntranceDuration;
         foreach (var (image, active) in new[] { (knight, !silksong), (hornet, silksong) })
         {
-            image.Transitions = enabled
+            image.Transitions = motionEnabled
                 ? new Transitions { new DoubleTransition { Property = Visual.OpacityProperty,
-                    Duration = TimeSpan.FromMilliseconds(180), Easing = new CubicEaseOut() } }
+                    Duration = opacityDuration, Easing = SharedCubicEaseOut } }
                 : null;
             if (image.RenderTransform is ScaleTransform scale)
             {
-                scale.Transitions = enabled ? CreateScaleTransitions(TimeSpan.FromMilliseconds(180)) : null;
-                scale.ScaleX = scale.ScaleY = active || !enabled ? 1 : 0.94;
+                scale.Transitions = fullMotion ? CreateScaleTransitions(TimeSpan.FromMilliseconds(180)) : null;
+                scale.ScaleX = scale.ScaleY = active || !fullMotion ? 1 : 0.94;
             }
             image.Opacity = active ? 1 : 0;
         }
     }
 
-    internal void AnimateSpeedrunTabIndicator(Control indicator)
+    internal void ObserveSpeedrunTabIndicator(Border indicator)
+    {
+        if (speedrunTabIndicator is not null && speedrunTabIndicatorSizeChanged is not null)
+        {
+            speedrunTabIndicator.SizeChanged -= speedrunTabIndicatorSizeChanged;
+        }
+
+        speedrunTabIndicator = indicator;
+        speedrunTabIndicatorSizeChanged = (_, _) => AnimateSpeedrunTabIndicator(indicator, animate: false);
+        indicator.SizeChanged += speedrunTabIndicatorSizeChanged;
+        AnimateSpeedrunTabIndicator(indicator, animate: false);
+    }
+
+    internal void AnimateSpeedrunTabIndicator(Control indicator, bool animate = true)
     {
         if (indicator.RenderTransform is not TranslateTransform transform)
         {
@@ -216,7 +280,8 @@ public sealed class MotionCoordinator
         double target = owner.DataContext is MainViewModel { IsSpeedrunActivityTab: true }
             ? indicator.Bounds.Width
             : 0d;
-        transform.Transitions = IsFullMotionEnabled()
+        var glide = animate && indicator.IsEffectivelyVisible && owner.IsVisible && IsFullMotionEnabled();
+        transform.Transitions = glide
             ? new Transitions
             {
                 new DoubleTransition
@@ -264,17 +329,32 @@ public sealed class MotionCoordinator
         }
         loadedSubscription?.Dispose();
         loadedSubscription = null;
+        if (speedrunTabIndicator is not null && speedrunTabIndicatorSizeChanged is not null)
+        {
+            speedrunTabIndicator.SizeChanged -= speedrunTabIndicatorSizeChanged;
+        }
+        speedrunTabIndicator = null;
+        speedrunTabIndicatorSizeChanged = null;
         smoothWheelScroller.Detach();
         localNavigationIndicators.Shutdown();
         owner.Classes.Set(FullMotionWindowClass, false);
+        owner.Classes.Set(ReducedMotionWindowClass, false);
+        owner.Classes.Set(OffMotionWindowClass, false);
         UpdateTopNavigationIndicator(animate: false);
         owner.PropertyChanged -= OnWindowPropertyChanged;
+        foreach (var (dialog, entry) in trackedDialogs.ToArray())
+        {
+            dialog.LayoutUpdated -= entry.LayoutHandler;
+        }
+        trackedDialogs.Clear();
+        ClearDialogExitAnimations();
         foreach (var target in entranceAnimationTargets.ToArray())
         {
             UnregisterMotionTarget(target);
         }
         RestoreMicroInteractionTransforms();
         foreach (var control in motionBaseTransitions.Keys.ToArray()) RestoreControlTransitions(control);
+        foreach (var textBox in textBoxBorderTransitions.Keys.ToArray()) RestoreTextBoxBorderTransitions(textBox);
         entranceAnimationTargets.Clear();
         entranceAnimationGenerations.Clear();
         entranceAnimationFrameScheduled = false;
@@ -294,58 +374,76 @@ public sealed class MotionCoordinator
             knightWalkTimer = null;
         }
 
-        foreach (var host in knightLoadingHosts)
+        foreach (var strip in loadingWalkStrips)
         {
-            host.PropertyChanged -= OnKnightLoadingHostPropertyChanged;
+            strip.Host.PropertyChanged -= OnKnightLoadingHostPropertyChanged;
         }
 
-        knightLoadingHosts.Clear();
-        knightWalkTransforms.Clear();
+        loadingWalkStrips.Clear();
     }
 
     private void StartKnightWalkAnimation()
     {
         if (knightWalkTimer is not null) return;
-        foreach (var (imageName, hostName) in new[]
+        foreach (var (knightImageName, hornetImageName, hostName) in new[]
         {
-            ("GlobalKnightWalkImage", "GlobalLoadingHost")
+            ("GlobalKnightWalkImage", "GlobalHornetWalkImage", "GlobalLoadingHost")
         })
         {
-            var image = owner.FindControl<Image>(imageName);
+            var knightImage = owner.FindControl<Image>(knightImageName);
             var host = owner.FindControl<LoadingContainer>(hostName);
-            if (image is null || host is null)
+            if (knightImage is null || host is null)
             {
                 continue;
             }
 
-            var transform = new TranslateTransform();
-            image.RenderTransform = transform;
-            knightWalkTransforms.Add(transform);
-            knightLoadingHosts.Add(host);
+            var knightTransform = new TranslateTransform();
+            knightImage.RenderTransform = knightTransform;
+            TranslateTransform? hornetTransform = null;
+            if (owner.FindControl<Image>(hornetImageName) is { } hornetImage)
+            {
+                hornetTransform = new TranslateTransform();
+                hornetImage.RenderTransform = hornetTransform;
+            }
+
+            loadingWalkStrips.Add(new(knightTransform, hornetTransform, host));
             host.PropertyChanged += OnKnightLoadingHostPropertyChanged;
         }
 
-        if (knightWalkTransforms.Count == 0)
+        if (loadingWalkStrips.Count == 0)
         {
             return;
         }
 
-        knightWalkTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        knightWalkUsesHornet = IsSilksongSelected();
+        knightWalkTimer = new DispatcherTimer
+        {
+            Interval = knightWalkUsesHornet ? HornetWalkFrameInterval : KnightWalkFrameInterval
+        };
         knightWalkTimer.Tick += OnKnightWalkTick;
         owner.PropertyChanged += OnWindowPropertyChanged;
         UpdateKnightWalkAnimationState();
     }
 
+    private bool IsSilksongSelected() => owner.DataContext is MainViewModel { IsSilksong: true };
+
     private void OnKnightLoadingHostPropertyChanged(
         object? sender,
-        AvaloniaPropertyChangedEventArgs eventArgs) =>
-        UpdateKnightWalkAnimationState();
+        AvaloniaPropertyChangedEventArgs eventArgs)
+    {
+        if (eventArgs.Property == LoadingContainer.IsLoadingProperty
+            || eventArgs.Property == Visual.IsVisibleProperty)
+        {
+            UpdateKnightWalkAnimationState();
+        }
+    }
 
     private void OnWindowPropertyChanged(
         object? sender,
         AvaloniaPropertyChangedEventArgs eventArgs)
     {
-        if (eventArgs.Property == Visual.IsVisibleProperty)
+        if (eventArgs.Property == Visual.IsVisibleProperty
+            || eventArgs.Property == Window.WindowStateProperty)
         {
             UpdateKnightWalkAnimationState();
         }
@@ -359,18 +457,38 @@ public sealed class MotionCoordinator
             return;
         }
 
-        knightWalkFrame = (knightWalkFrame + 1) % 4;
-        var offset = -knightWalkFrame * 45;
-        foreach (var transform in knightWalkTransforms)
+        if (IsSilksongSelected() != knightWalkUsesHornet)
         {
-            transform.X = offset;
+            UpdateKnightWalkAnimationState();
+            return;
+        }
+
+        if (knightWalkUsesHornet)
+        {
+            knightWalkFrame = (knightWalkFrame + 1) % HornetWalkFrameCount;
+            var offset = -knightWalkFrame * HornetWalkFrameWidth;
+            foreach (var strip in loadingWalkStrips)
+            {
+                strip.KnightTransform.X = 0;
+                if (strip.HornetTransform is not null) strip.HornetTransform.X = offset;
+            }
+            return;
+        }
+
+        knightWalkFrame = (knightWalkFrame + 1) % KnightWalkFrameCount;
+        var knightOffset = -knightWalkFrame * KnightWalkFrameWidth;
+        foreach (var strip in loadingWalkStrips)
+        {
+            strip.KnightTransform.X = knightOffset;
+            if (strip.HornetTransform is not null) strip.HornetTransform.X = 0;
         }
     }
 
     private bool ShouldAnimateKnight() =>
         IsFullMotionEnabled()
         && owner.IsVisible
-        && knightLoadingHosts.Any(host => host.IsLoading && host.IsEffectivelyVisible);
+        && owner.WindowState != WindowState.Minimized
+        && loadingWalkStrips.Any(strip => strip.Host.IsLoading && strip.Host.IsEffectivelyVisible);
 
     private void UpdateKnightWalkAnimationState()
     {
@@ -379,29 +497,60 @@ public sealed class MotionCoordinator
             return;
         }
 
+        var useHornet = IsSilksongSelected();
+        var expectedInterval = useHornet ? HornetWalkFrameInterval : KnightWalkFrameInterval;
+        if (knightWalkTimer.Interval != expectedInterval)
+        {
+            knightWalkTimer.Interval = expectedInterval;
+        }
+
+        if (useHornet != knightWalkUsesHornet)
+        {
+            knightWalkUsesHornet = useHornet;
+            ResetLoadingWalkFrames();
+        }
+
         if (ShouldAnimateKnight())
         {
-            knightWalkTimer.Start();
+            if (!knightWalkTimer.IsEnabled)
+            {
+                knightWalkTimer.Start();
+            }
             return;
         }
 
-        knightWalkTimer.Stop();
-        knightWalkFrame = 0;
-        foreach (var transform in knightWalkTransforms)
+        if (knightWalkTimer.IsEnabled)
         {
-            transform.X = 0;
+            knightWalkTimer.Stop();
+        }
+        ResetLoadingWalkFrames();
+    }
+
+    private void ResetLoadingWalkFrames()
+    {
+        knightWalkFrame = 0;
+        foreach (var strip in loadingWalkStrips)
+        {
+            strip.KnightTransform.X = 0;
+            if (strip.HornetTransform is not null) strip.HornetTransform.X = 0;
         }
     }
 
     private IntPtr OnSystemSettingsMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const uint wmSettingChange = 0x001A;
-        if (message == wmSettingChange && owner.Classes.Contains(FullMotionWindowClass) != IsFullMotionEnabled())
+        if (message == wmSettingChange)
         {
-            Dispatcher.UIThread.Post(() =>
+            cachedClientAreaAnimationsEnabled = null;
+            if (owner.Classes.Contains(FullMotionWindowClass) != IsFullMotionEnabled()
+                || owner.Classes.Contains(ReducedMotionWindowClass) != IsReducedMotionEnabled()
+                || owner.Classes.Contains(OffMotionWindowClass) != !IsMotionEnabled())
             {
-                if (!isShutdown) UpdateMotionPreference();
-            });
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!isShutdown) UpdateMotionPreference();
+                });
+            }
         }
         return IntPtr.Zero;
     }
@@ -413,23 +562,27 @@ public sealed class MotionCoordinator
             return clientAreaAnimationsEnabled();
         }
 
-        if (!OperatingSystem.IsWindows())
+        if (cachedClientAreaAnimationsEnabled is { } cached)
         {
-            return true;
+            return cached;
         }
 
-        return !SystemParametersInfo(
+        var enabledValue = !OperatingSystem.IsWindows()
+            || !SystemParametersInfo(
                 SpiGetClientAreaAnimation,
                 0,
                 out var enabled,
                 0)
             || enabled != 0;
+        cachedClientAreaAnimationsEnabled = enabledValue;
+        return enabledValue;
     }
 
     private static readonly TimeSpan PageEntranceDuration = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan DialogEntranceDuration = TimeSpan.FromMilliseconds(440);
+    private static readonly TimeSpan DialogExitDuration = TimeSpan.FromMilliseconds(140);
     private static readonly TimeSpan GraphEntranceDuration = TimeSpan.FromMilliseconds(650);
-    private static readonly TimeSpan PageOpacityDuration = TimeSpan.FromMilliseconds(180);
+    private static readonly TimeSpan PageOpacityDuration = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan PageFadeDuration = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan IndicatorSlideDuration = TimeSpan.FromMilliseconds(340);
     private static readonly TimeSpan TransientEntranceDuration = TimeSpan.FromMilliseconds(280);
@@ -488,13 +641,15 @@ public sealed class MotionCoordinator
         control is DependencyGraphEdges
         || control.Classes.Contains("cfp-state-motion")
         || control.Classes.Contains("cfp-dialog-motion")
-        || control.Classes.Contains("cfp-toast-motion")
         || control.Classes.Contains("cfp-market-subpage")
         || control.Classes.Contains("cfp-market-cover")
         || control.Classes.Contains("cfp-download-motion");
 
     private static bool IsPageFadeTarget(Control control) =>
         control.Classes.Contains("cfp-page") || control.Classes.Contains("cfp-subpage");
+
+    private static bool IsReducedOpacityEntranceTarget(Control control) =>
+        IsOpacityEntranceTarget(control) || IsPageFadeTarget(control);
 
     private static double EntranceStartOpacity(Control control) =>
         IsOpacityEntranceTarget(control) ? TransientEntranceStartOpacity
@@ -514,7 +669,6 @@ public sealed class MotionCoordinator
         || control.Classes.Contains("cfp-mod-bulk-bar")
         || control.Classes.Contains("cfp-page")
         || control.Classes.Contains("cfp-dialog-motion")
-        || control.Classes.Contains("cfp-toast-motion")
         || control.Classes.Contains("cfp-market-subpage")
         || control.Classes.Contains("cfp-market-cover")
         || control.Classes.Contains("cfp-download-motion");
@@ -523,16 +677,12 @@ public sealed class MotionCoordinator
         control is DependencyGraphEdges
         || IsRowEntranceTarget(control)
         || control.Classes.Contains("cfp-dialog-motion")
-        || control.Classes.Contains("cfp-toast-motion")
         || control.Classes.Contains("cfp-market-cover")
         || control.Classes.Contains("cfp-download-motion");
 
     private static bool IsRowEntranceTarget(Control control) =>
         control is ListBoxItem
         || control.Classes.Contains("cfp-motion-item")
-        || control.Classes.Contains("cfp-instance-surface")
-        || control.Classes.Contains("cfp-directory-surface")
-        || control.Classes.Contains("cfp-installed-mod-row")
         || control.Classes.Contains("cfp-speedrun-activity-row");
 
     private static bool IsTransformEntranceTarget(Control control) =>
@@ -553,14 +703,126 @@ public sealed class MotionCoordinator
         }
     }
 
+    private static readonly CubicEaseOut SharedCubicEaseOut = new();
+    private static readonly SoftReturnEasing SharedSoftReturnEasing = new();
+    private static readonly DoubleTransition SharedOpacityTransition = new()
+    {
+        Property = Visual.OpacityProperty, Duration = MicroOpacityDuration, Easing = SharedCubicEaseOut
+    };
+    private static readonly PremultipliedBrushTransition SharedTemplatedBackgroundTransition = CreateBrushTransition(TemplatedControl.BackgroundProperty);
+    private static readonly PremultipliedBrushTransition SharedTemplatedBorderTransition = CreateBrushTransition(TemplatedControl.BorderBrushProperty);
+    private static readonly PremultipliedBrushTransition SharedBorderBackgroundTransition = CreateBrushTransition(Border.BackgroundProperty);
+    private static readonly PremultipliedBrushTransition SharedBorderBrushTransition = CreateBrushTransition(Border.BorderBrushProperty);
+    private static readonly PremultipliedBrushTransition SharedPanelBackgroundTransition = CreateBrushTransition(Panel.BackgroundProperty);
+
+    private static PremultipliedBrushTransition CreateBrushTransition(AvaloniaProperty<IBrush?> property) => new()
+    {
+        Property = property,
+        Duration = TimeSpan.FromMilliseconds(160),
+        Easing = SharedCubicEaseOut
+    };
+
+    /// <summary>
+    /// Interpolates solid brushes in premultiplied alpha so transitions to or from
+    /// <see cref="Brushes.Transparent"/> (#00FFFFFF) never flash white or grey.
+    /// </summary>
+    internal sealed class PremultipliedBrushTransition : InterpolatingTransitionBase<IBrush?>
+    {
+        protected override IBrush? Interpolate(double progress, IBrush? from, IBrush? to)
+        {
+            if (!TryExtractPremultiplied(from, out var a0, out var pr0, out var pg0, out var pb0)
+                || !TryExtractPremultiplied(to, out var a1, out var pr1, out var pg1, out var pb1))
+            {
+                return progress >= 0.5d ? to : from;
+            }
+
+            var a = Math.Clamp(a0 + ((a1 - a0) * progress), 0d, 1d);
+            if (a <= 1e-4d)
+            {
+                return Brushes.Transparent;
+            }
+
+            var invA = 1d / a;
+            var r = (byte)Math.Clamp(Math.Round((pr0 + ((pr1 - pr0) * progress)) * invA), 0, 255);
+            var g = (byte)Math.Clamp(Math.Round((pg0 + ((pg1 - pg0) * progress)) * invA), 0, 255);
+            var b = (byte)Math.Clamp(Math.Round((pb0 + ((pb1 - pb0) * progress)) * invA), 0, 255);
+            return new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromRgb(r, g, b), a, null);
+        }
+
+        private static bool TryExtractPremultiplied(
+            IBrush? brush,
+            out double a,
+            out double pr,
+            out double pg,
+            out double pb)
+        {
+            if (brush is null)
+            {
+                a = pr = pg = pb = 0d;
+                return true;
+            }
+
+            if (brush is ISolidColorBrush solid && solid.Transform is null)
+            {
+                a = (solid.Color.A / 255d) * Math.Clamp(solid.Opacity, 0d, 1d);
+                pr = solid.Color.R * a;
+                pg = solid.Color.G * a;
+                pb = solid.Color.B * a;
+                return true;
+            }
+
+            a = pr = pg = pb = 0d;
+            return false;
+        }
+    }
+    private static readonly ThicknessTransition SharedGraphMarginTransition = new()
+    {
+        Property = Control.MarginProperty, Duration = TimeSpan.FromMilliseconds(280), Easing = SharedCubicEaseOut
+    };
+    private static readonly DoubleTransition SharedPressScaleXTransition = new()
+    {
+        Property = ScaleTransform.ScaleXProperty, Duration = MicroPressDuration, Easing = SharedCubicEaseOut
+    };
+    private static readonly DoubleTransition SharedPressScaleYTransition = new()
+    {
+        Property = ScaleTransform.ScaleYProperty, Duration = MicroPressDuration, Easing = SharedCubicEaseOut
+    };
+    private static readonly DoubleTransition SharedReleaseScaleXTransition = new()
+    {
+        Property = ScaleTransform.ScaleXProperty, Duration = MicroReleaseDuration, Easing = SharedSoftReturnEasing
+    };
+    private static readonly DoubleTransition SharedReleaseScaleYTransition = new()
+    {
+        Property = ScaleTransform.ScaleYProperty, Duration = MicroReleaseDuration, Easing = SharedSoftReturnEasing
+    };
+
+    private static bool IsTransitionTarget(Control control) =>
+        control is Button or ListBoxItem or TextBox or ComboBox
+        || control.Classes.Contains("cfp-instance-action-frame")
+        || control.Classes.Contains("cfp-installed-mod-actions")
+        || control.Classes.Contains("cfp-installed-mod-accent")
+        || control.Classes.Contains("cfp-graph-selection-viewport")
+        || control.Classes.Contains("cfp-instance-surface")
+        || control.Classes.Contains("cfp-directory-surface")
+        || control.Classes.Contains("cfp-installed-mod-row")
+        || IsRowEntranceTarget(control);
+
+    private bool BelongsToOwner(Control control)
+    {
+        var topLevel = TopLevel.GetTopLevel(control);
+        if (topLevel == owner)
+        {
+            return true;
+        }
+
+        return topLevel is PopupRoot popupRoot
+            && popupRoot.Parent is Popup { PlacementTarget: Visual target }
+            && TopLevel.GetTopLevel(target) == owner;
+    }
+
     private void ConfigureControlTransitions(Control control)
     {
-        if (isShutdown || !(control is Button or ListBoxItem or TextBox or ComboBox
-            || control.Classes.Contains("cfp-instance-action-frame")
-            || control.Classes.Contains("cfp-installed-mod-actions")
-            || control.Classes.Contains("cfp-installed-mod-accent")
-            || control.Classes.Contains("cfp-graph-selection-viewport")
-            || IsRowEntranceTarget(control))) return;
+        if (isShutdown || !IsTransitionTarget(control)) return;
 
         if (!IsMotionEnabled() || control.Classes.Contains("cfp-graph-selection-viewport") && !IsFullMotionEnabled())
         {
@@ -572,31 +834,30 @@ public sealed class MotionCoordinator
             motionBaseTransitions.Add(control, control.Transitions);
             control.DetachedFromVisualTree += OnFeedbackTargetDetached;
             if (control is Button button) button.TemplateApplied += OnButtonTemplateApplied;
+            if (control is TextBox textBox) textBox.TemplateApplied += OnTextBoxTemplateApplied;
             var transitions = new Transitions();
             if (control.Transitions is { } existing)
                 foreach (var transition in existing) transitions.Add(transition);
-            transitions.Add(new DoubleTransition
+            transitions.Add(SharedOpacityTransition);
+            switch (control)
             {
-                Property = Visual.OpacityProperty, Duration = MicroOpacityDuration, Easing = new CubicEaseOut()
-            });
-            foreach (var property in control switch
-            {
-                TemplatedControl => new[] { TemplatedControl.BackgroundProperty, TemplatedControl.BorderBrushProperty },
-                Border => new[] { Border.BackgroundProperty, Border.BorderBrushProperty },
-                Panel => new[] { Panel.BackgroundProperty },
-                _ => Array.Empty<StyledProperty<IBrush?>>()
-            })
-                transitions.Add(new BrushTransition
-                {
-                    Property = property, Duration = TimeSpan.FromMilliseconds(160), Easing = new CubicEaseOut()
-                });
+                case TemplatedControl:
+                    transitions.Add(SharedTemplatedBackgroundTransition);
+                    transitions.Add(SharedTemplatedBorderTransition);
+                    break;
+                case Border:
+                    transitions.Add(SharedBorderBackgroundTransition);
+                    transitions.Add(SharedBorderBrushTransition);
+                    break;
+                case Panel:
+                    transitions.Add(SharedPanelBackgroundTransition);
+                    break;
+            }
             if (control.Classes.Contains("cfp-graph-selection-viewport"))
-                transitions.Add(new ThicknessTransition
-                {
-                    Property = Control.MarginProperty, Duration = TimeSpan.FromMilliseconds(280), Easing = new CubicEaseOut()
-                });
+                transitions.Add(SharedGraphMarginTransition);
             control.Transitions = transitions;
         }
+        if (control is TextBox targetTextBox) AttachTextBoxBorderTransitions(targetTextBox);
         if (control is Button target) ConfigureMicroInteractionTransform(target);
     }
 
@@ -608,6 +869,52 @@ public sealed class MotionCoordinator
         {
             button.TemplateApplied -= OnButtonTemplateApplied;
             RestoreMicroInteractionTransform(button);
+        }
+        if (control is TextBox textBox)
+        {
+            textBox.TemplateApplied -= OnTextBoxTemplateApplied;
+            RestoreTextBoxBorderTransitions(textBox);
+        }
+    }
+
+    private void OnTextBoxTemplateApplied(object? sender, TemplateAppliedEventArgs args)
+    {
+        if (sender is TextBox textBox) AttachTextBoxBorderTransitions(textBox);
+    }
+
+    private void AttachTextBoxBorderTransitions(TextBox textBox)
+    {
+        var border = textBox.GetVisualDescendants().OfType<Border>()
+            .FirstOrDefault(candidate => candidate.Name == "PART_ContentPresenterBorder");
+        if (border is null)
+        {
+            return;
+        }
+        if (textBoxBorderTransitions.TryGetValue(textBox, out var existing))
+        {
+            if (ReferenceEquals(existing.Border, border))
+            {
+                return;
+            }
+            RestoreTextBoxBorderTransitions(textBox);
+        }
+
+        textBoxBorderTransitions.Add(textBox, (border, border.Transitions));
+        var transitions = new Transitions();
+        if (border.Transitions is { } current)
+        {
+            foreach (var transition in current) transitions.Add(transition);
+        }
+        transitions.Add(SharedBorderBackgroundTransition);
+        transitions.Add(SharedBorderBrushTransition);
+        border.Transitions = transitions;
+    }
+
+    private void RestoreTextBoxBorderTransitions(TextBox textBox)
+    {
+        if (textBoxBorderTransitions.Remove(textBox, out var existing))
+        {
+            existing.Border.Transitions = existing.BaseTransitions;
         }
     }
 
@@ -638,8 +945,8 @@ public sealed class MotionCoordinator
             return;
         }
         var scale = new ScaleTransform { ScaleX = 1, ScaleY = 1 };
-        var pressTransitions = CreateScaleTransitions(MicroPressDuration);
-        var releaseTransitions = CreateScaleTransitions(MicroReleaseDuration, new SoftReturnEasing());
+        var pressTransitions = new Transitions { SharedPressScaleXTransition, SharedPressScaleYTransition };
+        var releaseTransitions = new Transitions { SharedReleaseScaleXTransition, SharedReleaseScaleYTransition };
         scale.Transitions = releaseTransitions;
         var motion = new MicroMotion(
             presenter,
@@ -661,13 +968,13 @@ public sealed class MotionCoordinator
         {
             Property = ScaleTransform.ScaleXProperty,
             Duration = duration,
-            Easing = easing ?? new CubicEaseOut()
+            Easing = easing ?? SharedCubicEaseOut
         },
         new DoubleTransition
         {
             Property = ScaleTransform.ScaleYProperty,
             Duration = duration,
-            Easing = easing ?? new CubicEaseOut()
+            Easing = easing ?? SharedCubicEaseOut
         }
     ];
 
@@ -736,7 +1043,178 @@ public sealed class MotionCoordinator
             ResetEntranceVisual(control);
         }
         entranceAnimationTransforms.Clear();
+        ClearDialogExitAnimations();
         RestoreMicroInteractionTransforms();
+    }
+
+    internal void TrackDialog(CustomDialogControl dialog)
+    {
+        if (isShutdown || trackedDialogs.ContainsKey(dialog))
+        {
+            return;
+        }
+
+        EventHandler handler = (_, _) => UpdateTrackedDialogBounds(dialog);
+        trackedDialogs.Add(dialog, (default, handler));
+        dialog.LayoutUpdated += handler;
+        UpdateTrackedDialogBounds(dialog);
+    }
+
+    private void UpdateTrackedDialogBounds(CustomDialogControl dialog)
+    {
+        if (!trackedDialogs.TryGetValue(dialog, out var entry)
+            || owner.FindControl<OverlayDialogHost>("MainOverlayDialogHost") is not { } host
+            || dialog.Bounds.Width <= 0
+            || dialog.Bounds.Height <= 0
+            || dialog.TranslatePoint(default, host) is not { } origin)
+        {
+            return;
+        }
+
+        // Capture untransformed card bounds relative to the host so exit ghosts align smoothly.
+        var size = dialog.Bounds.Size;
+        var centered = new Rect((host.Bounds.Width - size.Width) / 2, (host.Bounds.Height - size.Height) / 2, size.Width, size.Height);
+        var bounds = entranceAnimationTransforms.ContainsKey(dialog) ? centered : new Rect(origin, size);
+        trackedDialogs[dialog] = (bounds, entry.LayoutHandler);
+    }
+
+    internal void AnimateDialogExit(CustomDialogControl dialog)
+    {
+        Rect bounds = default;
+        if (trackedDialogs.Remove(dialog, out var entry))
+        {
+            dialog.LayoutUpdated -= entry.LayoutHandler;
+            bounds = entry.Bounds;
+        }
+
+        if (isShutdown
+            || !IsMotionEnabled()
+            || !owner.IsVisible
+            || owner.FindControl<Canvas>("DialogExitLayer") is not { } exitLayer
+            || owner.FindControl<OverlayDialogHost>("MainOverlayDialogHost") is not { } host)
+        {
+            return;
+        }
+
+        if ((bounds.Width < 1 || bounds.Height < 1) && dialog.Bounds.Width >= 1 && dialog.Bounds.Height >= 1)
+        {
+            bounds = new Rect(
+                Math.Max(0, (host.Bounds.Width - dialog.Bounds.Width) / 2),
+                Math.Max(0, (host.Bounds.Height - dialog.Bounds.Height) / 2),
+                dialog.Bounds.Width,
+                dialog.Bounds.Height);
+        }
+        if (bounds.Width < 1 || bounds.Height < 1)
+        {
+            return;
+        }
+
+        var scaling = Math.Clamp(TopLevel.GetTopLevel(owner)?.RenderScaling ?? 1d, 1d, 3d);
+        var pixelSize = new PixelSize(
+            Math.Clamp((int)Math.Ceiling(bounds.Width * scaling), 1, 4096),
+            Math.Clamp((int)Math.Ceiling(bounds.Height * scaling), 1, 4096));
+        RenderTargetBitmap? bitmap = null;
+        try
+        {
+            bitmap = new RenderTargetBitmap(pixelSize, new Vector(96 * scaling, 96 * scaling));
+            bitmap.Render(dialog);
+        }
+        catch
+        {
+            bitmap?.Dispose();
+            return;
+        }
+
+        TranslateTransform? translate = null;
+        ScaleTransform? scale = null;
+        var ghost = new Image
+        {
+            Source = bitmap,
+            Width = bounds.Width,
+            Height = bounds.Height,
+            IsHitTestVisible = false,
+            Opacity = 1
+        };
+        if (IsFullMotionEnabled())
+        {
+            translate = new TranslateTransform();
+            scale = new ScaleTransform(1, 1);
+            ghost.RenderTransformOrigin = RelativePoint.Center;
+            ghost.RenderTransform = new TransformGroup { Children = { translate, scale } };
+        }
+        Canvas.SetLeft(ghost, bounds.X);
+        Canvas.SetTop(ghost, bounds.Y);
+        exitLayer.Children.Add(ghost);
+        activeDialogExits.Add(new DialogExitState
+        {
+            Ghost = ghost,
+            Bitmap = bitmap,
+            Translate = translate,
+            Scale = scale
+        });
+        EnsureDialogExitTimer();
+    }
+
+    private void EnsureDialogExitTimer()
+    {
+        if (dialogExitFrameScheduled || activeDialogExits.Count == 0)
+        {
+            return;
+        }
+
+        dialogExitFrameScheduled = true;
+        owner.RequestAnimationFrame(OnDialogExitFrame);
+    }
+
+    private void OnDialogExitFrame(TimeSpan _)
+    {
+        dialogExitFrameScheduled = false;
+        if (isShutdown || !IsMotionEnabled() || owner.FindControl<Canvas>("DialogExitLayer") is not { } exitLayer)
+        {
+            ClearDialogExitAnimations();
+            return;
+        }
+
+        var timestamp = Stopwatch.GetTimestamp();
+        for (var i = activeDialogExits.Count - 1; i >= 0; i--)
+        {
+            var exit = activeDialogExits[i];
+            if (!exit.HasStarted)
+            {
+                exit.StartedTimestamp = timestamp;
+                exit.HasStarted = true;
+            }
+
+            var elapsed = Stopwatch.GetElapsedTime(exit.StartedTimestamp, timestamp);
+            var progress = Math.Clamp(elapsed.TotalMilliseconds / DialogExitDuration.TotalMilliseconds, 0d, 1d);
+            var eased = SharedCubicEaseOut.Ease(progress);
+            exit.Ghost.Opacity = 1d - eased;
+            if (exit.Translate is not null) exit.Translate.Y = 6d * eased;
+            if (exit.Scale is not null) exit.Scale.ScaleX = exit.Scale.ScaleY = 1d - 0.015d * eased;
+
+            if (progress >= 1d)
+            {
+                exitLayer.Children.Remove(exit.Ghost);
+                exit.Bitmap.Dispose();
+                activeDialogExits.RemoveAt(i);
+            }
+        }
+
+        if (activeDialogExits.Count > 0)
+        {
+            EnsureDialogExitTimer();
+        }
+    }
+
+    private void ClearDialogExitAnimations()
+    {
+        var exitLayer = owner.FindControl<Canvas>("DialogExitLayer");
+        foreach (var exit in activeDialogExits)
+        {
+            exitLayer?.Children.Remove(exit.Ghost);
+            exit.Bitmap.Dispose();
+        }
+        activeDialogExits.Clear();
     }
 
     private void AttachDownloadMotionSource(Control control)
@@ -933,11 +1411,14 @@ public sealed class MotionCoordinator
                 StopEntranceAnimation(control);
                 ResetEntranceVisual(control);
                 RestoreEntranceOpacity(control);
-                foreach (var hidden in entranceAnimationCancellations.Keys.Where(target => !target.IsEffectivelyVisible).ToArray())
+                if (entranceAnimationCancellations.Count > 0)
                 {
-                    StopEntranceAnimation(hidden);
-                    ResetEntranceVisual(hidden);
-                    RestoreEntranceOpacity(hidden);
+                    foreach (var hidden in entranceAnimationCancellations.Keys.Where(target => !target.IsEffectivelyVisible).ToArray())
+                    {
+                        StopEntranceAnimation(hidden);
+                        ResetEntranceVisual(hidden);
+                        RestoreEntranceOpacity(hidden);
+                    }
                 }
             }
         }
@@ -950,7 +1431,7 @@ public sealed class MotionCoordinator
         if (isShutdown
             || !IsMotionEnabled()
             || control is not DependencyGraphEdges
-                && control.GetVisualAncestors().OfType<Control>().Any(activeEntranceAnimations.ContainsKey)
+                && HasActiveOrPendingEntranceAncestor(control)
             || control is DependencyGraphEdges { Edges: null or { Count: 0 } }
             || control.Classes.Contains("cfp-market-cover") && control is not Image { Source: not null })
         {
@@ -970,22 +1451,26 @@ public sealed class MotionCoordinator
             if (rowBatchCount >= 6) return;
             delay = TimeSpan.FromMilliseconds(rowBatchCount++ * 24);
         }
-        foreach (var child in activeEntranceAnimations.Keys
-                     .Where(target => target is not DependencyGraphEdges && target.GetVisualAncestors().Contains(control)).ToArray())
+        if (entranceAnimationCancellations.Count > 0)
         {
-            StopEntranceAnimation(child);
-            ResetEntranceVisual(child);
-            RestoreEntranceOpacity(child);
+            foreach (var child in entranceAnimationCancellations.Keys
+                         .Where(target => target is not DependencyGraphEdges && IsEntranceDescendant(target, control))
+                         .ToArray())
+            {
+                StopEntranceAnimation(child);
+                ResetEntranceVisual(child);
+                RestoreEntranceOpacity(child);
+            }
         }
         var generation = Interlocked.Increment(ref entranceAnimationGeneration);
         entranceAnimationGenerations[control] = generation;
         ResetEntranceVisual(control);
         if (IsReducedMotionEnabled())
         {
-            // Prime the visual before the next render; page transitions stay opaque
-            // and use transform motion, while dialogs and toasts may fade.
+            // Prime the visual before the next render; under reduced motion, pages
+            // and transient surfaces fade gently without spatial displacement.
             if (!IsRowEntranceTarget(control))
-                control.Opacity = IsOpacityEntranceTarget(control) ? ReducedEntranceStartOpacity : 1;
+                control.Opacity = IsReducedOpacityEntranceTarget(control) ? ReducedEntranceStartOpacity : 1;
         }
         else
         {
@@ -1105,6 +1590,38 @@ public sealed class MotionCoordinator
         }
     }
 
+    private bool HasActiveOrPendingEntranceAncestor(Control control)
+    {
+        if (activeEntranceAnimations.Count == 0 && entranceAnimationCancellations.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var ancestor in control.GetVisualAncestors().OfType<Control>())
+        {
+            if (activeEntranceAnimations.ContainsKey(ancestor)
+                || entranceAnimationCancellations.ContainsKey(ancestor))
+            {
+                return true;
+            }
+        }
+
+        foreach (var ancestor in control.GetLogicalAncestors().OfType<Control>())
+        {
+            if (activeEntranceAnimations.ContainsKey(ancestor)
+                || entranceAnimationCancellations.ContainsKey(ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsEntranceDescendant(Control target, Control ancestor) =>
+        target.GetVisualAncestors().Contains(ancestor)
+        || target.GetLogicalAncestors().Contains(ancestor);
+
     private void RegisterEntranceAnimation(
         Control control,
         long generation,
@@ -1112,15 +1629,25 @@ public sealed class MotionCoordinator
         TimeSpan delay = default)
     {
         if (cancellation.IsCancellationRequested
-            || !IsMotionEnabled()
-            || !control.IsEffectivelyVisible)
+            || !entranceAnimationGenerations.TryGetValue(control, out var latestGeneration)
+            || latestGeneration != generation)
         {
             DisposeEntranceCancellation(control, cancellation);
             return;
         }
 
+        if (!IsMotionEnabled()
+            || !control.IsEffectivelyVisible
+            || control is not DependencyGraphEdges && HasActiveOrPendingEntranceAncestor(control))
+        {
+            ResetEntranceVisual(control);
+            RestoreEntranceOpacity(control);
+            DisposeEntranceCancellation(control, cancellation);
+            return;
+        }
+
         var opacityOnly = IsReducedMotionEnabled();
-        if (opacityOnly && !IsOpacityEntranceTarget(control))
+        if (opacityOnly && !IsReducedOpacityEntranceTarget(control))
         {
             RestoreEntranceOpacity(control);
             DisposeEntranceCancellation(control, cancellation);
@@ -1179,7 +1706,7 @@ public sealed class MotionCoordinator
             return;
         }
 
-        var fluentEasing = new CubicEaseOut();
+        var fluentEasing = SharedCubicEaseOut;
         var timestamp = Stopwatch.GetTimestamp();
         completedEntranceAnimations.Clear();
         foreach (var animation in activeEntranceAnimations.Values)

@@ -215,4 +215,50 @@ public sealed class DependencyGraphViewRenderTests
         stream.Position = 0;
         return SKBitmap.Decode(stream);
     }
+
+    [AvaloniaFact]
+    public void FitToView_and_ResetViewport_reserve_top_toolbar_inset_and_keep_narrow_left_nodes_inside_viewport()
+    {
+        var graph = DependencyGraphModel.Create(
+            [
+                new("a", "Wide Node Left", "", "Enabled", DependencyGraphNodeState.Normal),
+                new("b", "Wide Node Mid", "", "Enabled", DependencyGraphNodeState.Normal),
+                new("c", "Wide Node Right", "", "Enabled", DependencyGraphNodeState.Normal)
+            ],
+            [new("a", "b"), new("b", "c")]);
+        var view = new DependencyGraphView { DataContext = graph };
+        var window = new Window { Width = 520, Height = 360, Content = view };
+        window.Show();
+        UiInteraction.Layout(window);
+        try
+        {
+            view.FitToView();
+            UiInteraction.Layout(window);
+            var minCardTopFit = view.GetVisualDescendants().OfType<Button>()
+                .Where(button => button.Classes.Contains("cfp-dependency-node"))
+                .Min(card => card.TranslatePoint(default, view)!.Value.Y);
+            Assert.True(minCardTopFit >= 56, $"FitToView placed top node at Y={minCardTopFit:F1}, colliding with top-right toolbar.");
+
+            view.ResetViewport();
+            UiInteraction.Layout(window);
+            var minCardLeftReset = view.GetVisualDescendants().OfType<Button>()
+                .Where(button => button.Classes.Contains("cfp-dependency-node"))
+                .Min(card => card.TranslatePoint(default, view)!.Value.X);
+            var minCardTopReset = view.GetVisualDescendants().OfType<Button>()
+                .Where(button => button.Classes.Contains("cfp-dependency-node"))
+                .Min(card => card.TranslatePoint(default, view)!.Value.Y);
+            Assert.True(minCardLeftReset >= 18, $"ResetViewport left node clipped at X={minCardLeftReset:F1}.");
+            Assert.True(minCardTopReset >= 56, $"ResetViewport top node collided with toolbar at Y={minCardTopReset:F1}.");
+
+            var inspector = new Border { MaxHeight = 280 };
+            var scroll = new ScrollViewer { MaxHeight = 180 };
+            Crystalfly.App.Views.MainWindow.UpdateGraphInspectorBounds(inspector, scroll, 300);
+            Assert.Equal(216, inspector.MaxHeight);
+            Assert.Equal(124, scroll.MaxHeight);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
 }

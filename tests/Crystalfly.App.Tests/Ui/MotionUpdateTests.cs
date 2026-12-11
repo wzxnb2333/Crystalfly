@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
@@ -8,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Crystalfly.App.Services;
+using Ursa.Controls;
 
 namespace Crystalfly.App.Tests.Ui;
 
@@ -132,6 +134,112 @@ public sealed class MotionUpdateTests
             Assert.False(indicator.IsVisible);
         }
         finally { coordinator.Shutdown(); window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Loading_walk_animation_ignores_unrelated_host_updates_and_never_resets_running_timer()
+    {
+        var (window, host, knightImage, coordinator) = CreateLoadingWalkWindow();
+        try
+        {
+            var knightTransform = Assert.IsType<TranslateTransform>(knightImage.RenderTransform);
+            var timer = GetKnightWalkTimer(coordinator);
+
+            host.IsLoading = true;
+            Assert.True(timer.IsEnabled);
+
+            for (var step = 0; step < 20 && knightTransform.X == 0; step++)
+            {
+                host.Tag = step;
+                host.Margin = new Thickness(step % 2);
+                await Task.Delay(35);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            var afterHostUpdates = knightTransform.X;
+            Assert.NotEqual(0, afterHostUpdates);
+
+            // Repeated window state notifications while still visible must also keep the running timer ticking.
+            for (var step = 0; step < 20 && knightTransform.X == afterHostUpdates; step++)
+            {
+                window.WindowState = step % 2 == 0 ? WindowState.Maximized : WindowState.Normal;
+                await Task.Delay(35);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            Assert.NotEqual(afterHostUpdates, knightTransform.X);
+        }
+        finally
+        {
+            coordinator.Shutdown();
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Loading_walk_animation_pauses_when_window_is_minimized_and_resumes_on_restore()
+    {
+        var (window, host, knightImage, coordinator) = CreateLoadingWalkWindow();
+        try
+        {
+            var knightTransform = Assert.IsType<TranslateTransform>(knightImage.RenderTransform);
+            var timer = GetKnightWalkTimer(coordinator);
+            var tick = typeof(MotionCoordinator).GetMethod("OnKnightWalkTick", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+            host.IsLoading = true;
+            Assert.True(timer.IsEnabled);
+            tick.Invoke(coordinator, [timer, EventArgs.Empty]);
+            Assert.Equal(-45, knightTransform.X);
+
+            window.WindowState = WindowState.Minimized;
+            Assert.False(timer.IsEnabled);
+            Assert.Equal(0, knightTransform.X);
+
+            tick.Invoke(coordinator, [timer, EventArgs.Empty]);
+            Assert.False(timer.IsEnabled);
+            Assert.Equal(0, knightTransform.X);
+
+            window.WindowState = WindowState.Normal;
+            Assert.True(timer.IsEnabled);
+
+            host.IsLoading = false;
+            Assert.False(timer.IsEnabled);
+            Assert.Equal(0, knightTransform.X);
+        }
+        finally
+        {
+            coordinator.Shutdown();
+            window.Close();
+        }
+    }
+
+    private static (Window Window, LoadingContainer Host, Image KnightImage, MotionCoordinator Coordinator) CreateLoadingWalkWindow()
+    {
+        var scope = new NameScope();
+        var knightImage = new Image { Name = "GlobalKnightWalkImage" };
+        var hornetImage = new Image { Name = "GlobalHornetWalkImage" };
+        var host = new LoadingContainer
+        {
+            Name = "GlobalLoadingHost",
+            Indicator = new StackPanel { Children = { knightImage, hornetImage } },
+            Content = new Border()
+        };
+        scope.Register(knightImage.Name, knightImage);
+        scope.Register(hornetImage.Name, hornetImage);
+        scope.Register(host.Name, host);
+        var window = new Window { Content = host, Width = 300, Height = 240 };
+        NameScope.SetNameScope(window, scope);
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var coordinator = new MotionCoordinator(window, () => true, () => false, () => true);
+        coordinator.Start();
+        return (window, host, knightImage, coordinator);
+    }
+
+    private static DispatcherTimer GetKnightWalkTimer(MotionCoordinator coordinator)
+    {
+        var field = typeof(MotionCoordinator).GetField("knightWalkTimer", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        return Assert.IsType<DispatcherTimer>(field.GetValue(coordinator));
     }
 
     private static void NextFrame()

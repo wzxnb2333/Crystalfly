@@ -5,16 +5,19 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
+using Crystalfly.App.Views.Controls;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Saves;
 using Crystalfly.Core.Snapshots;
+using SkiaSharp;
 
 namespace Crystalfly.App.Tests.Ui;
 
@@ -335,6 +338,101 @@ public sealed class SaveGalleryTests
         Assert.Equal("钟心镇 · 04", Read("""{"mapZone":0,"respawnScene":"Belltown_04"}""").Chinese);
         Assert.Equal("Mod_Shelter", Read("""{"mapZone":9001,"respawnScene":"Mod_Shelter"}""").Chinese);
         Assert.Equal("Mod_Shelter", Read("""{"mapZone":0,"respawnScene":"Mod_Shelter"}""").Chinese);
+    }
+
+    [AvaloniaFact]
+    public void Silksong_slot_renders_counter_icons_and_falls_back_to_text_when_icons_are_missing()
+    {
+        var loc = new LocalizationViewModel();
+        loc.Apply(UiLanguage.SimplifiedChinese);
+        var instance = new InstanceRecord
+        {
+            GameId = GameId.Silksong,
+            Id = "silksong-test",
+            Name = "Silksong",
+            BuildId = "1.0.30000",
+            RootPath = Path.Combine(Path.GetTempPath(), "Crystalfly.SaveSlotFace", Guid.NewGuid().ToString("N"))
+        };
+        using var gallery = new SaveGalleryViewModel(instance, instance.RootPath, null, loc, instance.RootPath, CancellationToken.None);
+        var card = new SaveSlotCard(1, "user1.dat", true, GameId.Silksong, loc, snapshot: false);
+        card.Read("""{"playerData":{"mapZone":13,"geo":1250,"ShellShards":84,"maxHealth":6,"playTime":3600}}""", GameId.Silksong);
+
+        using var withIcons = RenderFace(card, gallery);
+        Assert.True(CountMatchingPixels(withIcons, 18, 43, 40, 52, p => p.Red - p.Blue > 25) > 10,
+            "Upper half of Silksong rosary icon should render visibly.");
+        Assert.True(CountMatchingPixels(withIcons, 18, 53, 40, 63, p => p.Red - p.Blue > 25) > 10,
+            "Lower half of Silksong rosary icon should render visibly.");
+        Assert.True(CountMatchingPixels(withIcons, 75, 43, 98, 63, p => p.Red < 235 && p.Green < 235 && p.Blue < 235) > 15,
+            "Silksong shell shards DrawingImage icon should render visibly at non-zero offset.");
+
+        var noCounterCard = new SaveSlotCard(2, "user2.dat", true, GameId.Silksong, loc, snapshot: false);
+        noCounterCard.Read("""{"playerData":{"mapZone":13,"maxHealth":6,"playTime":3600}}""", GameId.Silksong);
+        using var baseline = RenderFace(noCounterCard, gallery: null);
+        using var fallback = RenderFace(card, gallery: null);
+        var baselineInk = CountMatchingPixels(baseline, 18, 43, 180, 65, p => p.Red < 180 && p.Green < 180 && p.Blue < 180);
+        var fallbackInk = CountMatchingPixels(fallback, 18, 43, 180, 65, p => p.Red < 180 && p.Green < 180 && p.Blue < 180);
+        Assert.True(fallbackInk > baselineInk + 20,
+            $"Expected fallback counter text when icons are null (baseline={baselineInk}, fallback={fallbackInk}).");
+
+        var emptyCard = new SaveSlotCard(3, "user3.dat", false, GameId.Silksong, loc, snapshot: false);
+        using var empty = RenderFace(emptyCard, gallery);
+        var sharpCorner = empty.GetPixel(4, 4);
+        var topEdgeBorder = empty.GetPixel(100, 4);
+        Assert.Equal(255, sharpCorner.Red);
+        Assert.Equal(255, sharpCorner.Green);
+        Assert.Equal(255, sharpCorner.Blue);
+        Assert.True(topEdgeBorder.Red < 245 || topEdgeBorder.Green < 245 || topEdgeBorder.Blue < 245,
+            $"Empty slot should draw a soft card border along its top edge, got RGB({topEdgeBorder.Red},{topEdgeBorder.Green},{topEdgeBorder.Blue}).");
+    }
+
+    private static SKBitmap RenderFace(SaveSlotCard card, SaveGalleryViewModel? gallery)
+    {
+        var face = new SaveSlotFace
+        {
+            Width = 200,
+            Height = 350,
+            Card = card,
+            Gallery = gallery,
+            Background = Brushes.White,
+            Foreground = Brushes.Black,
+            BorderBrush = Brushes.Blue
+        };
+        var window = new Window
+        {
+            Width = 200,
+            Height = 350,
+            Background = Brushes.White,
+            RequestedThemeVariant = ThemeVariant.Light,
+            Content = face
+        };
+        window.Show();
+        try
+        {
+            UiInteraction.Layout(window);
+            using var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            using var stream = new MemoryStream();
+            frame.Save(stream, new PngBitmapEncoderOptions());
+            stream.Position = 0;
+            return SKBitmap.Decode(stream);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static int CountMatchingPixels(SKBitmap bitmap, int left, int top, int right, int bottom, Func<SKColor, bool> predicate)
+    {
+        var count = 0;
+        for (var y = Math.Max(0, top); y <= Math.Min(bitmap.Height - 1, bottom); y++)
+        {
+            for (var x = Math.Max(0, left); x <= Math.Min(bitmap.Width - 1, right); x++)
+            {
+                if (predicate(bitmap.GetPixel(x, y))) count++;
+            }
+        }
+        return count;
     }
 
     private static void CopyMenuResources(GameDefinition def, string from, string fixture)

@@ -144,9 +144,13 @@ public sealed class LaunchReliabilityTests : IDisposable
             Assert.Equal("Speedrun", model.CurrentPage);
             typeof(MainViewModel).GetField("<SelectedInstance>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(model, new InstanceItemViewModel(second, second.BuildId, "Vanilla", 0));
+            model.SelectManageTabCommand.Execute("Config");
+            await WaitUntilAsync(() => model.GameConfig?.IsLoaded == true);
+            Assert.NotNull(model.GameConfig);
             secondRun = model.LaunchGameCommand.ExecuteAsync(null);
             await WaitUntilAsync(() => children.Count == 2 && !model.IsBusy);
             Assert.True(model.IsSelectedInstanceRunning);
+            Assert.Null(model.GameConfig);
             children[0].Kill();
             await firstRun.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.True(model.IsGameRunning);
@@ -524,6 +528,29 @@ public sealed class LaunchReliabilityTests : IDisposable
     private static string GetStateRoot(InstanceRecord record) =>
         Path.Combine(Path.GetDirectoryName(record.RootPath)!, ".crystalfly",
             record.GameId == GameId.Silksong ? "games/silksong/instances" : "instances", record.Id);
+
+    [Fact]
+    public async Task Launch_uses_persisted_instance_display_arguments_without_touching_real_preferences()
+    {
+        var record = CreateInstance();
+        await GameDisplaySettingsStore.SaveAsync(GameDisplaySettingsStore.GetPath(GetStateRoot(record)), new()
+        {
+            Enabled = true, Width = 2560, Height = 1440,
+            WindowMode = GameWindowMode.Windowed, FrameRateMode = GameFrameRateMode.Limited, FrameRateLimit = 144
+        }, record.GameId);
+        ProcessStartInfo? launched = null;
+        await using var model = CreateViewModel(record, null, processStarter: info =>
+        {
+            launched = info;
+            throw new InvalidOperationException("Stopped at the fixture process boundary.");
+        });
+        await model.LaunchGameCommand.ExecuteAsync(null);
+        Assert.NotNull(launched);
+        Assert.Equal(["-screen-width", "2560", "-screen-height", "1440", "-screen-fullscreen", "0"], launched.ArgumentList);
+        Assert.Equal(record.RootPath, launched.WorkingDirectory);
+        var config = await AppConfigService.LoadAsync(Path.Combine(record.RootPath, "hollow_knight_Data", "Config.ini"));
+        Assert.Equal("144", config.GetValue("VideoSettings", "FrameRateCap"));
+    }
 
     public void Dispose()
     {

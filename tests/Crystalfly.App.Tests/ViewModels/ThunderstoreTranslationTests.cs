@@ -126,6 +126,38 @@ public sealed class ThunderstoreTranslationTests : IDisposable
     }
 
     [Fact]
+    public async Task Selecting_package_updates_details_without_rebuilding_display_lists()
+    {
+        using var client = new HttpClient(new Handler());
+        var loc = new LocalizationViewModel();
+        loc.Apply(UiLanguage.SimplifiedChinese);
+        var vm = await CreateAsync(client, loc, [Package(), Package("Other")]);
+        var initialPackages = vm.PackageDisplayItems;
+        var initialInstalled = vm.InstalledDisplayItems;
+        var listNotifications = new List<string>();
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(ThunderstoreViewModel.PackageDisplayItems)
+                or nameof(ThunderstoreViewModel.InstalledDisplayItems))
+            {
+                listNotifications.Add(args.PropertyName);
+            }
+        };
+
+        vm.SelectedPackage = vm.Packages.Single(item => item.Owner == "Author");
+        Assert.Equal("中文测试", vm.SelectedPackageName);
+        Assert.Same(initialPackages, vm.PackageDisplayItems);
+        Assert.Same(initialInstalled, vm.InstalledDisplayItems);
+        Assert.Empty(listNotifications);
+
+        vm.SelectedPackage = vm.Packages.Single(item => item.Owner == "Other");
+        Assert.Equal("Test", vm.SelectedPackageName);
+        Assert.Same(initialPackages, vm.PackageDisplayItems);
+        Assert.Same(initialInstalled, vm.InstalledDisplayItems);
+        Assert.Empty(listNotifications);
+    }
+
+    [Fact]
     public async Task Installed_projection_and_uninstall_keep_the_canonical_package_identity()
     {
         using var client = new HttpClient(new Handler());

@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -135,30 +136,55 @@ internal static class LocalLowDirectory
         }
 
         var files = entries
-            .Where(entry => !entry.IsDirectory)
+            .Where(entry => !entry.IsDirectory && (includeLogs || !IsLogPath(entry.RelativePath, isDirectory: false)))
             .OrderBy(entry => entry.RelativePath, StringComparer.Ordinal)
             .ToArray();
-        foreach (var file in files)
+        var fileResults = new (long Length, string Hash)[files.Length];
+        if (files.Length <= 1)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!includeLogs && IsLogPath(file.RelativePath, isDirectory: false))
+            for (var i = 0; i < files.Length; i++)
             {
-                continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                fileResults[i] = await HashSingleFileAsync(files[i].Path, cancellationToken);
             }
-
-            var fileInfo = new FileInfo(file.Path);
-            await using var stream = new FileStream(
-                file.Path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                81920,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var fileHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
-            Append(directoryHash, $"F\0{file.RelativePath}\0{fileInfo.Length}\0{fileHash}\n");
+        }
+        else
+        {
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, files.Length),
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+                    CancellationToken = cancellationToken
+                },
+                async (index, token) =>
+                {
+                    fileResults[index] = await HashSingleFileAsync(files[index].Path, token);
+                });
+        }
+        for (var i = 0; i < files.Length; i++)
+        {
+            var (length, fileHash) = fileResults[i];
+            Append(directoryHash, $"F\0{files[i].RelativePath}\0{length}\0{fileHash}\n");
         }
 
         return Convert.ToHexString(directoryHash.GetHashAndReset());
+    }
+
+    private static async Task<(long Length, string Hash)> HashSingleFileAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            81920,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var length = stream.Length;
+        var hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
+        return (length, hash);
     }
 
     public static void DeleteIfExists(string path)
@@ -238,15 +264,27 @@ internal static class LocalLowDirectory
         var entries = new List<TreeEntry>();
         var pending = new Stack<string>();
         pending.Push(root);
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.None,
+            IgnoreInaccessible = false,
+            RecurseSubdirectories = false
+        };
         while (pending.Count != 0)
         {
             var directory = pending.Pop();
-            foreach (var path in Directory
-                .EnumerateFileSystemEntries(directory)
-                .OrderDescending(StringComparer.OrdinalIgnoreCase))
+            var children = new FileSystemEnumerable<(string FullPath, FileAttributes Attributes)>(
+                directory,
+                static (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.Attributes),
+                options)
+                .OrderByDescending(static item => item.FullPath, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            foreach (var (path, attributes) in children)
             {
-                RejectReparsePoint(path);
-                var attributes = File.GetAttributes(path);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new IOException($"LocalLow data cannot contain reparse point '{path}'.");
+                }
                 var isDirectory = (attributes & FileAttributes.Directory) != 0;
                 entries.Add(new TreeEntry(
                     path,

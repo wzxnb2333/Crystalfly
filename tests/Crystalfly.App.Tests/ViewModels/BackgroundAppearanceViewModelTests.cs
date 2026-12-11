@@ -15,11 +15,14 @@ public sealed class BackgroundAppearanceViewModelTests : IDisposable
         Path.GetTempPath(),
         $"crystalfly-background-vm-{Guid.NewGuid():N}");
 
-    [AvaloniaFact]
-    public async Task Manual_game_theme_survives_restart_and_respects_custom_appearance_without_game_artwork()
+    [AvaloniaTheory]
+    [InlineData(UiTheme.HollowKnight, GameId.HollowKnight, true)]
+    [InlineData(UiTheme.Silksong, GameId.Silksong, false)]
+    public async Task Bundled_game_theme_survives_restart_and_yields_to_custom_background(
+        UiTheme theme, GameId expectedGame, bool expectsMist)
     {
         var previous = Application.Current!.RequestedThemeVariant;
-        var appData = Directory.CreateDirectory(Path.Combine(root, "game-theme")).FullName;
+        var appData = Directory.CreateDirectory(Path.Combine(root, $"game-theme-{theme}")).FullName;
         await CrystalflySettingsStore.SaveAsync(Path.Combine(appData, "settings.json"),
             new CrystalflySettings { OfflineMode = true, GameDirectoryDiscoveryCompleted = true });
         try
@@ -27,35 +30,50 @@ public sealed class BackgroundAppearanceViewModelTests : IDisposable
             await using (var model = CreateViewModel(appData))
             {
                 await InitializeAsync(model);
-                model.Settings.SelectedTheme = model.Settings.ThemeOptions.Single(option => option.Value == UiTheme.Silksong);
+                model.Settings.SelectedTheme = model.Settings.ThemeOptions.Single(option => option.Value == theme);
                 await model.WaitForBackgroundAppearanceRefreshAsync();
                 Assert.Equal(GameId.HollowKnight, model.SelectedGameId);
-                Assert.True(model.Settings.IsGameMenuUnavailable);
-                Assert.False(model.Settings.HasWindowBackground);
+                var scene = model.Settings.ActiveGameMenu;
+                Assert.NotNull(scene);
+                Assert.Equal(expectedGame, scene.Game);
+                Assert.NotNull(scene.Background);
+                Assert.NotNull(scene.Foreground);
+                Assert.NotNull(scene.Light);
+                Assert.NotNull(scene.Particle);
+                Assert.Equal(expectsMist, scene.Mist is not null);
+                Assert.False(model.Settings.IsGameMenuUnavailable);
+                Assert.True(model.Settings.HasWindowBackground);
+
                 await model.SelectGameCommand.ExecuteAsync("Silksong");
                 await model.SelectGameCommand.ExecuteAsync("HollowKnight");
                 Assert.Equal(GameId.HollowKnight, model.SelectedGameId);
-                Assert.Equal(UiTheme.Silksong, model.Settings.SelectedTheme?.Value);
+                Assert.Equal(theme, model.Settings.SelectedTheme?.Value);
                 var recommended = model.Settings.AccentColor;
                 model.SetAccentColor(AccentColorPalette.DefaultColor);
                 Assert.True(model.Settings.HasCustomAccent);
                 Assert.NotEqual(recommended, model.Settings.AccentColor);
                 model.Settings.UseThemeAccentCommand.Execute(null);
                 Assert.Equal(recommended, model.Settings.AccentColor);
-                await model.SetBackgroundImageAsync(CreateBmp(Path.Combine(root, "override.bmp"), 3, 2));
+
+                await model.SetBackgroundImageAsync(CreateBmp(Path.Combine(root, $"override-{theme}.bmp"), 3, 2));
                 Assert.True(model.Settings.HasWindowBackground);
                 Assert.False(model.Settings.IsGameMenuUnavailable);
                 Assert.Null(model.Settings.ActiveGameMenu);
             }
             await using var restored = CreateViewModel(appData);
             await InitializeAsync(restored);
-            Assert.Equal(UiTheme.Silksong, restored.Settings.SelectedTheme?.Value);
+            Assert.Equal(theme, restored.Settings.SelectedTheme?.Value);
             Assert.NotNull(restored.Settings.ActiveBackgroundImage);
             await restored.RemoveBackgroundImageAsync();
             await restored.WaitForBackgroundAppearanceRefreshAsync();
-            Assert.True(restored.Settings.IsGameMenuUnavailable);
-            restored.Settings.SelectedTheme = restored.Settings.ThemeOptions.Single(option => option.Value == UiTheme.Dark);
+            Assert.Equal(expectedGame, restored.Settings.ActiveGameMenu?.Game);
             Assert.False(restored.Settings.IsGameMenuUnavailable);
+            Assert.True(restored.Settings.HasWindowBackground);
+
+            restored.Settings.SelectedTheme = restored.Settings.ThemeOptions.Single(option => option.Value == UiTheme.Dark);
+            Assert.Null(restored.Settings.ActiveGameMenu);
+            Assert.False(restored.Settings.IsGameMenuUnavailable);
+            Assert.False(restored.Settings.HasWindowBackground);
         }
         finally { Application.Current.RequestedThemeVariant = previous; }
     }

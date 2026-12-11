@@ -16,8 +16,13 @@ namespace Crystalfly.App.Views;
 
 public partial class SaveWorkspaceView : UserControl
 {
-    public static readonly FuncMultiValueConverter<object?, IImage?> FieldIcon = new(values =>
-        values.ToArray() is [string path, SaveSlotIcons icons] ? icons.ForField(path) : null);
+    public static readonly FuncMultiValueConverter<object?, IImage?> FieldIcon = new(static values =>
+    {
+        using var enumerator = values.GetEnumerator();
+        if (!enumerator.MoveNext() || enumerator.Current is not string path) return null;
+        if (!enumerator.MoveNext() || enumerator.Current is not SaveSlotIcons icons) return null;
+        return enumerator.MoveNext() ? null : icons.ForField(path);
+    });
 
     private MainViewModel? model;
     private SaveGalleryViewModel? observedGallery;

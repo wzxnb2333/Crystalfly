@@ -21,7 +21,7 @@ public sealed class ThunderstorePackageStore(HttpClient client, string cacheRoot
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.OrdinalIgnoreCase);
     private const long MaxPackageBytes = 16L * 1024 * 1024 * 1024;
-    private DateTimeOffset retryAfter;
+    private long retryAfterUtcTicks;
     public string Root => Path.GetFullPath(cacheRoot);
 
     public async Task<ThunderstoreCachedPackage> ImportLocalAsync(string source, ThunderstoreResolvedPackage package,
@@ -47,14 +47,19 @@ public sealed class ThunderstorePackageStore(HttpClient client, string cacheRoot
             if (!string.Equals(Path.GetFullPath(source), target, StringComparison.OrdinalIgnoreCase))
             {
                 var partial = target + "." + Guid.NewGuid().ToString("N") + ".part";
+                var moved = false;
                 try
                 {
                     File.Copy(source, partial);
                     if (await HashAsync(partial, token) != hash) throw new InvalidDataException("Local package changed during import.");
                     await AtomicJsonStore.WriteAsync(digestPath, hash, token);
                     File.Move(partial, target, overwrite: true);
+                    moved = true;
                 }
-                finally { File.Delete(partial); }
+                finally
+                {
+                    if (!moved) File.Delete(partial);
+                }
             }
             return new(target, hash);
         }
@@ -85,38 +90,48 @@ public sealed class ThunderstorePackageStore(HttpClient client, string cacheRoot
             }
             if (offline || networkPolicy?.IsOffline == true) throw new IOException("Package is not available in the offline cache.");
             if (package.IsLocal) throw new IOException("Re-import the local ZIP to restore its cache.");
-            if (retryAfter > DateTimeOffset.UtcNow) throw new HttpRequestException("Thunderstore requested a retry delay.", null, System.Net.HttpStatusCode.TooManyRequests);
+            if (Interlocked.Read(ref retryAfterUtcTicks) > DateTimeOffset.UtcNow.UtcTicks)
+                throw new HttpRequestException("Thunderstore requested a retry delay.", null, System.Net.HttpStatusCode.TooManyRequests);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, networkPolicy?.GetOnlineCancellationToken() ?? default);
             Directory.CreateDirectory(Root);
             var partial = Path.Combine(Root, $".{Guid.NewGuid():N}.part");
+            var moved = false;
             try
             {
                 var url = ThunderstoreCatalogSource.TrustedUri(package.Version.DownloadUrl);
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, linked.Token);
                 _ = ThunderstoreCatalogSource.TrustedUri(response.RequestMessage?.RequestUri?.AbsoluteUri ?? url.AbsoluteUri);
                 if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
-                    retryAfter = response.Headers.RetryAfter?.Date ?? DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1));
+                {
+                    var nextRetry = response.Headers.RetryAfter?.Date ?? DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1));
+                    Interlocked.Exchange(ref retryAfterUtcTicks, nextRetry.UtcTicks);
+                }
                 response.EnsureSuccessStatusCode();
                 if (package.Version.FileSize is < 1 or > MaxPackageBytes
                     || response.Content.Headers.ContentLength is { } size && size != package.Version.FileSize)
                     throw new InvalidDataException("Package size does not match the directory.");
-                await using (var input = await response.Content.ReadAsStreamAsync(linked.Token))
-                await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                string hash;
+                using (var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
                 {
-                    var buffer = new byte[81920];
-                    long length = 0;
-                    int read;
-                    while ((read = await input.ReadAsync(buffer, linked.Token)) > 0)
+                    await using (var input = await response.Content.ReadAsStreamAsync(linked.Token))
+                    await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
                     {
-                        length += read;
-                        if (length > package.Version.FileSize) throw new InvalidDataException("Package exceeds declared size.");
-                        await output.WriteAsync(buffer.AsMemory(0, read), linked.Token);
+                        var buffer = new byte[81920];
+                        long length = 0;
+                        int read;
+                        while ((read = await input.ReadAsync(buffer, linked.Token)) > 0)
+                        {
+                            length += read;
+                            if (length > package.Version.FileSize) throw new InvalidDataException("Package exceeds declared size.");
+                            hasher.AppendData(buffer, 0, read);
+                            await output.WriteAsync(buffer.AsMemory(0, read), linked.Token);
+                        }
+                        if (length != package.Version.FileSize) throw new InvalidDataException("Truncated package.");
+                        await output.FlushAsync(linked.Token);
+                        output.Flush(true);
                     }
-                    if (length != package.Version.FileSize) throw new InvalidDataException("Truncated package.");
-                    await output.FlushAsync(linked.Token);
-                    output.Flush(true);
+                    hash = Convert.ToHexString(hasher.GetHashAndReset());
                 }
-                var hash = await HashAsync(partial, linked.Token);
                 if (pinnedDigest is not null && !string.Equals(hash, pinnedDigest, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The publisher changed the contents of this version. The existing cache was preserved.");
                 if (SilksongLoaderAdapter.IsLoader(package.Package.FullName)
@@ -125,9 +140,13 @@ public sealed class ThunderstorePackageStore(HttpClient client, string cacheRoot
                 await ValidateAsync(partial, package, linked.Token);
                 await AtomicJsonStore.WriteAsync(digestPath, hash, linked.Token);
                 File.Move(partial, path, overwrite: true);
+                moved = true;
                 return new(path, hash);
             }
-            finally { File.Delete(partial); }
+            finally
+            {
+                if (!moved) File.Delete(partial);
+            }
         }
         finally { gate.Release(); }
     }
@@ -177,10 +196,15 @@ public sealed class ThunderstorePackageStore(HttpClient client, string cacheRoot
 
     private static bool IsDeviceName(string part)
     {
-        var stem = part.Split('.')[0];
-        return new[] { "CON", "PRN", "AUX", "NUL" }.Contains(stem, StringComparer.OrdinalIgnoreCase)
-            || stem.Length == 4 && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
-                && stem[3] is >= '0' and <= '9';
+        var dot = part.IndexOf('.');
+        var stem = dot >= 0 ? part.AsSpan(0, dot) : part.AsSpan();
+        return stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase)
+            || (stem.Length == 4
+                && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
+                && stem[3] is >= '0' and <= '9');
     }
 
     public static string? MapPath(string packageName, string entryPath, bool loader)
@@ -225,7 +249,13 @@ public sealed class ThunderstorePackageStore(HttpClient client, string cacheRoot
 
     public static async Task<string> HashAsync(string path, CancellationToken token = default)
     {
-        await using var stream = File.OpenRead(path);
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            81920,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
         return Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
     }
 

@@ -12,20 +12,21 @@
         <KeyBinding Gesture="Escape" Command="{Binding CloseDialogCommand}" />
     </UserControl.KeyBindings>
 
-    <Grid Margin="16" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12">
+    <Grid Margin="16" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
         <TextBlock Classes="cfp-section-title"
+                   Margin="0,0,32,0"
                    Text="{Binding Loc[ApplicationUpdateTitle]}"
                    TextWrapping="Wrap" />
         <TextBlock Grid.Row="1"
                    Classes="cfp-meta"
                    Text="{Binding Version, StringFormat='v{0}'}" />
         <ScrollViewer Grid.Row="2"
-                      MinHeight="120"
+                      MinHeight="48"
                       MaxHeight="320"
                       VerticalScrollBarVisibility="Auto">
             <mv:MarkdownViewer Markdown="{Binding NotesMarkdown}" />
         </ScrollViewer>
-        <StackPanel Grid.Row="3" Spacing="8">
+        <StackPanel Grid.Row="3" Spacing="12">
             <StackPanel Spacing="6" IsVisible="{Binding IsProgressVisible}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <TextBlock Classes="cfp-row-title" Text="{Binding StatusText}" />
@@ -36,42 +37,53 @@
                              Value="{Binding ProgressValue, Mode=OneWay}"
                              AutomationProperties.Name="{Binding StatusText}" />
             </StackPanel>
-            <Border Classes="cfp-error" IsVisible="{Binding HasError}">
-                <ScrollViewer MaxHeight="120"
+            <Border Name="UpdateErrorBorder"
+                    Background="{DynamicResource CfErrorSurfaceBrush}"
+                    BorderBrush="{DynamicResource CfErrorBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12,10"
+                    IsVisible="{Binding HasError}">
+                <ScrollViewer MaxHeight="100"
                               HorizontalScrollBarVisibility="Disabled"
                               VerticalScrollBarVisibility="Auto">
-                    <TextBlock Text="{Binding ErrorText}" TextWrapping="Wrap" />
+                    <TextBlock Name="UpdateErrorText"
+                               Text="{Binding ErrorText}"
+                               LineHeight="20"
+                               Margin="0,0,14,0"
+                               TextWrapping="Wrap" />
                 </ScrollViewer>
             </Border>
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                <Button Grid.Column="0"
+                        Classes="cfp-secondary"
+                        Command="{Binding LaterCommand}"
+                        Content="{Binding Loc[Later]}"
+                        IsVisible="{Binding CanStartUpdate}"
+                        MinWidth="96"
+                        u:FocusHelper.DialogFocusHint="True"
+                        AutomationProperties.Name="{Binding Loc[Later]}" />
+                <Button Grid.Column="2" Classes="cfp-secondary"
+                        Command="{Binding SkipCommand}"
+                        Content="{Binding Loc[SkipThisVersion]}"
+                        IsVisible="{Binding CanStartUpdate}"
+                        MinWidth="96"
+                        AutomationProperties.Name="{Binding Loc[SkipThisVersion]}" />
+                <Button Grid.Column="2"
+                        Classes="cfp-secondary"
+                        Command="{Binding CancelCommand}"
+                        Content="{Binding Loc[Cancel]}"
+                        IsVisible="{Binding CanCancel}"
+                        MinWidth="96"
+                        AutomationProperties.Name="{Binding Loc[Cancel]}" />
+                <Button Grid.Column="3"
+                        Classes="cfp-primary"
+                        Command="{Binding UpdateCommand}"
+                        Content="{Binding UpdateText}"
+                        IsVisible="{Binding CanStartUpdate}"
+                        MinWidth="96"
+                        AutomationProperties.Name="{Binding UpdateText}" />
+            </Grid>
         </StackPanel>
-        <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-            <Button Grid.Column="0"
-                    Classes="cfp-secondary"
-                    Command="{Binding LaterCommand}"
-                    Content="{Binding Loc[Later]}"
-                    IsVisible="{Binding CanStartUpdate}"
-                    MinWidth="96"
-                    u:FocusHelper.DialogFocusHint="True"
-                    AutomationProperties.Name="{Binding Loc[Later]}" />
-            <Button Grid.Column="2" Classes="cfp-secondary"
-                    Command="{Binding SkipCommand}"
-                    Content="{Binding Loc[SkipThisVersion]}"
-                    IsVisible="{Binding CanStartUpdate}"
-                    AutomationProperties.Name="{Binding Loc[SkipThisVersion]}" />
-            <Button Grid.Column="2"
-                    Classes="cfp-secondary"
-                    Command="{Binding CancelCommand}"
-                    Content="{Binding Loc[Cancel]}"
-                    IsVisible="{Binding CanCancel}"
-                    MinWidth="96"
-                    AutomationProperties.Name="{Binding Loc[Cancel]}" />
-            <Button Grid.Column="3"
-                    Classes="cfp-primary"
-                    Command="{Binding UpdateCommand}"
-                    Content="{Binding UpdateText}"
-                    IsVisible="{Binding CanStartUpdate}"
-                    MinWidth="96"
-                    AutomationProperties.Name="{Binding UpdateText}" />
-        </Grid>
     </Grid>
 </UserControl>

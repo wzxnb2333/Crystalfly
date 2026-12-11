@@ -27,63 +27,67 @@ public static class AppConfigService
     /// Loads the document at <paramref name="path"/>. A missing or empty file yields an empty
     /// document so callers can populate defaults and save.
     /// </summary>
-    public static async Task<IniDocument> LoadAsync(
+    public static Task<IniDocument> LoadAsync(
         string path,
-        CancellationToken cancellationToken = default)
-    {
-        if (!File.Exists(path))
+        CancellationToken cancellationToken = default) =>
+        Task.Run(async () =>
         {
-            return new IniDocument();
-        }
+            if (!File.Exists(path))
+            {
+                return new IniDocument();
+            }
 
-        var content = await File.ReadAllTextAsync(path, cancellationToken);
-        return IniDocument.Parse(content);
-    }
+            var content = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+            return IniDocument.Parse(content);
+        }, cancellationToken);
 
     /// <summary>
     /// Atomically writes <paramref name="document"/> to <paramref name="path"/>, creating the
     /// parent directory and keeping a <c>.bak</c> copy of the previous file when it exists.
     /// </summary>
-    public static async Task SaveAsync(
+    public static Task SaveAsync(
         string path,
         IniDocument document,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        var targetPath = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(targetPath)
-            ?? throw new ArgumentException("Path must include a directory.", nameof(path));
-        Directory.CreateDirectory(directory);
-
-        var temporaryPath = Path.Combine(directory, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
-        try
+        return Task.Run(async () =>
         {
-            await using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                4096,
-                FileOptions.Asynchronous | FileOptions.WriteThrough))
-            await using (var writer = new StreamWriter(stream))
-            {
-                document.Write(writer);
-                await writer.FlushAsync(cancellationToken);
-            }
+            var targetPath = Path.GetFullPath(path);
+            var directory = Path.GetDirectoryName(targetPath)
+                ?? throw new ArgumentException("Path must include a directory.", nameof(path));
+            Directory.CreateDirectory(directory);
 
-            if (File.Exists(targetPath))
+            var temporaryPath = Path.Combine(directory, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
+            try
             {
-                File.Replace(temporaryPath, targetPath, targetPath + ".bak", ignoreMetadataErrors: true);
+                await using (var stream = new FileStream(
+                    temporaryPath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    4096,
+                    FileOptions.Asynchronous | FileOptions.WriteThrough))
+                await using (var writer = new StreamWriter(stream))
+                {
+                    document.Write(writer);
+                    await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                if (File.Exists(targetPath))
+                {
+                    File.Replace(temporaryPath, targetPath, targetPath + ".bak", ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    File.Move(temporaryPath, targetPath);
+                }
             }
-            else
+            finally
             {
-                File.Move(temporaryPath, targetPath);
+                File.Delete(temporaryPath);
             }
-        }
-        finally
-        {
-            File.Delete(temporaryPath);
-        }
+        }, cancellationToken);
     }
 
     /// <summary>

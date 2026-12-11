@@ -23,11 +23,15 @@ public partial class ThunderstoreView : UserControl
     private bool initialized;
     private Task? confirmationTask;
     private readonly List<Visual> visibilityAncestors = [];
+    private readonly HashSet<ThunderstorePackageIconImage> attachedIcons = [];
+    private bool iconRefreshScheduled;
     public ThunderstoreView()
     {
         InitializeComponent();
         CatalogList.AddHandler(InputElement.PointerPressedEvent, OnCatalogPointerPressed, RoutingStrategies.Tunnel);
         InstalledList.AddHandler(InputElement.PointerPressedEvent, OnInstalledPointerPressed, RoutingStrategies.Tunnel);
+        InstalledGraphHost.SizeChanged += (_, args) =>
+            MainWindow.UpdateGraphInspectorBounds(SilksongGraphInspector, SilksongGraphInspectorScroll, args.NewSize.Height);
         initialized = true;
         UpdatePresentation();
     }
@@ -40,7 +44,7 @@ public partial class ThunderstoreView : UserControl
             if (change.NewValue is ThunderstoreViewModel next) next.PropertyChanged += ModelChanged;
         }
         if (change.Property == WorkspaceProperty) detailOpen = false;
-        if (initialized && (change.Property == DataContextProperty || change.Property == WorkspaceProperty || change.Property == BoundsProperty))
+        if (initialized && (change.Property == DataContextProperty || change.Property == WorkspaceProperty))
             UpdatePresentation();
         if (initialized && change.Property == IsVisibleProperty) RefreshPackageIcons();
     }
@@ -85,7 +89,7 @@ public partial class ThunderstoreView : UserControl
             confirmationTask = OverlayDialog.ShowCustomAsync<ThunderstoreConfirmationDialogView,
                 ThunderstoreConfirmationDialogViewModel, object?>(dialog, MainWindow.OverlayHostId,
                 new OverlayDialogOptions { TopLevelHashCode = window.GetHashCode(), CanLightDismiss = false,
-                    CanDragMove = false, CanResize = false, IsCloseButtonVisible = false });
+                    CanDragMove = false, CanResize = false, IsCloseButtonVisible = true });
             await confirmationTask;
         }
         finally { confirmationTask = null; }
@@ -176,9 +180,25 @@ public partial class ThunderstoreView : UserControl
         WorkspaceHeader.IsVisible = !isMarket || !detailOpen;
         RefreshPackageIcons();
     }
+    internal void RegisterIcon(ThunderstorePackageIconImage icon) => attachedIcons.Add(icon);
+    internal void UnregisterIcon(ThunderstorePackageIconImage icon) => attachedIcons.Remove(icon);
+
     private void RefreshPackageIcons()
     {
-        foreach (var icon in this.GetVisualDescendants().OfType<ThunderstorePackageIconImage>()) icon.RefreshVisibility();
+        if (attachedIcons.Count == 0) return;
+        if (!IsEffectivelyVisible)
+        {
+            iconRefreshScheduled = false;
+            foreach (var icon in attachedIcons) icon.RefreshVisibility();
+            return;
+        }
+        if (iconRefreshScheduled) return;
+        iconRefreshScheduled = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            iconRefreshScheduled = false;
+            foreach (var icon in attachedIcons) icon.RefreshVisibility();
+        }, DispatcherPriority.Loaded);
     }
     private async void ImportZip(object? sender, RoutedEventArgs args) => await ImportAsync(false);
     private async void ImportPreset(object? sender, RoutedEventArgs args) => await ImportAsync(true);
@@ -233,6 +253,7 @@ public sealed class ThunderstorePackageIconImage : Image
     private Bitmap? bitmap;
     private int generation;
     private bool attached;
+    private ThunderstoreView? ownerView;
 
     public string? IconUrl { get => GetValue(IconUrlProperty); set => SetValue(IconUrlProperty, value); }
 
@@ -240,12 +261,16 @@ public sealed class ThunderstorePackageIconImage : Image
     {
         base.OnAttachedToVisualTree(e);
         attached = true;
+        ownerView = this.FindAncestorOfType<ThunderstoreView>();
+        ownerView?.RegisterIcon(this);
         Load();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         attached = false;
+        ownerView?.UnregisterIcon(this);
+        ownerView = null;
         Clear();
         base.OnDetachedFromVisualTree(e);
     }
@@ -276,7 +301,7 @@ public sealed class ThunderstorePackageIconImage : Image
     private async void Load()
     {
         if (!IsEffectivelyVisible || request is not null || bitmap is not null || string.IsNullOrWhiteSpace(IconUrl)
-            || this.FindAncestorOfType<ThunderstoreView>()?.DataContext is not ThunderstoreViewModel { PackageIconLoader: { } loader }) return;
+            || (ownerView ??= this.FindAncestorOfType<ThunderstoreView>())?.DataContext is not ThunderstoreViewModel { PackageIconLoader: { } loader }) return;
         var url = IconUrl;
         var current = ++generation;
         var cancellation = new CancellationTokenSource();

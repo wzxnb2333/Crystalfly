@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -34,6 +35,12 @@ public sealed record InstanceStorageUsage(long AllocatedBytes, long SharedSaving
                         throw new IOException("Cannot query allocation unit.", new Win32Exception());
                     clusters[volume] = cluster = checked(sectors * bytes);
                 }
+                var enumOptions = new EnumerationOptions
+                {
+                    AttributesToSkip = FileAttributes.None,
+                    IgnoreInaccessible = false,
+                    RecurseSubdirectories = false
+                };
                 var pending = new Stack<string>();
                 pending.Push(root);
                 while (pending.TryPop(out var directory))
@@ -43,12 +50,15 @@ public sealed record InstanceStorageUsage(long AllocatedBytes, long SharedSaving
                     {
                         if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
                         { unreadable++; continue; }
-                        foreach (var path in Directory.EnumerateFileSystemEntries(directory))
+                        var entries = new FileSystemEnumerable<(string FullPath, FileAttributes Attributes)>(
+                            directory,
+                            static (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.Attributes),
+                            enumOptions);
+                        foreach (var (path, attributes) in entries)
                         {
                             token.ThrowIfCancellationRequested();
                             try
                             {
-                                var attributes = File.GetAttributes(path);
                                 if ((attributes & FileAttributes.ReparsePoint) != 0) { unreadable++; continue; }
                                 if ((attributes & FileAttributes.Directory) != 0) { pending.Push(path); continue; }
                                 if (!paths.Add(path)) continue;

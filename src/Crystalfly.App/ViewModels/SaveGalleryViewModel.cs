@@ -146,9 +146,10 @@ public sealed partial class SaveGalleryViewModel : ObservableObject, IDisposable
         {
             var (slots, prefixes) = await Task.Run(async () =>
             {
+                SaveFieldCatalog.Prewarm(instance.GameId);
                 var found = new Dictionary<string, SaveSlotCard>(StringComparer.OrdinalIgnoreCase);
                 var inventory = service.ListSaveInventory(instance.Id, SnapshotId, token);
-                foreach (var path in inventory.Slots)
+                var loaded = await Task.WhenAll(inventory.Slots.Select(async path =>
                 {
                     token.ThrowIfCancellationRequested();
                     var name = path.Replace('\\', '/');
@@ -156,8 +157,9 @@ public sealed partial class SaveGalleryViewModel : ObservableObject, IDisposable
                     try { card.Read(await service.DecryptSaveAsync(instance.Id, SnapshotId, path, token), instance.GameId); }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or CryptographicException or JsonException or InvalidDataException or InvalidOperationException or System.Text.DecoderFallbackException)
                     { card.MarkUnreadable(); }
-                    found[name] = card;
-                }
+                    return (name, card);
+                }));
+                foreach (var (name, card) in loaded) found[name] = card;
                 return (found, inventory.Profiles);
             }, token);
             token.ThrowIfCancellationRequested();
@@ -196,17 +198,24 @@ public sealed partial class SaveGalleryViewModel : ObservableObject, IDisposable
 
     private static IReadOnlyDictionary<string, Bitmap> LoadPictures(IReadOnlyDictionary<string, string> paths, CancellationToken token)
     {
-        var result = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
-        foreach (var (name, path) in paths)
-        {
-            if (token.IsCancellationRequested) break;
-            try { result[name] = new Bitmap(path); }
-            catch (Exception e) when (e is IOException or ArgumentException or InvalidOperationException)
+        var result = new System.Collections.Concurrent.ConcurrentDictionary<string, Bitmap>(StringComparer.Ordinal);
+        Parallel.ForEach(
+            paths,
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8) },
+            (entry, state) =>
             {
-                // Discard an incomplete local cache entry so the next visit can rebuild it.
-                try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            }
-        }
+                if (token.IsCancellationRequested)
+                {
+                    state.Stop();
+                    return;
+                }
+                try { result[entry.Key] = new Bitmap(entry.Value); }
+                catch (Exception e) when (e is IOException or ArgumentException or InvalidOperationException)
+                {
+                    // Discard an incomplete local cache entry so the next visit can rebuild it.
+                    try { File.Delete(entry.Value); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
+            });
         return result;
     }
 

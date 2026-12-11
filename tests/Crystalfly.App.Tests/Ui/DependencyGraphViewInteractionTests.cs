@@ -31,6 +31,8 @@ public sealed class DependencyGraphViewInteractionTests
         view.ResetViewport();
         var coordinator = new MotionCoordinator(window, () => motionEnabled, () => false, () => true);
         coordinator.Start();
+        FlushLayout();
+        FlushLayout();
         try
         {
             Click("b", RawInputModifiers.Control);
@@ -87,6 +89,14 @@ public sealed class DependencyGraphViewInteractionTests
             window.MouseDown(point, MouseButton.Left, modifiers);
             window.MouseUp(point, MouseButton.Left, modifiers);
             Dispatcher.UIThread.RunJobs();
+        }
+        void FlushLayout()
+        {
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
         }
     }
 

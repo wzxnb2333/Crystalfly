@@ -23,21 +23,46 @@ public sealed class ThunderstoreQueueExecutor(IDownloadQueueExecutor fallback, T
             return;
         }
         var plan = GetPlan(group);
-        await networkGate.WaitAsync(cancellationToken);
-        try
+        long completed = 0;
+        var total = plan.Packages.Sum(package => package.Version.FileSize);
+        if (plan.Packages.Count <= 1)
         {
-            long completed = 0;
-            var total = plan.Packages.Sum(package => package.Version.FileSize);
-            foreach (var package in plan.Packages)
+            await networkGate.WaitAsync(cancellationToken);
+            try
             {
-                progress.Report(new(completed, total, 0, package.Package.FullName));
-                await store.GetAsync(package, networkPolicy.IsOffline, cancellationToken,
-                    refresh: group.ThunderstoreRepair && !networkPolicy.IsOffline && !package.IsLocal);
-                completed += package.Version.FileSize;
-                progress.Report(new(completed, total, 0, package.Package.FullName));
+                foreach (var package in plan.Packages)
+                {
+                    progress.Report(new(completed, total, 0, package.Package.FullName));
+                    await store.GetAsync(package, networkPolicy.IsOffline, cancellationToken,
+                        refresh: group.ThunderstoreRepair && !networkPolicy.IsOffline && !package.IsLocal);
+                    completed += package.Version.FileSize;
+                    progress.Report(new(completed, total, 0, package.Package.FullName));
+                }
             }
+            finally { networkGate.Release(); }
+            return;
         }
-        finally { networkGate.Release(); }
+
+        await Parallel.ForEachAsync(
+            plan.Packages,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = 3,
+                CancellationToken = cancellationToken
+            },
+            async (package, token) =>
+            {
+                await networkGate.WaitAsync(token);
+                try
+                {
+                    progress.Report(new(Interlocked.Read(ref completed), total, 0, package.Package.FullName));
+                    await store.GetAsync(package, networkPolicy.IsOffline, token,
+                        refresh: group.ThunderstoreRepair && !networkPolicy.IsOffline && !package.IsLocal);
+                    var updated = Interlocked.Add(ref completed, package.Version.FileSize);
+                    progress.Report(new(updated, total, 0, package.Package.FullName));
+                }
+                finally { networkGate.Release(); }
+            });
     }
 
     public async Task InstallAsync(DownloadQueueGroup group, DownloadQueueItem item, CancellationToken cancellationToken)

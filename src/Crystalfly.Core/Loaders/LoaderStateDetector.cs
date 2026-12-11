@@ -1,5 +1,5 @@
-using System.Security.Cryptography;
 using System.Reflection;
+using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
 
 namespace Crystalfly.Core.Loaders;
@@ -51,18 +51,49 @@ public static class LoaderStateDetector
                 return Inspection(LoaderState.Conflict, receipt);
             }
 
-            foreach (var file in receipt.Files)
+            var fileTargets = new (string Path, string ExpectedSha256)[receipt.Files.Count];
+            for (var i = 0; i < receipt.Files.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                var file = receipt.Files[i];
                 var path = ResolveUnderRoot(instanceRoot, file.RelativePath);
-                if (!File.Exists(path)
-                    || !string.Equals(
-                        file.Sha256,
-                        await HashFileAsync(path, cancellationToken),
-                        StringComparison.OrdinalIgnoreCase))
+                if (!File.Exists(path))
                 {
                     return Inspection(LoaderState.Drifted, receipt);
                 }
+                fileTargets[i] = (path, file.Sha256);
+            }
+
+            var drifted = 0;
+            using var mismatchCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            try
+            {
+                await Parallel.ForEachAsync(
+                    fileTargets,
+                    new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+                        CancellationToken = mismatchCts.Token
+                    },
+                    async (target, token) =>
+                    {
+                        if (!string.Equals(
+                            target.ExpectedSha256,
+                            await FileHashCache.HashFileCachedAsync(target.Path, token),
+                            StringComparison.OrdinalIgnoreCase))
+                        {
+                            Interlocked.Exchange(ref drifted, 1);
+                            await mismatchCts.CancelAsync();
+                        }
+                    });
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && Volatile.Read(ref drifted) != 0)
+            {
+                return Inspection(LoaderState.Drifted, receipt);
+            }
+            if (Volatile.Read(ref drifted) != 0)
+            {
+                return Inspection(LoaderState.Drifted, receipt);
             }
             return Inspection(receipt.LoaderState, receipt);
         }
@@ -186,17 +217,5 @@ public static class LoaderStateDetector
             throw new InvalidDataException($"Receipt path escapes the instance root: '{relativePath}'.");
         }
         return path;
-    }
-
-    private static async Task<string> HashFileAsync(string path, CancellationToken cancellationToken)
-    {
-        await using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            81920,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        return Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
     }
 }

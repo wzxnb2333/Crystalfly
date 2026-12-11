@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Crystalfly.App.ViewModels.Dialogs"
              xmlns:models="using:Crystalfly.Core.Models"
+             xmlns:u="https://irihi.tech/ursa"
              x:Class="Crystalfly.App.Views.Dialogs.ModCatalogMatchDialogView"
              x:DataType="vm:ModCatalogMatchDialogViewModel"
              Width="520"
@@ -11,36 +12,39 @@
         <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
     </UserControl.KeyBindings>
 
-    <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="12">
+    <Grid Margin="16" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
         <TextBlock Classes="cfp-section-title"
+                   Margin="0,0,32,0"
                    Text="{Binding Title}"
                    TextWrapping="Wrap" />
         <TextBlock Grid.Row="1"
                    Text="{Binding Message}"
                    TextWrapping="Wrap" />
-        <ListBox Grid.Row="2"
-                 ItemsSource="{Binding Candidates}"
-                 SelectedItem="{Binding SelectedCandidate, Mode=TwoWay}"
-                 MaxHeight="280"
-                 AutomationProperties.Name="{Binding Title}">
-            <ListBox.Styles>
-                <Style Selector="ListBoxItem" x:DataType="models:ModManifest">
-                    <Setter Property="AutomationProperties.Name" Value="{Binding Id}" />
-                </Style>
-            </ListBox.Styles>
-            <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="models:ModManifest">
-                    <StackPanel Spacing="2">
-                        <WrapPanel>
-                            <TextBlock Text="{Binding Name}" Margin="0,0,8,0" />
-                            <TextBlock Classes="cfp-meta" Text="{Binding Version}" Margin="0,0,8,0" />
-                            <TextBlock Classes="cfp-meta" Text="{Binding LoaderId}" />
-                        </WrapPanel>
-                        <TextBlock Classes="cfp-meta" Text="{Binding Id}" TextWrapping="Wrap" />
-                    </StackPanel>
-                </DataTemplate>
-            </ListBox.ItemTemplate>
-        </ListBox>
+        <Border Grid.Row="2" Classes="cfp-list-frame" MaxHeight="280">
+            <ListBox Classes="cfp-list"
+                     ItemsSource="{Binding Candidates}"
+                     SelectedItem="{Binding SelectedCandidate, Mode=TwoWay}"
+                     u:FocusHelper.DialogFocusHint="True"
+                     AutomationProperties.Name="{Binding Title}">
+                <ListBox.Styles>
+                    <Style Selector="ListBoxItem" x:DataType="models:ModManifest">
+                        <Setter Property="AutomationProperties.Name" Value="{Binding Id}" />
+                    </Style>
+                </ListBox.Styles>
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="models:ModManifest">
+                        <StackPanel Spacing="2">
+                            <WrapPanel>
+                                <TextBlock Text="{Binding Name}" Margin="0,0,8,0" />
+                                <TextBlock Classes="cfp-meta" Text="{Binding Version}" Margin="0,0,8,0" />
+                                <TextBlock Classes="cfp-meta" Text="{Binding LoaderId}" />
+                            </WrapPanel>
+                            <TextBlock Classes="cfp-meta" Text="{Binding Id}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
         <StackPanel Grid.Row="3"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"

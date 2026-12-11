@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -6,9 +9,9 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Avalonia.Controls.ApplicationLifetimes;
+using Crystalfly.App.Services;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.ViewModels.DependencyGraph;
-using System.Diagnostics.CodeAnalysis;
 
 namespace Crystalfly.App.Views.Controls;
 
@@ -17,8 +20,19 @@ public partial class DependencyGraphView : UserControl
     private const double MinimumScale = 0.35;
     private const double MaximumScale = 2;
     private const double ZoomStep = 0.12;
+    private const double ViewportInset = 20;
+    private const double TopToolbarInset = 60;
+    private static readonly TimeSpan CameraTransitionDuration = TimeSpan.FromMilliseconds(180);
+    private static readonly CubicEaseOut CameraTransitionEasing = new();
     private double scale = 1;
     private Vector translation;
+    private long transformAnimationId;
+    private bool transformAnimationActive;
+    private long transformAnimationStartTimestamp;
+    private double transformStartScale;
+    private Vector transformStartTranslation;
+    private double transformTargetScale = 1;
+    private Vector transformTargetTranslation;
     private Point lastPointerPosition;
     private IPointer? panningPointer;
 
@@ -36,9 +50,11 @@ public partial class DependencyGraphView : UserControl
     private bool isNodeDragActive;
     private DependencyGraphModel? observedGraph;
     private bool needsInitialView = true;
+    private readonly MatrixTransform surfaceTransform = new();
     public DependencyGraphView()
     {
         InitializeComponent();
+        Surface.RenderTransform = surfaceTransform;
         AttachedToVisualTree += (_, _) =>
         {
             if (Localization is null
@@ -48,8 +64,10 @@ public partial class DependencyGraphView : UserControl
                 Localization = mainViewModel.Loc;
             }
         };
+        DetachedFromVisualTree += (_, _) => CancelTransformAnimation();
         DataContextChanged += (_, _) =>
         {
+            CancelTransformAnimation();
             ClearNodeDrag();
             marqueePointer = null;
             panningPointer = null;
@@ -222,6 +240,7 @@ public partial class DependencyGraphView : UserControl
         }
 
         Focus(NavigationMethod.Pointer);
+        CancelTransformAnimation();
         if (eventArgs.KeyModifiers.HasFlag(KeyModifiers.Shift) && DataContext is DependencyGraphModel graph)
         {
             marqueePointer = eventArgs.Pointer;
@@ -269,6 +288,7 @@ public partial class DependencyGraphView : UserControl
         {
             UpdateMarquee(eventArgs.GetPosition(Viewport), true);
             marqueePointer = null;
+            lastMarqueeSelection = null;
             SelectionRectangle.IsVisible = false;
             eventArgs.Pointer.Capture(null);
             eventArgs.Handled = true;
@@ -285,6 +305,8 @@ public partial class DependencyGraphView : UserControl
         eventArgs.Handled = true;
     }
 
+    private HashSet<string>? lastMarqueeSelection;
+
     private void UpdateMarquee(Point end, bool notify)
     {
         var rectangle = new Rect(Math.Min(marqueeStart.X, end.X), Math.Min(marqueeStart.Y, end.Y),
@@ -297,8 +319,21 @@ public partial class DependencyGraphView : UserControl
         if (DataContext is not DependencyGraphModel graph) return;
         var start = ToGraphPoint(rectangle.TopLeft);
         var selection = new Rect(start, new Size(rectangle.Width / scale, rectangle.Height / scale));
-        graph.SetSelection(marqueeInitialSelection.Concat(graph.Nodes.Where(node => selection.Intersects(
-            new Rect(node.X, node.Y, DependencyGraphModel.NodeWidth, DependencyGraphModel.NodeHeight))).Select(node => node.Id)), notify: notify);
+        var nextSelection = new HashSet<string>(marqueeInitialSelection, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < graph.Nodes.Count; i++)
+        {
+            var node = graph.Nodes[i];
+            if (selection.Intersects(new Rect(node.X, node.Y, DependencyGraphModel.NodeWidth, DependencyGraphModel.NodeHeight)))
+            {
+                nextSelection.Add(node.Id);
+            }
+        }
+        if (!notify && lastMarqueeSelection is not null && lastMarqueeSelection.SetEquals(nextSelection))
+        {
+            return;
+        }
+        lastMarqueeSelection = nextSelection;
+        graph.SetSelection(nextSelection, notify: notify);
     }
 
     protected override void OnKeyDown(KeyEventArgs eventArgs)
@@ -328,33 +363,30 @@ public partial class DependencyGraphView : UserControl
     protected override void OnPointerWheelChanged(PointerWheelEventArgs eventArgs)
     {
         base.OnPointerWheelChanged(eventArgs);
+        CancelTransformAnimation();
         ZoomAt(eventArgs.GetPosition(Viewport), eventArgs.Delta.Y > 0 ? ZoomStep : -ZoomStep);
         eventArgs.Handled = true;
     }
 
     internal void FitToView()
     {
-        if (DataContext is not DependencyGraphModel { HasNodes: true } graph
-            || Viewport.Bounds.Width <= 0
-            || Viewport.Bounds.Height <= 0)
+        CancelTransformAnimation();
+        if (!TryComputeFitTarget(out var targetScale, out var targetTranslation))
         {
             return;
         }
 
-        var horizontal = Math.Max(1, Viewport.Bounds.Width - 40) / graph.Width;
-        var vertical = Math.Max(1, Viewport.Bounds.Height - 40) / graph.Height;
-        scale = Math.Clamp(Math.Min(horizontal, vertical), MinimumScale, 1.25);
-        translation = new Vector(
-            (Viewport.Bounds.Width - graph.Width * scale) / 2 - graph.Left * scale,
-            (Viewport.Bounds.Height - graph.Height * scale) / 2 - graph.Top * scale);
+        needsInitialView = false;
+        scale = targetScale;
+        translation = targetTranslation;
         ApplyTransform();
     }
 
     internal void ResetViewport()
     {
-        scale = 1;
-        var graph = DataContext as DependencyGraphModel;
-        translation = new Vector(20 - (graph?.Left ?? 0), 20 - (graph?.Top ?? 0));
+        CancelTransformAnimation();
+        needsInitialView = false;
+        ComputeResetTarget(out scale, out translation);
         ApplyTransform();
     }
 
@@ -386,33 +418,177 @@ public partial class DependencyGraphView : UserControl
     }
 
     private void OnZoomOut(object? sender, Avalonia.Interactivity.RoutedEventArgs eventArgs) =>
-        ZoomAt(new Point(Viewport.Bounds.Width / 2, Viewport.Bounds.Height / 2), -ZoomStep);
+        ZoomByButton(-ZoomStep);
 
     private void OnZoomIn(object? sender, Avalonia.Interactivity.RoutedEventArgs eventArgs) =>
-        ZoomAt(new Point(Viewport.Bounds.Width / 2, Viewport.Bounds.Height / 2), ZoomStep);
+        ZoomByButton(ZoomStep);
 
-    private void OnFit(object? sender, Avalonia.Interactivity.RoutedEventArgs eventArgs) => FitToView();
-
-    private void OnReset(object? sender, Avalonia.Interactivity.RoutedEventArgs eventArgs) => ResetViewport();
-
-    private void OnRestoreAutomaticLayout(object? sender, Avalonia.Interactivity.RoutedEventArgs eventArgs)
+    private void OnFit(object? sender, Avalonia.Interactivity.RoutedEventArgs eventArgs)
     {
-        (DataContext as DependencyGraphModel)?.RestoreAutomaticLayout();
-        FitToView();
-    }
-
-    private void ZoomAt(Point anchor, double delta)
-    {
-        var nextScale = Math.Clamp(scale + delta, MinimumScale, MaximumScale);
-        if (Math.Abs(nextScale - scale) < double.Epsilon)
+        if (!TryComputeFitTarget(out var targetScale, out var targetTranslation))
         {
             return;
         }
 
-        var graphPoint = (anchor - translation) / scale;
+        needsInitialView = false;
+        AnimateTransformTo(targetScale, targetTranslation);
+    }
+
+    private void OnReset(object? sender, Avalonia.Interactivity.RoutedEventArgs eventArgs)
+    {
+        needsInitialView = false;
+        ComputeResetTarget(out var targetScale, out var targetTranslation);
+        AnimateTransformTo(targetScale, targetTranslation);
+    }
+
+    private void OnRestoreAutomaticLayout(object? sender, Avalonia.Interactivity.RoutedEventArgs eventArgs)
+    {
+        (DataContext as DependencyGraphModel)?.RestoreAutomaticLayout();
+        if (!TryComputeFitTarget(out var targetScale, out var targetTranslation))
+        {
+            return;
+        }
+
+        needsInitialView = false;
+        AnimateTransformTo(targetScale, targetTranslation);
+    }
+
+    private void ZoomByButton(double delta)
+    {
+        var anchor = new Point(Viewport.Bounds.Width / 2, Viewport.Bounds.Height / 2);
+        var baseScale = transformAnimationActive ? transformTargetScale : scale;
+        var baseTranslation = transformAnimationActive ? transformTargetTranslation : translation;
+        if (TryComputeZoomTarget(baseScale, baseTranslation, anchor, delta, out var targetScale, out var targetTranslation))
+        {
+            AnimateTransformTo(targetScale, targetTranslation);
+        }
+    }
+
+    private void ZoomAt(Point anchor, double delta)
+    {
+        if (!TryComputeZoomTarget(scale, translation, anchor, delta, out var nextScale, out var nextTranslation))
+        {
+            return;
+        }
+
         scale = nextScale;
-        translation = anchor - graphPoint * scale;
+        translation = nextTranslation;
         ApplyTransform();
+    }
+
+    private bool TryComputeZoomTarget(
+        double baseScale,
+        Vector baseTranslation,
+        Point anchor,
+        double delta,
+        out double targetScale,
+        out Vector targetTranslation)
+    {
+        targetScale = Math.Clamp(baseScale + delta, MinimumScale, MaximumScale);
+        if (Math.Abs(targetScale - baseScale) < double.Epsilon)
+        {
+            targetTranslation = baseTranslation;
+            return false;
+        }
+
+        var graphPoint = (anchor - baseTranslation) / baseScale;
+        targetTranslation = anchor - graphPoint * targetScale;
+        return true;
+    }
+
+    private bool TryComputeFitTarget(out double targetScale, out Vector targetTranslation)
+    {
+        if (DataContext is not DependencyGraphModel { HasNodes: true } graph
+            || Viewport.Bounds.Width <= 0
+            || Viewport.Bounds.Height <= 0)
+        {
+            targetScale = scale;
+            targetTranslation = translation;
+            return false;
+        }
+
+        var availableWidth = Math.Max(1, Viewport.Bounds.Width - ViewportInset * 2);
+        var availableHeight = Math.Max(1, Viewport.Bounds.Height - TopToolbarInset - ViewportInset);
+        var horizontal = availableWidth / graph.Width;
+        var vertical = availableHeight / graph.Height;
+        targetScale = Math.Clamp(Math.Min(horizontal, vertical), MinimumScale, 1.25);
+        var offsetX = graph.Width * targetScale > availableWidth
+            ? ViewportInset - graph.Left * targetScale
+            : ViewportInset + (availableWidth - graph.Width * targetScale) / 2 - graph.Left * targetScale;
+        var offsetY = TopToolbarInset + Math.Max(0, availableHeight - graph.Height * targetScale) / 2 - graph.Top * targetScale;
+        targetTranslation = new Vector(offsetX, offsetY);
+        return true;
+    }
+
+    private void ComputeResetTarget(out double targetScale, out Vector targetTranslation)
+    {
+        targetScale = 1;
+        var graph = DataContext as DependencyGraphModel;
+        targetTranslation = new Vector(ViewportInset - (graph?.Left ?? 0), TopToolbarInset - (graph?.Top ?? 0));
+    }
+
+    private void AnimateTransformTo(double targetScale, Vector targetTranslation)
+    {
+        if (TopLevel.GetTopLevel(this) is not { } topLevel
+            || !topLevel.Classes.Contains(MotionCoordinator.FullMotionWindowClass))
+        {
+            CancelTransformAnimation();
+            scale = targetScale;
+            translation = targetTranslation;
+            ApplyTransform();
+            return;
+        }
+
+        transformStartScale = scale;
+        transformStartTranslation = translation;
+        transformTargetScale = targetScale;
+        transformTargetTranslation = targetTranslation;
+        transformAnimationStartTimestamp = 0;
+        transformAnimationActive = true;
+        var animationId = ++transformAnimationId;
+        topLevel.RequestAnimationFrame(_ => StepTransformAnimation(animationId));
+    }
+
+    private void StepTransformAnimation(long animationId)
+    {
+        if (!transformAnimationActive || animationId != transformAnimationId)
+        {
+            return;
+        }
+
+        var now = Stopwatch.GetTimestamp();
+        if (transformAnimationStartTimestamp == 0)
+        {
+            transformAnimationStartTimestamp = now;
+        }
+
+        var elapsed = Stopwatch.GetElapsedTime(transformAnimationStartTimestamp, now);
+        var progress = Math.Clamp(elapsed.TotalMilliseconds / CameraTransitionDuration.TotalMilliseconds, 0d, 1d);
+        var eased = CameraTransitionEasing.Ease(progress);
+        scale = transformStartScale + (transformTargetScale - transformStartScale) * eased;
+        translation = transformStartTranslation + (transformTargetTranslation - transformStartTranslation) * eased;
+        ApplyTransform();
+
+        if (progress >= 1d)
+        {
+            transformAnimationActive = false;
+            return;
+        }
+
+        if (TopLevel.GetTopLevel(this) is { } topLevel)
+        {
+            topLevel.RequestAnimationFrame(_ => StepTransformAnimation(animationId));
+        }
+        else
+        {
+            CancelTransformAnimation();
+        }
+    }
+
+    private void CancelTransformAnimation()
+    {
+        transformAnimationActive = false;
+        transformAnimationId++;
     }
 
     private void OnGraphBoundsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
@@ -423,8 +599,8 @@ public partial class DependencyGraphView : UserControl
     private void ApplyTransform()
     {
         var graph = DataContext as DependencyGraphModel;
-        Surface.RenderTransform = new MatrixTransform(new Matrix(scale, 0, 0, scale,
+        surfaceTransform.Matrix = new Matrix(scale, 0, 0, scale,
             translation.X + (graph?.Left ?? 0) * scale,
-            translation.Y + (graph?.Top ?? 0) * scale));
+            translation.Y + (graph?.Top ?? 0) * scale);
     }
 }

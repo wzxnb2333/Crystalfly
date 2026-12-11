@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Runtime.ExceptionServices;
@@ -6,7 +7,7 @@ using SteamKit2.CDN;
 
 namespace Crystalfly.Steam.Downloads;
 
-public sealed class SteamKitContentDeliveryClient : ISteamContentDeliveryClient, IDisposable
+public sealed class SteamKitContentDeliveryClient : IPooledSteamContentDeliveryClient, IDisposable
 {
     private readonly SteamClient _steamClient;
     private readonly SteamApps _apps;
@@ -122,6 +123,19 @@ public sealed class SteamKitContentDeliveryClient : ISteamContentDeliveryClient,
         SteamDepotChunk chunk,
         CancellationToken cancellationToken)
     {
+        using var pooled = await DownloadChunkPooledAsync(chunk, cancellationToken);
+        return pooled.Memory.ToArray();
+    }
+
+    async Task<PooledChunkBuffer> IPooledSteamContentDeliveryClient.DownloadChunkPooledAsync(
+        SteamDepotChunk chunk,
+        CancellationToken cancellationToken) =>
+        await DownloadChunkPooledAsync(chunk, cancellationToken);
+
+    private async Task<PooledChunkBuffer> DownloadChunkPooledAsync(
+        SteamDepotChunk chunk,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         if (_server is null || string.IsNullOrWhiteSpace(_server.Host) || _depotKey is null
             || !_chunks.TryGetValue(chunk.Id, out DepotManifest.ChunkData? source))
@@ -129,27 +143,36 @@ public sealed class SteamKitContentDeliveryClient : ISteamContentDeliveryClient,
 
         Server server = _server;
         string host = server.Host;
-        byte[] destination = new byte[checked((int)source.UncompressedLength)];
-        int written = await DownloadWithSharedCdnAuthAsync(
-            () => Volatile.Read(ref _cdnAuthTokenState),
-            state => Volatile.Write(ref _cdnAuthTokenState, state),
-            _cdnAuthTokenGate,
-            token => _cdn.DownloadDepotChunkAsync(
-                _depotId,
-                source,
-                server,
-                destination,
-                _depotKey,
-                _proxy,
-                token),
-            async () =>
-            {
-                SteamContent.CDNAuthToken token = await _content.GetCDNAuthToken(_appId, _depotId, host);
-                return (token.Result, token.Token);
-            });
-        if (written != destination.Length)
-            throw new InvalidDataException($"Steam returned {written} bytes for a {destination.Length}-byte chunk.");
-        return destination;
+        int expectedLength = checked((int)source.UncompressedLength);
+        byte[] destination = ArrayPool<byte>.Shared.Rent(expectedLength);
+        try
+        {
+            int written = await DownloadWithSharedCdnAuthAsync(
+                () => Volatile.Read(ref _cdnAuthTokenState),
+                state => Volatile.Write(ref _cdnAuthTokenState, state),
+                _cdnAuthTokenGate,
+                token => _cdn.DownloadDepotChunkAsync(
+                    _depotId,
+                    source,
+                    server,
+                    destination,
+                    _depotKey,
+                    _proxy,
+                    token),
+                async () =>
+                {
+                    SteamContent.CDNAuthToken token = await _content.GetCDNAuthToken(_appId, _depotId, host);
+                    return (token.Result, token.Token);
+                });
+            if (written != expectedLength)
+                throw new InvalidDataException($"Steam returned {written} bytes for a {expectedLength}-byte chunk.");
+            return PooledChunkBuffer.FromRented(destination, expectedLength);
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(destination);
+            throw;
+        }
     }
 
     public void Dispose()

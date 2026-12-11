@@ -5,24 +5,27 @@
              xmlns:converters="using:Avalonia.Data.Converters"
              xmlns:u="https://irihi.tech/ursa"
              x:Class="Crystalfly.App.Views.Dialogs.DependencyPlanDialogView"
+             x:Name="DialogRoot"
              x:DataType="vm:DependencyPlanDialogViewModel"
              Width="760"
              MinWidth="520"
-             MaxHeight="680">
+             MaxHeight="520">
     <UserControl.KeyBindings>
         <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
     </UserControl.KeyBindings>
 
     <Grid Margin="16" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
         <TextBlock Classes="cfp-section-title"
+                   Margin="0,0,32,0"
                    Text="{Binding Title}"
                    TextWrapping="Wrap" />
         <TextBlock Grid.Row="1"
                    Text="{Binding Message}"
                    TextWrapping="Wrap" />
         <controls:DependencyGraphView Grid.Row="2"
-                                      MinHeight="280"
-                                      MaxHeight="420"
+                                      MinHeight="240"
+                                      MaxHeight="300"
+                                      Localization="{Binding #DialogRoot.((vm:DependencyPlanDialogViewModel)DataContext).Loc}"
                                       DataContext="{Binding Graph}" />
         <StackPanel Grid.Row="3"
                     Orientation="Horizontal"

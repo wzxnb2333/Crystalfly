@@ -135,6 +135,112 @@ public sealed class InstalledModSelectionInteractionTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Installed_mod_list_items_keep_horizontal_position_and_single_accent_across_hover_and_selection()
+    {
+        var (window, viewModel) = CreateWindowWithMods("mod-0", "mod-1", "mod-2");
+
+        try
+        {
+            window.UpdateLayout();
+            var list = window.GetVisualDescendants().OfType<ListBox>()
+                .Single(control => control.Classes.Contains("cfp-installed-mod-list") && control.IsEffectivelyVisible);
+            var items = list.GetVisualDescendants().OfType<ListBoxItem>()
+                .OrderBy(item => Assert.IsType<Point>(item.TranslatePoint(default, list)).Y)
+                .ToArray();
+            Assert.Equal(3, items.Length);
+
+            var restingName0X = GetRowNameX(items[0], list);
+            var restingName2X = GetRowNameX(items[2], list);
+            var restingBorder0 = items[0].BorderThickness;
+            var restingBorder2 = items[2].BorderThickness;
+            Assert.Equal(new Thickness(0, 0, 0, 1), restingBorder0);
+            Assert.Equal(0, restingBorder2.Left);
+            AssertRowState(items[0], list, restingName0X, restingBorder0, expectSingleAccent: false);
+            AssertRowState(items[2], list, restingName2X, restingBorder2, expectSingleAccent: false);
+
+            var row0 = FindRow(window, "mod-0");
+            var row0HoverPoint = ResolvePressPoint(row0, RowPosition.RowGap, window);
+            window.MouseMove(row0HoverPoint, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.True(items[0].IsPointerOver);
+            AssertRowState(items[0], list, restingName0X, restingBorder0, expectSingleAccent: false);
+
+            PressRow(window, viewModel, "mod-0", RowPosition.RowGap, RawInputModifiers.None);
+            window.MouseMove(new Point(2, 2), RawInputModifiers.None);
+            await WaitForRowAccentAsync(items[0], 1d);
+            window.UpdateLayout();
+            Assert.True(items[0].IsSelected);
+            Assert.False(items[0].IsPointerOver);
+            AssertRowState(items[0], list, restingName0X, restingBorder0, expectSingleAccent: true);
+
+            window.MouseMove(row0HoverPoint, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.True(items[0].IsSelected && items[0].IsPointerOver);
+            AssertRowState(items[0], list, restingName0X, restingBorder0, expectSingleAccent: true);
+
+            window.MouseDown(row0HoverPoint, MouseButton.Left, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            AssertRowState(items[0], list, restingName0X, restingBorder0, expectSingleAccent: true);
+            window.MouseUp(row0HoverPoint, MouseButton.Left, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+
+            PressRow(window, viewModel, "mod-2", RowPosition.RowGap, RawInputModifiers.None);
+            await WaitForRowAccentAsync(items[2], 1d);
+            window.UpdateLayout();
+            Assert.True(items[2].IsSelected);
+            AssertRowState(items[2], list, restingName2X, restingBorder2, expectSingleAccent: true);
+
+            window.MouseMove(new Point(2, 2), RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            AssertRowState(items[2], list, restingName2X, restingBorder2, expectSingleAccent: true);
+        }
+        finally
+        {
+            CloseImmediately(window);
+            await viewModel.DisposeAsync();
+        }
+    }
+
+    private static async Task WaitForRowAccentAsync(ListBoxItem item, double expectedOpacity)
+    {
+        var accent = item.GetVisualDescendants().OfType<Border>()
+            .Single(border => border.Classes.Contains("cfp-installed-mod-accent"));
+        await UiInteraction.UntilAsync(() =>
+        {
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
+            return Math.Abs(accent.Opacity - expectedOpacity) <= 1e-6;
+        });
+    }
+
+    private static double GetRowNameX(ListBoxItem item, Visual relativeTo)
+    {
+        var name = item.GetVisualDescendants().OfType<TextBlock>()
+            .Single(text => text.Classes.Contains("cfp-installed-mod-name"));
+        return Assert.IsType<Point>(name.TranslatePoint(default, relativeTo)).X;
+    }
+
+    private static void AssertRowState(
+        ListBoxItem item,
+        Visual relativeTo,
+        double expectedNameX,
+        Thickness expectedBorder,
+        bool expectSingleAccent)
+    {
+        var row = Assert.Single(item.GetVisualDescendants().OfType<Grid>(),
+            grid => grid.Classes.Contains("cfp-installed-mod-row"));
+        var accent = Assert.Single(row.GetVisualDescendants().OfType<Border>(),
+            border => border.Classes.Contains("cfp-installed-mod-accent"));
+        Assert.Equal(new Thickness(8, 6), item.Padding);
+        Assert.Equal(expectedBorder, item.BorderThickness);
+        Assert.InRange(Math.Abs(GetRowNameX(item, relativeTo) - expectedNameX), 0, 0.1);
+        Assert.Equal(expectSingleAccent ? 1d : 0d, accent.Opacity, 4);
+    }
+
     private enum RowPosition
     {
         NameText,

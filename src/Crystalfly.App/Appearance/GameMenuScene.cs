@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Crystalfly.Core.Models;
 
 namespace Crystalfly.App.Appearance;
@@ -49,6 +50,37 @@ public sealed class GameMenuScene : IDisposable
             scene.Dispose();
             throw;
         }
+    }
+
+    internal static GameMenuScene LoadBundled(GameId game, string assetDirectoryUri, CancellationToken token)
+    {
+        var scene = new GameMenuScene(game, assetDirectoryUri);
+        try
+        {
+            foreach (var name in LayerFiles)
+            {
+                token.ThrowIfCancellationRequested();
+                var uri = ResolveBundledLayerUri(assetDirectoryUri, name);
+                if (uri is null) continue;
+                using var stream = AssetLoader.Open(uri);
+                scene.layers.Add(name, new Bitmap(stream));
+            }
+            if (!scene.layers.ContainsKey("background.png")) throw new InvalidDataException("Missing menu background.");
+            return scene;
+        }
+        catch
+        {
+            scene.Dispose();
+            throw;
+        }
+    }
+
+    private static Uri? ResolveBundledLayerUri(string assetDirectoryUri, string layerFileName)
+    {
+        var pngUri = new Uri($"{assetDirectoryUri}{layerFileName}", UriKind.Absolute);
+        if (AssetLoader.Exists(pngUri)) return pngUri;
+        var webpUri = new Uri($"{assetDirectoryUri}{Path.ChangeExtension(layerFileName, ".webp")}", UriKind.Absolute);
+        return AssetLoader.Exists(webpUri) ? webpUri : null;
     }
 
     public void Dispose()

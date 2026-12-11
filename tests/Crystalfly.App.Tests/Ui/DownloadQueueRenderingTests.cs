@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
@@ -438,6 +439,140 @@ public sealed class DownloadQueueRenderingTests
             Assert.True(window.IsVisible);
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), text =>
                 text.Text == viewModel.Loc["ConfirmCloseDownloadsTitle"]);
+        }
+        finally
+        {
+            typeof(MainWindow)
+                .GetField("closeAfterDispose", System.Reflection.BindingFlags.Instance
+                    | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(window, true);
+            window.Close();
+            await viewModel.DisposeAsync();
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Failed_download_icon_buttons_are_uniform_36px_squares_without_icon_clipping()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "crystalfly-queue-icons", Guid.NewGuid().ToString("N"));
+        var queue = new DownloadQueueService(
+            Path.Combine(root, "download-queue.json"),
+            new FailingExecutor(),
+            static () => false,
+            TimeSpan.FromMilliseconds(10));
+        var viewModel = new MainViewModel(root, downloadQueueOverride: queue)
+        {
+            CurrentPage = "Downloads",
+            CurrentDownloadSection = "DownloadQueue"
+        };
+        var window = new MainWindow { Width = 900, Height = 600 };
+        window.Show();
+        window.DataContext = viewModel;
+        await queue.InitializeAsync();
+        await queue.EnqueueAsync(Group("failed-icons"));
+        await queue.WaitForIdleAsync();
+        await WaitUntilAsync(() =>
+        {
+            Dispatcher.UIThread.RunJobs();
+            return viewModel.DownloadCenter.DownloadQueueGroups.SingleOrDefault()?.State
+                == DownloadQueueGroupState.Failed;
+        });
+
+        try
+        {
+            var groupViewModel = Assert.Single(viewModel.DownloadCenter.DownloadQueueGroups);
+            var details = Assert.Single(window.GetVisualDescendants().OfType<Expander>(), expander =>
+                expander.Header is TextBlock header && header.Text == viewModel.Loc["QueueDetails"]);
+            details.IsExpanded = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var retry = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button =>
+                button.IsEffectivelyVisible
+                && ReferenceEquals(button.Command, viewModel.DownloadCenter.RetryQueuedDownloadCommand));
+            var cancel = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button =>
+                button.IsEffectivelyVisible
+                && ReferenceEquals(button.Command, viewModel.DownloadCenter.CancelQueuedDownloadCommand));
+            var copyError = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button =>
+                button.IsEffectivelyVisible
+                && ReferenceEquals(button.Command, groupViewModel.CopyErrorCommand));
+
+            foreach (var button in new[] { retry, cancel, copyError })
+            {
+                Assert.Contains("cfp-icon", button.Classes);
+                Assert.DoesNotContain("cfp-secondary", button.Classes);
+                Assert.Equal(default(Thickness), button.Padding);
+                Assert.Equal(0, button.MinHeight);
+                Assert.InRange(Math.Abs(button.Bounds.Width - 36), 0, 0.5);
+                Assert.InRange(Math.Abs(button.Bounds.Height - 36), 0, 0.5);
+
+                var icon = Assert.Single(button.GetVisualDescendants().OfType<Control>(), control =>
+                    control.IsEffectivelyVisible && control.GetType().Name == "LucideIcon");
+                var iconOrigin = Assert.IsType<Point>(icon.TranslatePoint(default, button));
+                Assert.True(iconOrigin.X >= -0.5 && iconOrigin.Y >= -0.5);
+                Assert.True(iconOrigin.X + icon.Bounds.Width <= button.Bounds.Width + 0.5);
+                Assert.True(iconOrigin.Y + icon.Bounds.Height <= button.Bounds.Height + 0.5);
+                Assert.True(icon.Bounds.Width >= 14.5 && icon.Bounds.Height >= 14.5);
+            }
+        }
+        finally
+        {
+            typeof(MainWindow)
+                .GetField("closeAfterDispose", System.Reflection.BindingFlags.Instance
+                    | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(window, true);
+            window.Close();
+            await viewModel.DisposeAsync();
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Title_bar_download_shortcut_replaces_fab_and_hides_on_download_queue_page()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "crystalfly-titlebar-dl", Guid.NewGuid().ToString("N"));
+        var policy = new NetworkPolicy(isOffline: true);
+        var executor = new CompletingExecutor();
+        var queue = new DownloadQueueService(
+            Path.Combine(root, "download-queue.json"), executor, static () => false,
+            TimeSpan.FromMilliseconds(10), networkPolicy: policy);
+        var viewModel = new MainViewModel(root, downloadQueueOverride: queue)
+        {
+            CurrentPage = "Launch"
+        };
+        var window = new MainWindow { Width = 900, Height = 600, DataContext = viewModel };
+        window.Show();
+        try
+        {
+            await queue.InitializeAsync();
+            await queue.EnqueueAsync(Group("shortcut-1"));
+            await WaitUntilAsync(() =>
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                return viewModel.DownloadCenter.HasActiveDownloads;
+            });
+
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(),
+                button => button.Classes.Contains("cfp-download-fab"));
+
+            var shortcut = window.FindControl<Button>("TitleBarDownloadsButton");
+            Assert.NotNull(shortcut);
+            Assert.True(shortcut!.IsEffectivelyVisible);
+
+            viewModel.CurrentPage = "Downloads";
+            viewModel.CurrentDownloadSection = "DownloadQueue";
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            Assert.False(shortcut.IsEffectivelyVisible);
         }
         finally
         {

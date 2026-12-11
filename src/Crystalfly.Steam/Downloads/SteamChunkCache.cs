@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 
@@ -5,14 +6,21 @@ namespace Crystalfly.Steam.Downloads;
 
 public sealed record SteamChunkCacheSnapshot(long SizeBytes, int EntryCount, long MaximumBytes);
 
-internal sealed record SteamChunkCacheResult(ReadOnlyMemory<byte> Bytes, bool FromCache);
+internal sealed class SteamChunkCacheResult(PooledChunkBuffer buffer, bool fromCache) : IDisposable
+{
+    public ReadOnlyMemory<byte> Bytes => buffer.Memory;
+    public bool FromCache { get; } = fromCache;
+    public void Dispose() => buffer.Dispose();
+}
 
 public sealed class SteamChunkCache
 {
     public const long DefaultMaximumBytes = 20L * 1024 * 1024 * 1024;
 
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> gates =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly object gatesSync = new();
+    private readonly Dictionary<string, RefCountedGate> gates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> verifiedBuckets = new(StringComparer.OrdinalIgnoreCase);
+    private volatile bool rootValidated;
 
     private readonly string root;
     private readonly long maximumBytes;
@@ -23,6 +31,43 @@ public sealed class SteamChunkCache
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
         this.root = Path.GetFullPath(root);
         this.maximumBytes = maximumBytes;
+    }
+
+    private sealed class RefCountedGate
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int RefCount;
+    }
+
+    private RefCountedGate AcquireGate(string path)
+    {
+        lock (gatesSync)
+        {
+            if (!gates.TryGetValue(path, out var gate))
+            {
+                gate = new RefCountedGate();
+                gates[path] = gate;
+            }
+            gate.RefCount++;
+            return gate;
+        }
+    }
+
+    private void ReleaseGate(string path, RefCountedGate gate)
+    {
+        bool dispose = false;
+        lock (gatesSync)
+        {
+            if (--gate.RefCount == 0)
+            {
+                gates.Remove(path);
+                dispose = true;
+            }
+        }
+        if (dispose)
+        {
+            gate.Semaphore.Dispose();
+        }
     }
 
     public async Task<SteamChunkCacheSnapshot> GetSnapshotAsync(
@@ -63,20 +108,34 @@ public sealed class SteamChunkCache
         }, cancellationToken);
     }
 
-    internal async Task<SteamChunkCacheResult> GetOrDownloadAsync(
+    internal Task<SteamChunkCacheResult> GetOrDownloadAsync(
         SteamDepotChunk chunk,
         Func<CancellationToken, Task<ReadOnlyMemory<byte>>> download,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(download);
+        return GetOrDownloadPooledAsync(
+            chunk,
+            async token => PooledChunkBuffer.FromMemory(await download(token)),
+            cancellationToken);
+    }
+
+    internal async Task<SteamChunkCacheResult> GetOrDownloadPooledAsync(
+        SteamDepotChunk chunk,
+        Func<CancellationToken, Task<PooledChunkBuffer>> download,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(chunk);
         ArgumentNullException.ThrowIfNull(download);
         byte[] expectedHash = ParseChunkId(chunk.Id);
-        string path = GetCachePath(chunk.Id);
-        SemaphoreSlim gate = gates.GetOrAdd(path, static _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellationToken);
+        string path = GetCachePathFromHash(expectedHash);
+        RefCountedGate gate = AcquireGate(path);
+        bool entered = false;
         try
         {
-            ReadOnlyMemory<byte>? cached = await TryReadAsync(
+            await gate.Semaphore.WaitAsync(cancellationToken);
+            entered = true;
+            PooledChunkBuffer? cached = await TryReadPooledAsync(
                 path,
                 chunk.UncompressedLength,
                 expectedHash,
@@ -84,17 +143,29 @@ public sealed class SteamChunkCache
             if (cached is not null)
             {
                 TryTouch(path);
-                return new SteamChunkCacheResult(cached.Value, FromCache: true);
+                return new SteamChunkCacheResult(cached, fromCache: true);
             }
 
-            ReadOnlyMemory<byte> bytes = await download(cancellationToken);
-            Validate(bytes.Span, chunk.UncompressedLength, expectedHash);
-            await WriteAsync(path, bytes, CancellationToken.None);
-            return new SteamChunkCacheResult(bytes, FromCache: false);
+            PooledChunkBuffer buffer = await download(cancellationToken);
+            try
+            {
+                Validate(buffer.Memory.Span, chunk.UncompressedLength, expectedHash);
+                await WriteAsync(path, buffer.Memory, CancellationToken.None);
+                return new SteamChunkCacheResult(buffer, fromCache: false);
+            }
+            catch
+            {
+                buffer.Dispose();
+                throw;
+            }
         }
         finally
         {
-            gate.Release();
+            if (entered)
+            {
+                gate.Semaphore.Release();
+            }
+            ReleaseGate(path, gate);
         }
     }
 
@@ -138,7 +209,26 @@ public sealed class SteamChunkCache
         return Path.Combine(bucket, $"{normalized}.chunk");
     }
 
-    private static async Task<ReadOnlyMemory<byte>?> TryReadAsync(
+    private string GetCachePathFromHash(byte[] hash)
+    {
+        string normalized = Convert.ToHexString(hash);
+        if (!rootValidated)
+        {
+            EnsureRootIsSafe();
+            rootValidated = true;
+        }
+        string bucket = Path.Combine(root, normalized[..2]);
+        if (!verifiedBuckets.ContainsKey(bucket))
+        {
+            EnsureNotReparsePoint(bucket);
+            Directory.CreateDirectory(bucket);
+            EnsureNotReparsePoint(bucket);
+            verifiedBuckets.TryAdd(bucket, 0);
+        }
+        return Path.Combine(bucket, $"{normalized}.chunk");
+    }
+
+    private static async Task<PooledChunkBuffer?> TryReadPooledAsync(
         string path,
         int expectedLength,
         byte[] expectedHash,
@@ -147,18 +237,43 @@ public sealed class SteamChunkCache
         if (!File.Exists(path))
             return null;
 
+        byte[]? rented = null;
         try
         {
-            byte[] bytes = await File.ReadAllBytesAsync(path, cancellationToken);
-            Validate(bytes, expectedLength, expectedHash);
-            return bytes;
+            await using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                Math.Clamp(expectedLength, 4096, 131072),
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (stream.Length != expectedLength)
+                throw new InvalidDataException("Steam chunk length does not match its manifest entry.");
+
+            rented = ArrayPool<byte>.Shared.Rent(expectedLength);
+            if (expectedLength > 0)
+            {
+                await stream.ReadExactlyAsync(rented.AsMemory(0, expectedLength), cancellationToken);
+            }
+            Validate(rented.AsSpan(0, expectedLength), expectedLength, expectedHash);
+            var result = PooledChunkBuffer.FromRented(rented, expectedLength);
+            rented = null;
+            return result;
         }
         catch (Exception exception) when (exception is IOException
             or UnauthorizedAccessException
             or InvalidDataException)
         {
+            if (rented is not null)
+                ArrayPool<byte>.Shared.Return(rented);
             TryDelete(path);
             return null;
+        }
+        catch
+        {
+            if (rented is not null)
+                ArrayPool<byte>.Shared.Return(rented);
+            throw;
         }
     }
 
@@ -167,8 +282,8 @@ public sealed class SteamChunkCache
         ReadOnlyMemory<byte> bytes,
         CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        bool moved = false;
         try
         {
             await using (var output = new FileStream(
@@ -181,14 +296,15 @@ public sealed class SteamChunkCache
             {
                 await output.WriteAsync(bytes, cancellationToken);
                 await output.FlushAsync(cancellationToken);
-                output.Flush(flushToDisk: true);
             }
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, path, overwrite: true);
+            moved = true;
         }
         finally
         {
-            TryDelete(temporary);
+            if (!moved)
+                TryDelete(temporary);
         }
     }
 
@@ -196,7 +312,8 @@ public sealed class SteamChunkCache
     {
         if (bytes.Length != expectedLength)
             throw new InvalidDataException("Steam chunk length does not match its manifest entry.");
-        byte[] actualHash = SHA1.HashData(bytes);
+        Span<byte> actualHash = stackalloc byte[SHA1.HashSizeInBytes];
+        SHA1.HashData(bytes, actualHash);
         if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
             throw new InvalidDataException("Steam chunk SHA-1 does not match its manifest ID.");
     }

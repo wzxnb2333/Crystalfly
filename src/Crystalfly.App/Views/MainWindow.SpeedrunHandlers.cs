@@ -41,7 +41,6 @@ public partial class MainWindow
             item is null ? viewModel.SpeedrunCommunityLinks.AddAsync : viewModel.SpeedrunCommunityLinks.UpdateAsync,
             item?.Definition);
         var options = CreateOverlayOptions();
-        options.IsCloseButtonVisible = false;
         await OverlayDialog.ShowCustomAsync<CommunityLinkDialogView, CommunityLinkDialogViewModel, bool>(
             dialog, OverlayHostId, options);
     }

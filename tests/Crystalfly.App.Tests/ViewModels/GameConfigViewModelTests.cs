@@ -1,5 +1,6 @@
 using Crystalfly.App.ViewModels;
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Models;
 
 namespace Crystalfly.App.Tests.ViewModels;
 
@@ -8,6 +9,41 @@ public sealed class GameConfigViewModelTests : IDisposable
     private readonly string directory = Path.Combine(Path.GetTempPath(), $"crystalfly-tests-{Guid.NewGuid():N}");
 
     private string ConfigPath => Path.Combine(directory, "AppConfig.ini");
+
+    [Theory]
+    [InlineData(GameId.HollowKnight, 144)]
+    [InlineData(GameId.Silksong, 120)]
+    public async Task Display_settings_save_reload_reset_and_remain_per_instance(GameId game, int rate)
+    {
+        var path = Path.Combine(directory, "first", "local-low", "AppConfig.ini");
+        var model = new GameConfigViewModel(path, game);
+        await model.LoadAsync();
+        Assert.False(model.UseDisplaySettings);
+        Assert.False(model.IsDirty);
+        model.UseDisplaySettings = true;
+        model.DisplayWidth = 2560;
+        model.DisplayHeight = 1440;
+        model.WindowModeIndex = (int)GameWindowMode.Windowed;
+        model.FrameRateModeIndex = (int)GameFrameRateMode.Limited;
+        model.FrameRateLimit = rate;
+        Assert.True(model.IsDirty);
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.False(model.IsDirty);
+        var saved = await GameDisplaySettingsStore.LoadAsync(model.DisplaySettingsPath, game);
+        Assert.True(saved.Enabled);
+        Assert.Equal(2560, saved.Width);
+        Assert.Equal(rate, saved.FrameRateLimit);
+        var reload = new GameConfigViewModel(path, game);
+        await reload.LoadAsync();
+        Assert.Equal(1440, reload.DisplayHeight);
+        Assert.Equal((int)GameWindowMode.Windowed, reload.WindowModeIndex);
+        reload.DisplayWidth = 1280;
+        await reload.ResetCommand.ExecuteAsync(null);
+        Assert.Equal(2560, reload.DisplayWidth);
+        var other = new GameConfigViewModel(Path.Combine(directory, "second", "local-low", "AppConfig.ini"), game);
+        await other.LoadAsync();
+        Assert.False(other.UseDisplaySettings);
+    }
 
     [Fact]
     public async Task Load_missing_file_defaults_to_zero_sliders()

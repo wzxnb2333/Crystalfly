@@ -39,7 +39,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=pathlib.Path, default=pathlib.Path("catalog"))
-    parser.add_argument("--report", type=pathlib.Path, default=pathlib.Path("artifacts/silksong-translations-20261005/validation.json"))
+    parser.add_argument("--report", type=pathlib.Path, default=pathlib.Path("artifacts/silksong-translations/validation.json"))
     parser.add_argument("--update-hashes", action="store_true")
     args = parser.parse_args()
     baseline = json.loads((args.catalog / "silksong-translation-baseline.v1.json").read_text(encoding="utf-8"))

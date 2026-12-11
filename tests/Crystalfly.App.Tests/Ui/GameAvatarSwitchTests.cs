@@ -233,13 +233,36 @@ public sealed class GameAvatarSwitchTests
             await model.ToggleGameCommand.ExecutionTask!;
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(expectedGame, model.SelectedGameId);
-            AssertPortrait(fixture.Window, expectedGame == GameId.Silksong);
+            var coordinator = (MotionCoordinator)typeof(MainWindow)
+                .GetField("motionCoordinator", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(fixture.Window)!;
+            var reducedFade = motion == UiMotionPreference.Reduced
+                && (bool)typeof(MotionCoordinator).GetMethod("IsReducedMotionEnabled", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(coordinator, null)!;
+            var knight = fixture.Window.FindControl<Image>("KnightGameAvatar")!;
+            var hornet = fixture.Window.FindControl<Image>("HornetGameAvatar")!;
             Assert.False(model.IsSwitchingGame);
             Assert.True(avatar.IsEffectivelyEnabled);
             Assert.Equal(model.SelectedGameName, fixture.Window.FindControl<TextBlock>("CurrentGameLabel")!.Text);
             Assert.Equal(model.GameAvatarHint, AutomationProperties.GetName(avatar));
-            Assert.Null(fixture.Window.FindControl<Image>("KnightGameAvatar")!.Transitions);
-            Assert.Null(fixture.Window.FindControl<Image>("HornetGameAvatar")!.Transitions);
+            if (reducedFade)
+            {
+                var silksong = expectedGame == GameId.Silksong;
+                Assert.Equal(silksong ? 0 : 1, knight.GetBaseValue(Visual.OpacityProperty).Value, 2);
+                Assert.Equal(silksong ? 1 : 0, hornet.GetBaseValue(Visual.OpacityProperty).Value, 2);
+                foreach (var portrait in new[] { knight, hornet })
+                {
+                    var transition = Assert.IsType<DoubleTransition>(Assert.Single(portrait.Transitions!));
+                    Assert.Equal(Visual.OpacityProperty, transition.Property);
+                    Assert.Equal(TimeSpan.FromMilliseconds(120), transition.Duration);
+                    Assert.Null(Assert.IsType<ScaleTransform>(portrait.RenderTransform).Transitions);
+                    Assert.Equal(1, Assert.IsType<ScaleTransform>(portrait.RenderTransform).ScaleX);
+                }
+            }
+            else
+            {
+                AssertPortrait(fixture.Window, expectedGame == GameId.Silksong);
+                Assert.Null(knight.Transitions);
+                Assert.Null(hornet.Transitions);
+            }
         }
         Assert.Equal(new[] { true, true }, switchingStates);
         var saved = await CrystalflySettingsStore.LoadAsync(Path.Combine(fixture.Root, "settings.json"));
@@ -322,6 +345,100 @@ public sealed class GameAvatarSwitchTests
         AssertPortrait(fixture.Window, silksong: true);
         Assert.Null(fixture.Window.FindControl<Image>("HornetGameAvatar")!.Transitions);
         Assert.Null(Assert.IsType<ScaleTransform>(fixture.Window.FindControl<Image>("HornetGameAvatar")!.RenderTransform).Transitions);
+    }
+
+    [AvaloniaFact]
+    public async Task Loading_walk_animation_switches_between_knight_and_hornet_by_selected_game()
+    {
+        var previousOverride = MainWindow.ClientAreaAnimationsOverride;
+        MainWindow.ClientAreaAnimationsOverride = () => true;
+        try
+        {
+            await using var fixture = await Fixture.CreateAsync(UiMotionPreference.FollowSystem);
+            var window = fixture.Window;
+            var model = fixture.Model;
+            var coordinator = (MotionCoordinator)typeof(MainWindow)
+                .GetField("motionCoordinator", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+            var tick = typeof(MotionCoordinator).GetMethod("OnKnightWalkTick", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var timerField = typeof(MotionCoordinator).GetField("knightWalkTimer", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+            var knightViewport = window.FindControl<Border>("GlobalKnightLoadingViewport")!;
+            var hornetViewport = window.FindControl<Border>("GlobalHornetLoadingViewport")!;
+            var knightImage = window.FindControl<Image>("GlobalKnightWalkImage")!;
+            var hornetImage = window.FindControl<Image>("GlobalHornetWalkImage")!;
+            var knightTransform = Assert.IsType<TranslateTransform>(knightImage.RenderTransform);
+            var hornetTransform = Assert.IsType<TranslateTransform>(hornetImage.RenderTransform);
+
+            Assert.Equal(new PixelSize(300, 120), Assert.IsType<Bitmap>(knightImage.Source).PixelSize);
+            Assert.Equal(new PixelSize(1200, 144), Assert.IsType<Bitmap>(hornetImage.Source).PixelSize);
+
+            // Hollow Knight selected: Knight viewport is visible, 4 frames x 45px @ 150ms.
+            Assert.True(knightViewport.IsVisible);
+            Assert.False(hornetViewport.IsVisible);
+            model.IsBusy = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var timer = Assert.IsType<DispatcherTimer>(timerField.GetValue(coordinator));
+            Assert.True(timer.IsEnabled);
+            Assert.Equal(TimeSpan.FromMilliseconds(150), timer.Interval);
+
+            tick.Invoke(coordinator, [timer, EventArgs.Empty]);
+            Assert.Equal(-45, knightTransform.X);
+            Assert.Equal(0, hornetTransform.X);
+            tick.Invoke(coordinator, [timer, EventArgs.Empty]);
+            tick.Invoke(coordinator, [timer, EventArgs.Empty]);
+            Assert.Equal(-135, knightTransform.X);
+            tick.Invoke(coordinator, [timer, EventArgs.Empty]);
+            Assert.Equal(0, knightTransform.X);
+
+            // Switch to Silksong: Hornet viewport becomes visible, 10 frames x 60px @ 15fps.
+            model.IsBusy = false;
+            Dispatcher.UIThread.RunJobs();
+            await model.ToggleGameCommand.ExecuteAsync(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(model.IsSilksong);
+            Assert.False(knightViewport.IsVisible);
+            Assert.True(hornetViewport.IsVisible);
+
+            model.IsBusy = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.True(timer.IsEnabled);
+            Assert.Equal(TimeSpan.FromMilliseconds(1000d / 15), timer.Interval);
+
+            for (var frame = 1; frame < 10; frame++)
+            {
+                tick.Invoke(coordinator, [timer, EventArgs.Empty]);
+                Assert.Equal(-frame * 60, hornetTransform.X);
+                Assert.Equal(0, knightTransform.X);
+            }
+            tick.Invoke(coordinator, [timer, EventArgs.Empty]);
+            Assert.Equal(0, hornetTransform.X);
+
+            // Reduced / Off motion stops timer and resets both transforms to frame 0.
+            tick.Invoke(coordinator, [timer, EventArgs.Empty]);
+            Assert.Equal(-60, hornetTransform.X);
+            model.SelectedMotionPreference = model.Settings.MotionOptions.Single(option => option.Value == UiMotionPreference.Reduced);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(timer.IsEnabled);
+            Assert.Equal(0, hornetTransform.X);
+            Assert.Equal(0, knightTransform.X);
+
+            // Switching back to Hollow Knight restores Knight walk loading animation.
+            model.IsBusy = false;
+            model.SelectedMotionPreference = model.Settings.MotionOptions.Single(option => option.Value == UiMotionPreference.FollowSystem);
+            await model.ToggleGameCommand.ExecuteAsync(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(model.IsHollowKnight);
+            Assert.True(knightViewport.IsVisible);
+            Assert.False(hornetViewport.IsVisible);
+            Assert.Equal(TimeSpan.FromMilliseconds(150), timer.Interval);
+        }
+        finally
+        {
+            MainWindow.ClientAreaAnimationsOverride = previousOverride;
+        }
     }
 
     private static void AssertPortrait(MainWindow window, bool silksong)

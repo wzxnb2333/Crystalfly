@@ -26,10 +26,12 @@ function Assert-Rejected {
 
 $installScript = Join-Path $PSScriptRoot 'build-and-install.ps1'
 $source = Get-Content -LiteralPath $installScript -Raw
-$root = Split-Path -Parent $PSScriptRoot
 
-if ($source -notmatch "\$InstallDirectory = 'D:\\Program Files\\Crystalfly'") {
-    throw 'Build-and-install must target D:\Program Files\Crystalfly.'
+if ($source -match 'D:\\Program Files\\Crystalfly') {
+    throw 'Build-and-install must not hardcode a machine-specific install path.'
+}
+if ($source -notmatch '\[string\]\$InstallDirectory' -or $source -notmatch 'Resolve-InstallDirectory') {
+    throw 'Build-and-install must resolve InstallDirectory dynamically with an explicit override parameter.'
 }
 foreach ($requiredArgument in '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-') {
     if ($source -notmatch [regex]::Escape($requiredArgument)) {
@@ -42,10 +44,10 @@ if ($source -notmatch 'Assert-CrystalflyIsStopped' -or $source -notmatch 'Assert
 if ($source -notmatch '& pwsh @buildArguments') {
     throw 'Build-and-install must invoke the release build in a child PowerShell process.'
 }
-
 if ($source -notmatch '\[switch\]\$UnsignedLocal' -or $source -notmatch "buildArguments \+= '-UnsignedLocal'") {
     throw 'Build-and-install must forward the explicit unsigned-local switch.'
 }
+
 . $installScript
 
 if ($RunTests) {
@@ -96,12 +98,33 @@ try {
         throw 'Release installer path is incorrect.'
     }
 
-    $arguments = Get-InstallerArguments -TargetDirectory 'D:\Program Files\Crystalfly'
-    if (($arguments -join ' ') -notmatch '/DIR="D:\\Program Files\\Crystalfly"') {
+    $requestedPath = Join-Path $testRoot 'CustomInstall'
+    $envPath = Join-Path $testRoot 'EnvInstall'
+    $registeredPath = Join-Path $testRoot 'RegisteredInstall\'
+    $defaultProgramFiles = Join-Path $testRoot 'ProgramFiles'
+
+    if ((Resolve-InstallDirectory -RequestedDirectory $requestedPath -EnvironmentDirectory $envPath -RegisteredDirectory $registeredPath -DefaultProgramFiles $defaultProgramFiles) -ne $requestedPath) {
+        throw 'Explicit -InstallDirectory must take highest precedence.'
+    }
+    if ((Resolve-InstallDirectory -EnvironmentDirectory $envPath -RegisteredDirectory $registeredPath -DefaultProgramFiles $defaultProgramFiles) -ne $envPath) {
+        throw 'CRYSTALFLY_INSTALL_DIR must take precedence over registry and default paths.'
+    }
+    if ((Resolve-InstallDirectory -EnvironmentDirectory '' -RegisteredDirectory $registeredPath -DefaultProgramFiles $defaultProgramFiles) -ne (Join-Path $testRoot 'RegisteredInstall')) {
+        throw 'Registered install location must be normalized and preferred over default Program Files.'
+    }
+    if ((Resolve-InstallDirectory -EnvironmentDirectory '' -SkipRegistryLookup -DefaultProgramFiles $defaultProgramFiles) -ne (Join-Path $defaultProgramFiles 'Crystalfly')) {
+        throw 'Fallback install directory must default to Program Files\Crystalfly.'
+    }
+
+    $arguments = Get-InstallerArguments -TargetDirectory $requestedPath
+    if (($arguments -join ' ') -notmatch [regex]::Escape(('/DIR="{0}"' -f $requestedPath))) {
         throw 'Installer directory argument is incorrect.'
     }
-    Assert-Rejected -ExpectedMessage 'installation directory must be' -Action {
-        Get-InstallerArguments -TargetDirectory 'D:\Elsewhere' | Out-Null
+    Assert-Rejected -ExpectedMessage 'must be an absolute path' -Action {
+        Get-InstallerArguments -TargetDirectory 'relative\Crystalfly' | Out-Null
+    }
+    Assert-Rejected -ExpectedMessage 'must not be a drive root' -Action {
+        Get-InstallerArguments -TargetDirectory 'C:\' | Out-Null
     }
 
     Set-Content -LiteralPath (Join-Path $testRoot 'Directory.Build.props') -Encoding utf8 -Value '<Project />'

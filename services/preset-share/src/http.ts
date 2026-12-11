@@ -1,6 +1,9 @@
 import { MAX_BODY_BYTES } from "./core.js";
 
 const crystalflyOrigin = "crystalfly://";
+const utf8Decoder = new TextDecoder();
+const digitsOnlyPattern = /^\d+$/;
+const shareCodeSegmentPattern = /^[A-Za-z0-9_-]{12}$/;
 
 export class RequestBodyError extends Error {
     constructor(message: string, readonly status: number) {
@@ -28,7 +31,7 @@ export async function readJsonBody(request: Request): Promise<unknown> {
     }
 
     const declaredLength = request.headers.get("content-length");
-    if (declaredLength !== null && (!/^\d+$/.test(declaredLength) || Number(declaredLength) > MAX_BODY_BYTES)) {
+    if (declaredLength !== null && (!digitsOnlyPattern.test(declaredLength) || Number(declaredLength) > MAX_BODY_BYTES)) {
         throw new RequestBodyError("请求体不能超过 128 KiB。", 413);
     }
 
@@ -51,7 +54,12 @@ export async function readJsonBody(request: Request): Promise<unknown> {
             reader.releaseLock();
         }
     }
-    const text = new TextDecoder().decode(Buffer.concat(chunks, receivedBytes));
+    const payload = chunks.length === 0
+        ? new Uint8Array(0)
+        : chunks.length === 1
+            ? chunks[0]
+            : Buffer.concat(chunks, receivedBytes);
+    const text = utf8Decoder.decode(payload);
     try {
         return JSON.parse(text) as unknown;
     } catch {
@@ -79,7 +87,7 @@ export function clientIp(request: Request): string {
 
 export function pathCode(request: Request): string | null {
     const segment = new URL(request.url).pathname.split("/").at(-1);
-    if (!segment || !/^[A-Za-z0-9_-]{12}$/.test(segment)) {
+    if (!segment || !shareCodeSegmentPattern.test(segment)) {
         return null;
     }
     return segment;

@@ -42,7 +42,8 @@ public partial class MainWindow
                 viewModel.Loc["ApplyPreset"],
                 viewModel.Loc["Cancel"],
                 canConfirm: !plan.IsBlocked,
-                isDangerous: false);
+                isDangerous: false,
+                loc: viewModel.Loc);
             var confirmed = await OverlayDialog.ShowCustomAsync<
                 DependencyPlanDialogView,
                 DependencyPlanDialogViewModel,

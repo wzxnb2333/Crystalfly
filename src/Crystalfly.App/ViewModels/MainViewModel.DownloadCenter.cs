@@ -29,6 +29,7 @@ public partial class MainViewModel
             instanceOperationCoordinator,
             isGameProcessRunning,
             networkPolicy: networkPolicy);
+        catalogPackageQueueExecutor = packageExecutor;
         var executor = new SteamDownloadQueueExecutor(
             packageExecutor,
             async (request, report, cancellationToken) =>
@@ -72,6 +73,7 @@ public partial class MainViewModel
             resolveGameBuildId: (gameId, manifestId) => catalog.Builds.FirstOrDefault(build =>
                 build.GameId == gameId && build.ManifestId == manifestId.ToString(CultureInfo.InvariantCulture))?.Id,
             resolveGameRepairHashes: (gameId, buildId) => GetGameRepairHashes(gameId, buildId));
+        steamDownloadQueueExecutor = executor;
         return new DownloadQueueService(
             Path.Combine(paths.ApplicationDataRoot, "download-queue.json"),
             new ThunderstoreQueueExecutor(executor, GetThunderstorePackageStore(), instanceOperationCoordinator, networkPolicy),

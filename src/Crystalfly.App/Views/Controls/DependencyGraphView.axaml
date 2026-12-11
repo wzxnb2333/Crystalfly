@@ -49,7 +49,6 @@
                                 Classes.unknown="{Binding IsUnknown}"
                                 Width="228"
                                 Height="82"
-                                Padding="0"
                                 HorizontalContentAlignment="Left"
                                 Command="{Binding #GraphRoot.DataContext.SelectNodeCommand}"
                                 CommandParameter="{Binding}"
@@ -106,10 +105,11 @@
 
         <StackPanel HorizontalAlignment="Center"
                     VerticalAlignment="Center"
+                    Margin="16"
                     Spacing="8"
                     IsVisible="{Binding HasNodes, Converter={x:Static BoolConverters.Not}}">
-            <LucideIcon Kind="Network" Size="24" Foreground="{DynamicResource CfMutedTextBrush}" />
-            <TextBlock Classes="cfp-meta" Text="{Binding #GraphRoot.Localization[DependencyNoRelationships]}" />
+            <LucideIcon Kind="Network" Size="24" HorizontalAlignment="Center" Foreground="{DynamicResource CfMutedTextBrush}" />
+            <TextBlock Classes="cfp-meta" TextAlignment="Center" TextWrapping="Wrap" Text="{Binding #GraphRoot.Localization[DependencyNoRelationships]}" />
         </StackPanel>
     </Grid>
 </UserControl>

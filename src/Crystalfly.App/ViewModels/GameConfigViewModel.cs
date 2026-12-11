@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Models;
 
 namespace Crystalfly.App.ViewModels;
 
@@ -55,13 +56,15 @@ public sealed partial class GameConfigViewModel : ViewModelBase
 
     public event Action<Exception?>? OperationErrorChanged;
 
-    public ObservableCollection<ConfigEntryViewModel> Entries { get; } = [];
+    public ObservableCollection<ConfigEntryViewModel> Entries { get; } = new BatchObservableCollection<ConfigEntryViewModel>();
 
     public bool CanSave => IsDirty;
 
-    public GameConfigViewModel(string configPath)
+    public GameConfigViewModel(string configPath, GameId gameId = GameId.HollowKnight, string? displaySettingsPath = null)
     {
         this.configPath = configPath;
+        this.gameId = gameId;
+        DisplaySettingsPath = displaySettingsPath ?? Path.ChangeExtension(configPath, ".display.json");
     }
 
     public double ReducedCameraShake
@@ -94,9 +97,16 @@ public sealed partial class GameConfigViewModel : ViewModelBase
     public async Task LoadAsync(CancellationToken cancellationToken = default)
     {
         document = await AppConfigService.LoadAsync(configPath, cancellationToken);
+        var display = await GameDisplaySettingsStore.LoadAsync(DisplaySettingsPath, gameId, cancellationToken);
         suppressDirty = true;
         try
         {
+            UseDisplaySettings = display.Enabled;
+            DisplayWidth = display.Width;
+            DisplayHeight = display.Height;
+            WindowModeIndex = (int)display.WindowMode;
+            FrameRateModeIndex = (int)display.FrameRateMode;
+            FrameRateLimit = display.FrameRateLimit;
             OnPropertyChanged(nameof(ReducedCameraShake));
             OnPropertyChanged(nameof(ReducedControllerRumble));
             RebuildEntries();
@@ -112,8 +122,11 @@ public sealed partial class GameConfigViewModel : ViewModelBase
     [RelayCommand]
     private Task SaveAsync(CancellationToken cancellationToken) => RunCommandAsync(async () =>
     {
+        var display = CreateDisplaySettings();
+        display.Validate(gameId);
         RebuildDocumentFromEntries();
         await AppConfigService.SaveAsync(configPath, document, cancellationToken);
+        await GameDisplaySettingsStore.SaveAsync(DisplaySettingsPath, display, gameId, cancellationToken);
         IsDirty = false;
         Saved?.Invoke();
     }, cancellationToken);
@@ -178,7 +191,7 @@ public sealed partial class GameConfigViewModel : ViewModelBase
             entry.PropertyChanged -= OnEntryPropertyChanged;
         }
 
-        Entries.Clear();
+        var next = new List<ConfigEntryViewModel>();
         foreach (var section in document.Sections)
         {
             foreach (var keyValue in section.KeyValues)
@@ -188,9 +201,10 @@ public sealed partial class GameConfigViewModel : ViewModelBase
                     keyValue.Key ?? string.Empty,
                     keyValue.Value);
                 entry.PropertyChanged += OnEntryPropertyChanged;
-                Entries.Add(entry);
+                next.Add(entry);
             }
         }
+        Entries.ReplaceAll(next);
     }
 
     private void OnEntryPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

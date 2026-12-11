@@ -3,6 +3,7 @@ using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace Crystalfly.App.Services;
 
@@ -53,6 +54,25 @@ internal sealed class LocalNavigationIndicators
             button.Classes.CollectionChanged += registration.ClassesChanged;
         }
 
+        if (indicator.Parent is Visual visualHost && TopLevel.GetTopLevel(visualHost) is not null)
+        {
+            AttachAncestorObservers(indicator, registration);
+        }
+        registration.Attached = (_, _) =>
+        {
+            AttachAncestorObservers(indicator, registration);
+            Schedule(indicator, animate: false);
+        };
+        registration.Detached = (_, _) =>
+        {
+            DetachAncestorObservers(registration);
+            registration.PendingUpdate = false;
+            registration.PendingAnimate = false;
+            HideIndicator(indicator);
+        };
+        host.AttachedToVisualTree += registration.Attached;
+        host.DetachedFromVisualTree += registration.Detached;
+
         navigation.SizeChanged += registration.SizeChanged;
         registrations.Add(indicator, registration);
         Update(indicator, animate: false);
@@ -76,18 +96,43 @@ internal sealed class LocalNavigationIndicators
             }
 
             registration.Navigation.SizeChanged -= registration.SizeChanged;
-            indicator.Transitions = null;
-            if (indicator.RenderTransform is TranslateTransform transform)
-            {
-                transform.Transitions = null;
-            }
+            registration.Host.AttachedToVisualTree -= registration.Attached;
+            registration.Host.DetachedFromVisualTree -= registration.Detached;
+            DetachAncestorObservers(registration);
+            HideIndicator(indicator);
         }
 
         registrations.Clear();
     }
 
-    private void Schedule(Border indicator, bool animate) =>
-        Dispatcher.UIThread.Post(() => Update(indicator, animate), DispatcherPriority.Render);
+    private void Schedule(Border indicator, bool animate)
+    {
+        if (!registrations.TryGetValue(indicator, out var registration))
+        {
+            return;
+        }
+
+        if (registration.PendingUpdate)
+        {
+            registration.PendingAnimate &= animate;
+            return;
+        }
+
+        registration.PendingUpdate = true;
+        registration.PendingAnimate = animate;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!registrations.TryGetValue(indicator, out var current))
+            {
+                return;
+            }
+
+            var shouldAnimate = current.PendingAnimate;
+            current.PendingUpdate = false;
+            current.PendingAnimate = false;
+            Update(indicator, shouldAnimate);
+        }, DispatcherPriority.Render);
+    }
 
     internal void Update(Border indicator, bool animate)
     {
@@ -97,11 +142,17 @@ internal sealed class LocalNavigationIndicators
             return;
         }
 
+        if (!registration.Host.IsEffectivelyVisible)
+        {
+            HideIndicator(indicator);
+            return;
+        }
+
         var selected = registration.Buttons.FirstOrDefault(button => button.IsVisible && button.Classes.Contains("active"));
         if (selected is null || selected.Bounds.Height <= 0
             || selected.TranslatePoint(default, registration.Host) is not { } origin)
         {
-            indicator.IsVisible = false;
+            HideIndicator(indicator);
             return;
         }
 
@@ -118,12 +169,69 @@ internal sealed class LocalNavigationIndicators
         indicator.IsVisible = true;
     }
 
+    private static void AttachAncestorObservers(Border indicator, Registration registration)
+    {
+        DetachAncestorObservers(registration);
+        var ancestors = new List<Visual> { registration.Host };
+        for (Visual? current = registration.Host.GetVisualParent(); current is not null; current = current.GetVisualParent())
+        {
+            ancestors.Add(current);
+        }
+
+        EventHandler<AvaloniaPropertyChangedEventArgs> handler = (_, args) =>
+        {
+            if (args.Property == Visual.IsVisibleProperty && !registration.Host.IsEffectivelyVisible)
+            {
+                HideIndicator(indicator);
+            }
+        };
+
+        registration.Ancestors = ancestors.ToArray();
+        registration.VisibilityChanged = handler;
+        foreach (var ancestor in registration.Ancestors)
+        {
+            ancestor.PropertyChanged += handler;
+        }
+    }
+
+    private static void DetachAncestorObservers(Registration registration)
+    {
+        if (registration.VisibilityChanged is not { } handler)
+        {
+            return;
+        }
+
+        foreach (var ancestor in registration.Ancestors)
+        {
+            ancestor.PropertyChanged -= handler;
+        }
+
+        registration.Ancestors = [];
+        registration.VisibilityChanged = null;
+    }
+
+    private static void HideIndicator(Border indicator)
+    {
+        indicator.Transitions = null;
+        if (indicator.RenderTransform is TranslateTransform transform)
+        {
+            transform.Transitions = null;
+        }
+        indicator.IsVisible = false;
+    }
+
     private sealed class Registration(Panel host, StackPanel navigation, Button[] buttons)
     {
         public Panel Host { get; } = host;
         public StackPanel Navigation { get; } = navigation;
         public Button[] Buttons { get; } = buttons;
+        public Visual[] Ancestors { get; set; } = [];
+        public EventHandler<AvaloniaPropertyChangedEventArgs>? VisibilityChanged { get; set; }
+        public EventHandler<VisualTreeAttachmentEventArgs> Attached { get; set; } = null!;
+        public EventHandler<VisualTreeAttachmentEventArgs> Detached { get; set; } = null!;
         public System.Collections.Specialized.NotifyCollectionChangedEventHandler ClassesChanged { get; set; } = null!;
         public EventHandler<SizeChangedEventArgs> SizeChanged { get; set; } = null!;
+        public bool PendingUpdate { get; set; }
+        public bool PendingAnimate { get; set; }
     }
 }

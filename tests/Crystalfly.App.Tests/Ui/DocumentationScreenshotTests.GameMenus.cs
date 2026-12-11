@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using Avalonia;
@@ -8,14 +7,12 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
 using Crystalfly.App.Views.Controls;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
-using Ursa.Controls;
 
 namespace Crystalfly.App.Tests.Ui;
 
@@ -99,103 +96,84 @@ public sealed partial class DocumentationScreenshotTests
     }
 
     [AvaloniaTheory]
-    [Trait("Category", "VisualScan")]
-    [InlineData(UiTheme.HollowKnight, GameId.HollowKnight, "CRYSTALFLY_HK_GAME")]
-    [InlineData(UiTheme.Silksong, GameId.Silksong, "CRYSTALFLY_SILKSONG_GAME")]
-    public async Task Local_game_menu_uses_the_installed_scene_across_pages_and_honors_motion(
-        UiTheme theme, GameId game, string sourceVariable)
+    [InlineData(UiTheme.HollowKnight, GameId.HollowKnight, 29, 39, true)]
+    [InlineData(UiTheme.Silksong, GameId.Silksong, 33, 49, false)]
+    public async Task Bundled_game_menu_displays_its_scene_until_a_custom_background_is_selected(
+        UiTheme theme, GameId game, int particleWidth, int particleHeight, bool expectsMist)
     {
-        if (Environment.GetEnvironmentVariable(sourceVariable) is not { Length: > 0 } installation) return;
-        using var messages = new StringWriter();
-        using var trace = new TextWriterTraceListener(messages);
-        Trace.Listeners.Add(trace);
-        try
+        await using var fixture = CreateFixtureWithSystemAnimations();
+        await fixture.PrepareAsync(ScreenshotState.Launch);
+        var window = fixture.Window;
+        var model = fixture.ViewModel;
+        window.Width = 1280;
+        window.Height = 720;
+        window.Show();
+        var settingsField = typeof(MainViewModel).GetField("settings", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var settings = (CrystalflySettings)settingsField.GetValue(model)!;
+        settingsField.SetValue(model, settings with { GameDirectoryDiscoveryCompleted = true, OfflineMode = true, GameDirectories = [] });
+        window.DataContext = model;
+        model.Settings.SelectedTheme = model.Settings.ThemeOptions.Single(option => option.Value == theme);
+        await model.WaitForBackgroundAppearanceRefreshAsync();
+        UiInteraction.Layout(window);
+
+        var scene = model.Settings.ActiveGameMenu;
+        Assert.NotNull(scene);
+        Assert.Equal(game, scene.Game);
+        Assert.Equal(new PixelSize(1920, 1080), scene.Background.PixelSize);
+        Assert.Equal(new PixelSize(1920, 1080), Assert.IsType<Bitmap>(scene.Foreground).PixelSize);
+        Assert.Equal(new PixelSize(1920, 1080), Assert.IsType<Bitmap>(scene.Light).PixelSize);
+        Assert.Equal(new PixelSize(particleWidth, particleHeight), Assert.IsType<Bitmap>(scene.Particle).PixelSize);
+        if (expectsMist)
         {
-            await using var fixture = CreateFixtureWithSystemAnimations();
-            await fixture.PrepareAsync(ScreenshotState.Launch);
-            var model = fixture.ViewModel;
-            fixture.Window.Width = 1280;
-            fixture.Window.Height = 720;
-            fixture.Window.Show();
-            var settingsField = typeof(MainViewModel).GetField("settings", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var settings = (CrystalflySettings)settingsField.GetValue(model)!;
-            settingsField.SetValue(model, settings with { GameDirectoryDiscoveryCompleted = true, OfflineMode = true });
-            fixture.Window.DataContext = model;
-            model.Settings.SelectedTheme = model.Settings.ThemeOptions.Single(option => option.Value == theme);
-            await model.WaitForBackgroundAppearanceRefreshAsync();
-            Assert.True(model.Settings.IsGameMenuUnavailable);
-
-            // Register the read-only source after selection. The sample workspace used for
-            // launching, editing instances and saving preferences stays inside the fixture.
-            var selected = (CrystalflySettings)settingsField.GetValue(model)!;
-            typeof(MainViewModel).GetMethod("SetInstanceSettings", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(model, [selected with { GameDirectories = [new() { GameId = game, Path = installation, DisplayName = game.ToString() }] }]);
-            await model.WaitForBackgroundAppearanceRefreshAsync();
-            var scene = model.Settings.ActiveGameMenu;
-            Assert.True(scene is not null, string.Join(Environment.NewLine,
-                messages.ToString().Split('\n').Where(line => line.Contains("Menu artwork:", StringComparison.Ordinal))));
-            Assert.Equal(game, scene.Game);
-            Assert.False(model.Settings.IsGameMenuUnavailable);
-            Assert.True(File.Exists(scene.CachePath));
-
-            Dispatcher.UIThread.RunJobs();
-            fixture.Window.UpdateLayout();
-            var backdrop = fixture.Window.FindControl<GameMenuBackdrop>("MenuBackdrop")!;
-            Assert.True(backdrop.IsPlaybackRunning);
-            var first = BackdropDigest(backdrop);
-            await Task.Delay(210);
-            Assert.NotEqual(first, BackdropDigest(backdrop));
-            if (Environment.GetEnvironmentVariable("CRYSTALFLY_UI_SCAN_DIR") is { Length: > 0 } output)
-            {
-                Directory.CreateDirectory(output);
-                AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
-                using var frame = fixture.Window.GetLastRenderedFrame();
-                Assert.NotNull(frame);
-                frame.Save(Path.Combine(output, $"{game}.png"), new PngBitmapEncoderOptions());
-            }
-
-            fixture.Window.Width = 880;
-            fixture.Window.Height = 580;
-            model.CurrentPage = "Downloads";
-            fixture.Window.UpdateLayout();
-            Assert.Same(scene, backdrop.Scene);
-            Assert.True(backdrop.IsPlaybackRunning);
-            model.CurrentPage = "Settings";
-            model.Settings.SelectedMotionPreference = model.Settings.MotionOptions.Single(item => item.Value == UiMotionPreference.Reduced);
-            Assert.False(backdrop.IsPlaybackRunning);
-            Dispatcher.UIThread.RunJobs();
-            fixture.Window.UpdateLayout();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
-            first = BackdropDigest(backdrop);
-            await Task.Delay(120);
-            Assert.Equal(first, BackdropDigest(backdrop));
-            await fixture.OpenAccentColorDialogAsync();
-            fixture.Window.UpdateLayout();
-            var dialog = Assert.Single(fixture.Window.GetVisualDescendants().OfType<CustomDialogControl>());
-            Assert.InRange(dialog.Bounds.Width, 1, fixture.Window.Bounds.Width);
-            Assert.InRange(dialog.Bounds.Height, 1, fixture.Window.Bounds.Height);
-            dialog.Close();
-            model.Settings.SelectedMotionPreference = model.Settings.MotionOptions.Single(item => item.Value == UiMotionPreference.FollowSystem);
-            fixture.Window.WindowState = WindowState.Minimized;
-            Assert.False(backdrop.IsPlaybackRunning);
-            fixture.Window.WindowState = WindowState.Normal;
-            Assert.True(backdrop.IsPlaybackRunning);
-
-            var custom = Path.Combine(Path.GetDirectoryName(scene.CachePath)!, "override.png");
-            scene.Background.Save(custom, new PngBitmapEncoderOptions());
-            await model.SetBackgroundImageAsync(custom);
-            Assert.NotNull(model.Settings.ActiveBackgroundImage);
-            Assert.False(backdrop.IsPlaybackRunning);
-            Assert.Null(backdrop.Scene);
-            await model.RemoveBackgroundImageAsync();
-            await model.WaitForBackgroundAppearanceRefreshAsync();
-            Assert.Equal(game, backdrop.Scene?.Game);
-            Assert.True(backdrop.IsPlaybackRunning);
+            Assert.Equal(new PixelSize(102, 102), Assert.IsType<Bitmap>(scene.Mist).PixelSize);
         }
-        finally
+        else
         {
-            Trace.Listeners.Remove(trace);
+            Assert.Null(scene.Mist);
         }
+        Assert.False(model.Settings.IsGameMenuUnavailable);
+        Assert.Contains("background-active", window.Classes);
+
+        var backdrop = window.FindControl<GameMenuBackdrop>("MenuBackdrop")!;
+        Assert.Same(scene, backdrop.Scene);
+        Assert.True(backdrop.IsPlaybackRunning);
+        var moving = BackdropDigest(backdrop);
+        await Task.Delay(160);
+        Assert.NotEqual(moving, BackdropDigest(backdrop));
+
+        model.CurrentPage = "Downloads";
+        window.UpdateLayout();
+        Assert.Same(scene, backdrop.Scene);
+        Assert.True(backdrop.IsPlaybackRunning);
+
+        model.CurrentPage = "Settings";
+        model.Settings.SelectedMotionPreference = model.Settings.MotionOptions.Single(option => option.Value == UiMotionPreference.Reduced);
+        Assert.False(backdrop.IsPlaybackRunning);
+        var still = BackdropDigest(backdrop);
+        await Task.Delay(120);
+        Assert.Equal(still, BackdropDigest(backdrop));
+        model.Settings.SelectedMotionPreference = model.Settings.MotionOptions.Single(option => option.Value == UiMotionPreference.Off);
+        Assert.Equal(still, BackdropDigest(backdrop));
+        model.Settings.SelectedMotionPreference = model.Settings.MotionOptions.Single(option => option.Value == UiMotionPreference.FollowSystem);
+        Assert.True(backdrop.IsPlaybackRunning);
+        window.WindowState = WindowState.Minimized;
+        Assert.False(backdrop.IsPlaybackRunning);
+        window.WindowState = WindowState.Normal;
+        Assert.True(backdrop.IsPlaybackRunning);
+
+        await fixture.PrepareAsync(ScreenshotState.SettingsBackground);
+        Assert.NotNull(window.FindControl<Image>("ClientBackgroundImage")!.Source);
+        Assert.Null(backdrop.Scene);
+        Assert.False(backdrop.IsPlaybackRunning);
+        await model.RemoveBackgroundImageAsync();
+        await model.WaitForBackgroundAppearanceRefreshAsync();
+        Assert.Equal(game, backdrop.Scene?.Game);
+        Assert.True(backdrop.IsPlaybackRunning);
+
+        model.Settings.SelectedTheme = model.Settings.ThemeOptions.Single(option => option.Value == UiTheme.Dark);
+        Assert.Null(backdrop.Scene);
+        Assert.False(backdrop.IsPlaybackRunning);
+        Assert.DoesNotContain("background-active", window.Classes);
     }
 
     private static ScreenshotFixture CreateFixtureWithSystemAnimations()

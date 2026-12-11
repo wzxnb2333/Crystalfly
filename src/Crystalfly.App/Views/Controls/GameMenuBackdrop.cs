@@ -59,7 +59,12 @@ public sealed partial class GameMenuBackdrop : Control
 
     private void WindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.Property == Window.WindowStateProperty || e.Property == IsVisibleProperty) UpdatePlayback();
+        if (e.Property == Window.WindowStateProperty
+            || e.Property == IsVisibleProperty
+            || e.Property == WindowBase.IsActiveProperty)
+        {
+            UpdatePlayback();
+        }
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -76,8 +81,9 @@ public sealed partial class GameMenuBackdrop : Control
 
     private void UpdatePlayback()
     {
-        if ((AmethystSunlight is not null || Scene is not null) && MotionEnabled && IsEffectivelyVisible
-            && window is { IsVisible: true, WindowState: not WindowState.Minimized })
+        var activeForPlayback = window is { IsVisible: true, WindowState: not WindowState.Minimized }
+            && (window.IsActive || window.TryGetPlatformHandle()?.HandleDescriptor != "HWND");
+        if ((AmethystSunlight is not null || Scene is not null) && MotionEnabled && IsEffectivelyVisible && activeForPlayback)
         {
             elapsed.Start();
             timer.Start();

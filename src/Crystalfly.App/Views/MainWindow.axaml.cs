@@ -79,6 +79,8 @@ public partial class MainWindow : Window
             UpdateLaunchLayout(args.NewSize.Width);
             SpeedrunWorkspace.Margin = args.NewSize.Height < 700 ? new Thickness(0, 0, 0, 64) : default;
         };
+        InstalledModGraphHost.SizeChanged += (_, args) =>
+            UpdateGraphInspectorBounds(InstalledModGraphInspector, InstalledModGraphInspectorScroll, args.NewSize.Height);
         CommunityRail.PropertyChanged += (_, args) =>
         {
             if (args.Property == IsVisibleProperty) UpdateLaunchLayout(WorkspaceLayout.Bounds.Width);
@@ -106,8 +108,9 @@ public partial class MainWindow : Window
             () => DataContext is MainViewModel { EffectiveMotionPreference: UiMotionPreference.FollowSystem },
             () => DataContext is MainViewModel { EffectiveMotionPreference: UiMotionPreference.Reduced },
             ClientAreaAnimationsOverride);
+        motionCoordinator.ObserveSpeedrunTabIndicator(SpeedrunTabIndicator);
         TopNavigationButtons.SizeChanged += (_, _) => Dispatcher.UIThread.Post(
-            () => motionCoordinator.UpdateTopNavigationIndicator(animate: true), DispatcherPriority.Render);
+            () => motionCoordinator.UpdateTopNavigationIndicator(animate: false), DispatcherPriority.Render);
         DataContextChanged += OnDataContextChanged;
         OnDataContextChanged(this, EventArgs.Empty);
         Opened += OnOpened;
@@ -160,7 +163,7 @@ public partial class MainWindow : Window
                 await viewModel.InitializeAsync();
                 initialized = true;
                 Dispatcher.UIThread.Post(
-                    () => motionCoordinator.AnimateSpeedrunTabIndicator(SpeedrunTabIndicator),
+                    () => motionCoordinator.AnimateSpeedrunTabIndicator(SpeedrunTabIndicator, animate: false),
                     DispatcherPriority.Render);
             }
             catch (Exception exception)
@@ -486,17 +489,20 @@ public partial class MainWindow : Window
         else if (eventArgs.PropertyName == nameof(MainViewModel.CurrentPage))
         {
             motionCoordinator.UpdateGameAvatar(animate: false);
-            Dispatcher.UIThread.Post(() => motionCoordinator.UpdateTopNavigationIndicator(animate: true), DispatcherPriority.Render);
+            Dispatcher.UIThread.Post(() =>
+            {
+                motionCoordinator.UpdateTopNavigationIndicator(animate: true);
+                motionCoordinator.AnimateSpeedrunTabIndicator(SpeedrunTabIndicator, animate: false);
+            }, DispatcherPriority.Render);
         }
         if (eventArgs.PropertyName == nameof(MainViewModel.EffectiveMotionPreference))
         {
             motionCoordinator.UpdateMotionPreference(replayVisiblePages: true);
-            motionCoordinator.AnimateSpeedrunTabIndicator(SpeedrunTabIndicator);
         }
         else if (eventArgs.PropertyName == nameof(MainViewModel.CurrentSpeedrunTab))
         {
             Dispatcher.UIThread.Post(
-                () => motionCoordinator.AnimateSpeedrunTabIndicator(SpeedrunTabIndicator),
+                () => motionCoordinator.AnimateSpeedrunTabIndicator(SpeedrunTabIndicator, animate: true),
                 DispatcherPriority.Render);
         }
         if (eventArgs.PropertyName == nameof(MainViewModel.ErrorMessage)
@@ -513,71 +519,45 @@ public partial class MainWindow : Window
             if (!toastManagerClosing && ReferenceEquals(owner, toastViewModel))
             {
                 toastManager.Show(message, type);
-                Dispatcher.UIThread.Post(RegisterToastMotionTargets, DispatcherPriority.Render);
             }
         });
 
     private void OnOverlayHostChildrenChanged(object? sender, NotifyCollectionChangedEventArgs eventArgs)
     {
+        if (eventArgs.OldItems is not null)
+        {
+            foreach (var dialog in eventArgs.OldItems.OfType<CustomDialogControl>())
+            {
+                motionCoordinator.AnimateDialogExit(dialog);
+            }
+        }
         if (eventArgs.NewItems is null)
         {
             return;
         }
-        foreach (var dialog in eventArgs.NewItems.OfType<Control>())
+        foreach (var dialog in eventArgs.NewItems.OfType<CustomDialogControl>())
         {
-            dialog.Classes.Add("cfp-dialog-motion");
+            motionCoordinator.TrackDialog(dialog);
+            dialog.Classes.Set("cfp-dialog-motion", true);
             motionCoordinator.RegisterMotionTarget(dialog, animate: true);
         }
     }
 
-    private void RegisterToastMotionTargets()
+    internal static void UpdateGraphInspectorBounds(Border inspector, ScrollViewer scrollViewer, double hostHeight)
     {
-        foreach (var card in toastManager.GetVisualDescendants().OfType<ToastCard>())
-        {
-            card.Classes.Add("cfp-toast-motion");
-            motionCoordinator.RegisterMotionTarget(card, animate: true);
-        }
-    }
-
-    private async Task UninstallToastManagerAsync()
-    {
-        if (toastManagerUninstalled)
+        if (hostHeight <= 0 || double.IsNaN(hostHeight))
         {
             return;
         }
+        var maxHeight = Math.Clamp(Math.Floor(hostHeight - 84), 120, 280);
+        inspector.MaxHeight = maxHeight;
+        scrollViewer.MaxHeight = Math.Max(60, maxHeight - 92);
+    }
 
-        DetachToastSubscriptions();
-        toastManagerClosing = true;
-        var cards = toastManager.GetVisualDescendants().OfType<ToastCard>()
-            .Where(card => !card.IsClosed)
-            .ToArray();
-        var completions = new List<Task>(cards.Length);
-        foreach (var card in cards)
-        {
-            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            EventHandler<MessageClosedEventArgs>? handler = null;
-            handler = (_, _) =>
-            {
-                card.MessageClosed -= handler;
-                completion.TrySetResult();
-            };
-            card.MessageClosed += handler;
-            completions.Add(completion.Task);
-        }
-
-        toastManager.CloseAll();
-        var allClosed = Task.WhenAll(completions);
-        if (await Task.WhenAny(allClosed, Task.Delay(TimeSpan.FromSeconds(2))) != allClosed)
-        {
-            foreach (var card in cards.Where(card => !card.IsClosed))
-            {
-                card.IsClosed = true;
-            }
-            await allClosed;
-            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
-        }
-        toastManager.Uninstall();
-        toastManagerUninstalled = true;
+    private Task UninstallToastManagerAsync()
+    {
+        UninstallToastManagerSynchronously();
+        return Task.CompletedTask;
     }
 
     // closeAfterDispose 直连的 Close 会跳过 DisposeBeforeCloseAsync，ToastCard 仍挂在

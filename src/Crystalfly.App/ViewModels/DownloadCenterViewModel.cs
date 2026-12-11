@@ -3,6 +3,7 @@ using System.Globalization;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using Crystalfly.App.Downloads;
+using Crystalfly.App.Services;
 
 namespace Crystalfly.App.ViewModels;
 
@@ -27,6 +28,7 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
     private int downloadQueueProjectionScheduled;
     private int queueRefreshRequested;
     private int queueRefreshScheduled;
+    private readonly AsyncWakeSignal busyChangedSignal = new();
     private LocalizationViewModel loc;
 
     public DownloadCenterViewModel(DownloadCenterDependencies dependencies)
@@ -67,17 +69,24 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
         ? $"{group.Name} · {group.StageText}"
         : string.Empty;
 
-    public string TotalSpeedText => QueueDisplayText.Speed(ActiveQueueGroups.Sum(group => group.BytesPerSecond));
+    public string TotalSpeedText => QueueDisplayText.Speed(downloadQueue.GetSummary().TotalBytesPerSecond);
 
-    public string OverallEtaText => QueueDisplayText.Eta(
-        ActiveQueueGroups.Sum(group => group.BytesPerSecond),
-        ActiveQueueGroups.Sum(group => group.CompletedBytes),
-        ActiveQueueGroups.Sum(group => group.TotalBytes));
+    public string OverallEtaText
+    {
+        get
+        {
+            var summary = downloadQueue.GetSummary();
+            return QueueDisplayText.Eta(
+                summary.TotalBytesPerSecond,
+                summary.ActiveCompletedBytes,
+                summary.ActiveTotalBytes);
+        }
+    }
 
     public string ActiveCountText => string.Format(
         CultureInfo.CurrentCulture,
         loc["ActiveDownloads"],
-        ActiveQueueGroups.Count());
+        downloadQueue.GetSummary().ActiveCount);
 
     internal DownloadQueueService DownloadQueue => downloadQueue;
 
@@ -119,11 +128,6 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
         }
         return DownloadErrorCategory.Other;
     }
-
-    private IEnumerable<DownloadQueueGroup> ActiveQueueGroups => downloadQueue.Groups.Where(group =>
-        group.State is DownloadQueueGroupState.Pending
-            or DownloadQueueGroupState.Running
-            or DownloadQueueGroupState.WaitingForNetwork);
 
     internal void ApplyLanguage(LocalizationViewModel localization)
     {
@@ -407,6 +411,8 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
         return true;
     }
 
+    internal void NotifyBusyChanged() => busyChangedSignal.Signal();
+
     private void ScheduleRefreshAfterQueueMutation()
     {
         Interlocked.Exchange(ref queueRefreshRequested, 1);
@@ -424,9 +430,14 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
             do
             {
                 Interlocked.Exchange(ref queueRefreshRequested, 0);
-                while (isBusy() && !lifetimeCancellation.IsCancellationRequested)
+                while (!lifetimeCancellation.IsCancellationRequested)
                 {
-                    await Task.Delay(100, lifetimeCancellation);
+                    var wake = busyChangedSignal.CaptureWaitTask();
+                    if (!isBusy())
+                    {
+                        break;
+                    }
+                    await busyChangedSignal.WaitOrDelayAsync(wake, TimeSpan.FromMilliseconds(100), lifetimeCancellation);
                 }
                 if (!Directory.Exists(getVersionRoot()) || lifetimeCancellation.IsCancellationRequested)
                 {
@@ -469,23 +480,15 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
         OnPropertyChanged(nameof(ActiveCountText));
     }
 
-    public bool CanRetryAll => downloadQueue.Groups.Any(group =>
-        group.State == DownloadQueueGroupState.Failed);
+    public bool CanRetryAll => downloadQueue.GetSummary().CanRetryAll;
 
-    public bool CanPauseAll => downloadQueue.Groups.Any(group =>
-        group.State is DownloadQueueGroupState.Pending or DownloadQueueGroupState.Running
-        && group.Stage != "Waiting for Steam login"
-        && group.Items.Any(SteamDownloadQueueGroupFactory.IsSteamItem));
+    public bool CanPauseAll => downloadQueue.GetSummary().CanPauseAll;
 
-    public bool CanResumeAll => downloadQueue.Groups.Any(group =>
-        group.State == DownloadQueueGroupState.Pending
-        && group.Stage == "Waiting for Steam login");
+    public bool CanResumeAll => downloadQueue.GetSummary().CanResumeAll;
 
-    public bool CanCancelAll => downloadQueue.Groups.Any(group =>
-        group.State is not (DownloadQueueGroupState.Completed or DownloadQueueGroupState.Canceled));
+    public bool CanCancelAll => downloadQueue.GetSummary().CanCancelAll;
 
-    public bool CanClearCompleted => downloadQueue.Groups.Any(group =>
-        group.State == DownloadQueueGroupState.Completed);
+    public bool CanClearCompleted => downloadQueue.GetSummary().CanClearCompleted;
 
     [RelayCommand(CanExecute = nameof(CanRetryAll))]
     private async Task RetryAllAsync()

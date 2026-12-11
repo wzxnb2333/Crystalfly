@@ -40,44 +40,47 @@ public static class InstanceLogService
             .ToArray();
     }
 
-    public static async Task<string> ReadTailAsync(
+    public static Task<string> ReadTailAsync(
         string path,
         int maxBytes = DefaultMaxBytes,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
-        if (!File.Exists(path))
+        return Task.Run(async () =>
         {
-            return string.Empty;
-        }
+            if (!File.Exists(path))
+            {
+                return string.Empty;
+            }
 
-        await using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            bufferSize: 4096,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        long start = Math.Max(0, stream.Length - maxBytes);
-        bool discardPartialLine = false;
-        if (start > 0)
-        {
-            stream.Position = start - 1;
-            discardPartialLine = stream.ReadByte() != '\n';
-        }
-        stream.Position = start;
+            await using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            long start = Math.Max(0, stream.Length - maxBytes);
+            bool discardPartialLine = false;
+            if (start > 0)
+            {
+                stream.Position = start - 1;
+                discardPartialLine = stream.ReadByte() != '\n';
+            }
+            stream.Position = start;
 
-        using var reader = new StreamReader(
-            stream,
-            Encoding.UTF8,
-            detectEncodingFromByteOrderMarks: true,
-            bufferSize: 4096,
-            leaveOpen: false);
-        if (discardPartialLine)
-        {
-            _ = await reader.ReadLineAsync(cancellationToken);
-        }
-        return await reader.ReadToEndAsync(cancellationToken);
+            using var reader = new StreamReader(
+                stream,
+                Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true,
+                bufferSize: 4096,
+                leaveOpen: false);
+            if (discardPartialLine)
+            {
+                _ = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            }
+            return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
     }
 }

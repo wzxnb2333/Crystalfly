@@ -176,7 +176,7 @@ public sealed class MultiGameFeatureTests : IDisposable
 
     [Theory]
     [InlineData("playerData.geo", "念珠")]
-    [InlineData("playerData.silk", "当前丝线")]
+    [InlineData("playerData.silk", "当前灵丝")]
     [InlineData("playerData.ShellShards", "甲壳碎片")]
     [InlineData("playerData.gotCharm_1", "playerData.gotCharm_1")]
     [InlineData("modData.silk", "modData.silk")]

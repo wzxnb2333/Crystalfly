@@ -13,6 +13,8 @@ public partial class MainViewModel
     private ApplicationUpdateCheckStatus? lastApplicationUpdateStatus;
     private string? lastAvailableApplicationVersion;
     private string? currentApplicationReleaseNotesMarkdown;
+    private bool updatesReleaseNotesVisible;
+    private bool updatesReleaseNotesScheduled;
 
     public string ApplicationVersion =>
         typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
@@ -21,6 +23,54 @@ public partial class MainViewModel
 
     public string CurrentApplicationReleaseNotesMarkdown =>
         currentApplicationReleaseNotesMarkdown ??= EmbeddedApplicationReleaseNotes.Load(ApplicationVersion);
+
+    public string VisibleCurrentApplicationReleaseNotesMarkdown =>
+        updatesReleaseNotesVisible ? CurrentApplicationReleaseNotesMarkdown : string.Empty;
+
+    internal void EnsureUpdatesReleaseNotesVisible()
+    {
+        if (updatesReleaseNotesVisible || updatesReleaseNotesScheduled || !IsSettingsPage || !Settings.IsUpdatesSettingsSection)
+        {
+            return;
+        }
+
+        updatesReleaseNotesScheduled = true;
+        var version = ApplicationVersion;
+        _ = LoadUpdatesReleaseNotesAsync(version);
+    }
+
+    private async Task LoadUpdatesReleaseNotesAsync(string version)
+    {
+        try
+        {
+            if (currentApplicationReleaseNotesMarkdown is null)
+            {
+                var loaded = await Task.Run(() => EmbeddedApplicationReleaseNotes.Load(version), lifetimeCancellation.Token);
+                currentApplicationReleaseNotesMarkdown ??= loaded;
+            }
+            if (lifetimeCancellation.IsCancellationRequested)
+            {
+                return;
+            }
+            // Yield to Background priority so the Updates tab finishes switching and primes
+            // its entrance motion before MarkView parses and lays out the release notes tree.
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(
+                () =>
+                {
+                    if (lifetimeCancellation.IsCancellationRequested) return;
+                    updatesReleaseNotesVisible = true;
+                    OnPropertyChanged(nameof(VisibleCurrentApplicationReleaseNotesMarkdown));
+                },
+                Avalonia.Threading.DispatcherPriority.Background);
+        }
+        catch (OperationCanceledException) when (lifetimeCancellation.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            updatesReleaseNotesScheduled = false;
+        }
+    }
 
     public string AvailableApplicationReleaseNotesMarkdown =>
         AvailableApplicationUpdate?.NotesMarkdown ?? string.Empty;

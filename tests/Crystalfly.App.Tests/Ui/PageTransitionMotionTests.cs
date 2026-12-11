@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -17,6 +18,7 @@ using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
 using Crystalfly.App.Views.Controls;
 using Crystalfly.App.ViewModels.DependencyGraph;
+using Ursa.Controls;
 
 namespace Crystalfly.App.Tests.Ui;
 
@@ -661,7 +663,7 @@ public sealed class PageTransitionMotionTests : IDisposable
             Assert.Contains(frame.Transitions!, item => item is Avalonia.Animation.DoubleTransition);
             var presenter = Assert.IsType<Avalonia.Controls.Presenters.ContentPresenter>(button.Presenter);
             var scale = Assert.IsType<ScaleTransform>(presenter.RenderTransform);
-            Assert.Contains(button.Transitions!, item => item is Avalonia.Animation.BrushTransition);
+            Assert.Contains(button.Transitions!, item => item is MotionCoordinator.PremultipliedBrushTransition);
             button.Focus();
             window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
             Assert.True(button.IsPressed);
@@ -677,6 +679,320 @@ public sealed class PageTransitionMotionTests : IDisposable
         finally { coordinator.Shutdown(); window.Close(); }
     }
 
+    [AvaloniaFact]
+    public async Task Overlay_dialog_entrance_animates_dialog_without_transforming_backdrop_mask()
+    {
+        var (window, viewModel, coordinator) = CreateWindow();
+        try
+        {
+            var result = window.ShowConfirmationAsync(
+                "Confirm",
+                "Confirm action",
+                "Target",
+                viewModel);
+            CustomDialogControl? dialog = null;
+            for (var i = 0; i < 50 && dialog is null; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                dialog = window.GetVisualDescendants().OfType<CustomDialogControl>().SingleOrDefault();
+                if (dialog is null)
+                {
+                    await Task.Delay(10);
+                }
+            }
+            Assert.NotNull(dialog);
+
+            var overlayHost = window.FindControl<OverlayDialogHost>("MainOverlayDialogHost");
+            Assert.NotNull(overlayHost);
+            var backdrop = Assert.Single(
+                overlayHost.Children.OfType<Control>(),
+                child => child is not CustomDialogControl);
+            Assert.Equal("PureRectangle", backdrop.GetType().Name);
+            Assert.DoesNotContain("cfp-dialog-motion", backdrop.Classes);
+            Assert.DoesNotContain(backdrop, entranceAnimationTargets(coordinator));
+            Assert.False(HasActiveAnimation(coordinator, backdrop));
+            Assert.Null(FindTranslate(backdrop.RenderTransform));
+            Assert.True(backdrop.RenderTransform is null || backdrop.RenderTransform.Value.IsIdentity);
+
+            Assert.Contains("cfp-dialog-motion", dialog.Classes);
+            Assert.Contains(dialog, entranceAnimationTargets(coordinator));
+            Assert.True(HasActiveAnimation(coordinator, dialog));
+
+            dialog.Close();
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(await result.WaitAsync(TimeSpan.FromSeconds(1)));
+        }
+        finally
+        {
+            foreach (var open in window.GetVisualDescendants().OfType<CustomDialogControl>().ToArray())
+            {
+                open.Close();
+            }
+            CloseImmediately(window);
+            CleanupRoot(viewModel);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Queuing_parent_entrance_cancels_pending_child_entrance_queued_earlier()
+    {
+        var subpage = new Border { Classes = { "cfp-subpage" }, IsVisible = false };
+        var page = new Border { Classes = { "cfp-page" }, Child = subpage, IsVisible = false };
+        var host = new StackPanel { Children = { page } };
+        var (window, coordinator) = CreateMotionWindow(host, fullMotion: true, reducedMotion: false);
+        try
+        {
+            // Child enters pending layout queue while parent is hidden, then parent enters before layout.
+            subpage.IsVisible = true;
+            Assert.False(HasActiveAnimation(coordinator, subpage));
+            Assert.NotNull(FindTranslate(subpage.RenderTransform));
+            Assert.InRange(subpage.Opacity, 0.3d, 0.4d);
+
+            page.IsVisible = true;
+            Assert.True(HasActiveAnimation(coordinator, page));
+            Assert.NotNull(FindTranslate(page.RenderTransform));
+            Assert.False(HasActiveAnimation(coordinator, subpage));
+            Assert.Null(FindTranslate(subpage.RenderTransform));
+            Assert.Equal(1, subpage.Opacity);
+
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasActiveAnimation(coordinator, page));
+            Assert.False(HasActiveAnimation(coordinator, subpage));
+            Assert.Null(FindTranslate(subpage.RenderTransform));
+            Assert.Equal(1, subpage.Opacity);
+        }
+        finally
+        {
+            coordinator.Shutdown();
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Reparented_pending_child_does_not_register_entrance_when_ancestor_is_animating()
+    {
+        var subpage = new Border { Classes = { "cfp-subpage" }, IsVisible = false };
+        var hiddenSlot = new Border { Child = subpage, IsVisible = false };
+        var page = new Border { Classes = { "cfp-page" }, IsVisible = false };
+        var root = new StackPanel { Children = { hiddenSlot, page } };
+        var (window, coordinator) = CreateMotionWindow(root, fullMotion: true, reducedMotion: false);
+        try
+        {
+            coordinator.RegisterMotionTarget(subpage, animate: false);
+            subpage.IsVisible = true;
+            Assert.NotNull(FindTranslate(subpage.RenderTransform));
+
+            page.IsVisible = true;
+            hiddenSlot.Child = null;
+            page.Child = subpage;
+
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasActiveAnimation(coordinator, page));
+            Assert.False(HasActiveAnimation(coordinator, subpage));
+            Assert.Null(FindTranslate(subpage.RenderTransform));
+            Assert.Equal(1, subpage.Opacity);
+        }
+        finally
+        {
+            coordinator.Shutdown();
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Cross_page_navigation_setting_subpage_before_page_animates_only_the_page()
+    {
+        var (window, viewModel, coordinator) = CreateWindow();
+        try
+        {
+            // First entry into Manage sets CurrentManageTab = "Mods" before CurrentPage = "Manage"
+            // while Manage's ScrollViewer content is still unattached to the visual tree.
+            viewModel.RunOnboardingAction("ManageMods");
+
+            var managePage = window.GetVisualDescendants()
+                .OfType<Grid>()
+                .Single(grid => grid.IsVisible && grid.Classes.Contains("cfp-page"));
+            var subpages = EnumerateLogical(managePage)
+                .OfType<Control>()
+                .Where(control => control.Classes.Contains("cfp-subpage"))
+                .ToArray();
+            var modsSubpage = Assert.Single(subpages, panel => IsLogicallyVisibleUnder(panel, managePage));
+
+            Assert.True(HasActiveAnimation(coordinator, managePage));
+            Assert.InRange(FindTranslate(managePage.RenderTransform)?.Y ?? double.NaN, 11.5d, 12.5d);
+            Assert.False(HasActiveAnimation(coordinator, modsSubpage));
+            Assert.Null(FindTranslate(modsSubpage.RenderTransform));
+            Assert.Equal(1, modsSubpage.Opacity);
+
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.False(HasActiveAnimation(coordinator, modsSubpage));
+            Assert.Null(FindTranslate(modsSubpage.RenderTransform));
+            Assert.Equal(1, modsSubpage.Opacity);
+
+            // Re-entry after Manage subpages have attached to the visual tree must also suppress double motion.
+            FinishEntrances(coordinator);
+            viewModel.CurrentPage = "Launch";
+            FinishEntrances(coordinator);
+
+            viewModel.RunOnboardingAction("ManageOverview");
+            var overviewSubpage = Assert.Single(subpages, panel => IsLogicallyVisibleUnder(panel, managePage));
+            Assert.True(HasActiveAnimation(coordinator, managePage));
+            Assert.False(HasActiveAnimation(coordinator, overviewSubpage));
+            Assert.Null(FindTranslate(overviewSubpage.RenderTransform));
+            Assert.Equal(1, overviewSubpage.Opacity);
+
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(HasActiveAnimation(coordinator, overviewSubpage));
+            Assert.Null(FindTranslate(overviewSubpage.RenderTransform));
+            Assert.Equal(1, overviewSubpage.Opacity);
+        }
+        finally
+        {
+            CloseImmediately(window);
+            CleanupRoot(viewModel);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Hovered_primary_and_scope_buttons_keep_accent_presenter_and_textbox_border_transitions()
+    {
+        var primary = new Button { Classes = { "cfp-primary" }, Content = "Primary" };
+        var scope = new Button { Classes = { "cfp-secondary", "cfp-background-scope", "cfp-state-active", "active" }, Content = "Scope" };
+        var textBox = new TextBox { Classes = { "cfp-input" }, Text = "Hello" };
+        var panel = new StackPanel { Children = { primary, scope, textBox } };
+        var (window, coordinator) = CreateMotionWindow(panel, fullMotion: true, reducedMotion: false);
+        try
+        {
+            UiInteraction.Layout(window);
+
+            // Hovered CfButtonTheme buttons must forward Button.Background through TemplateBinding
+            // rather than letting Semi override PART_ContentPresenter with grey-white.
+            var primaryOrigin = Assert.IsType<Point>(primary.TranslatePoint(new Point(8, 8), window));
+            window.MouseMove(primaryOrigin, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(primary.IsPointerOver);
+            var primaryPresenter = Assert.IsType<Avalonia.Controls.Presenters.ContentPresenter>(primary.Presenter);
+            Assert.Same(primary.Background, primaryPresenter.Background);
+
+            var scopeOrigin = Assert.IsType<Point>(scope.TranslatePoint(new Point(8, 8), window));
+            window.MouseMove(scopeOrigin, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(scope.IsPointerOver);
+            var scopePresenter = Assert.IsType<Avalonia.Controls.Presenters.ContentPresenter>(scope.Presenter);
+            Assert.Same(scope.Background, scopePresenter.Background);
+
+            var innerBorder = textBox.GetVisualDescendants().OfType<Border>()
+                .Single(border => border.Name == "PART_ContentPresenterBorder");
+            Assert.NotNull(innerBorder.Transitions);
+            Assert.Contains(innerBorder.Transitions!, item => item is MotionCoordinator.PremultipliedBrushTransition);
+        }
+        finally
+        {
+            coordinator.Shutdown();
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Overlay_dialog_syncs_animation_disabled_and_cleans_exit_ghost_after_close()
+    {
+        var (window, viewModel, coordinator) = CreateWindow();
+        try
+        {
+            var host = window.FindControl<OverlayDialogHost>("MainOverlayDialogHost")!;
+            var exitLayer = window.FindControl<Canvas>("DialogExitLayer")!;
+            Assert.False(host.IsAnimationDisabled);
+
+            viewModel.SelectedMotionPreference = new(Crystalfly.Core.Configuration.UiMotionPreference.Off, "Off");
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(host.IsAnimationDisabled);
+
+            viewModel.SelectedMotionPreference = new(Crystalfly.Core.Configuration.UiMotionPreference.FollowSystem, "System");
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(host.IsAnimationDisabled);
+
+            var result = window.ShowConfirmationAsync("Confirm", "Confirm action", "Target", viewModel);
+            CustomDialogControl? dialog = null;
+            for (var i = 0; i < 50 && dialog is null; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                dialog = window.GetVisualDescendants().OfType<CustomDialogControl>().SingleOrDefault();
+                if (dialog is null) await Task.Delay(10);
+            }
+            Assert.NotNull(dialog);
+            Assert.Null(dialog.Transitions);
+            UiInteraction.Layout(window);
+
+            dialog.Close();
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(await result.WaitAsync(TimeSpan.FromSeconds(1)));
+            Assert.Empty(window.GetVisualDescendants().OfType<CustomDialogControl>());
+
+            // Wait through the 140ms exit ghost animation and ensure DialogExitLayer is cleaned up.
+            for (var i = 0; i < 40 && exitLayer.Children.Count > 0; i++)
+            {
+                await Task.Delay(15);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
+                Dispatcher.UIThread.RunJobs();
+            }
+            Assert.Empty(exitLayer.Children);
+        }
+        finally
+        {
+            foreach (var open in window.GetVisualDescendants().OfType<CustomDialogControl>().ToArray())
+            {
+                open.Close();
+            }
+            CloseImmediately(window);
+            CleanupRoot(viewModel);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(Crystalfly.Core.Configuration.UiMotionPreference.FollowSystem)]
+    [InlineData(Crystalfly.Core.Configuration.UiMotionPreference.Reduced)]
+    [InlineData(Crystalfly.Core.Configuration.UiMotionPreference.Off)]
+    public async Task ToastCard_dismisses_cleanly_without_opposing_toast_motion_in_all_modes(
+        Crystalfly.Core.Configuration.UiMotionPreference preference)
+    {
+        var (window, viewModel, _) = CreateWindow();
+        try
+        {
+            viewModel.SelectedMotionPreference = new(preference, preference.ToString());
+            Dispatcher.UIThread.RunJobs();
+
+            viewModel.ErrorMessage = $"Toast in {preference}";
+            ToastCard? card = null;
+            for (var i = 0; i < 50 && card is null; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+                card = window.GetVisualDescendants().OfType<ToastCard>().FirstOrDefault();
+            }
+            Assert.NotNull(card);
+            Assert.DoesNotContain("cfp-toast-motion", card.Classes);
+
+            var closeButton = Assert.Single(card.GetVisualDescendants().OfType<Button>(),
+                button => button.Name == "PART_CloseButton" && button.IsEffectivelyVisible);
+            closeButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            for (var i = 0; i < 100 && window.GetVisualDescendants().OfType<ToastCard>().Any(); i++)
+            {
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+            Assert.Empty(window.GetVisualDescendants().OfType<ToastCard>());
+        }
+        finally
+        {
+            CloseImmediately(window);
+            CleanupRoot(viewModel);
+        }
+    }
+
     [Fact]
     public void Soft_entrance_has_one_small_overshoot_and_an_exact_landing()
     {
@@ -687,6 +1003,190 @@ public sealed class PageTransitionMotionTests : IDisposable
         Assert.InRange(MotionCoordinator.SoftEntranceOffset(100d / 440d), 6, 9);
         foreach (var step in Enumerable.Range(0, 101))
             Assert.InRange(MotionCoordinator.SoftEntranceOffset(step / 100d), -1, 12);
+    }
+
+    [AvaloniaFact]
+    public void Local_navigation_indicator_hides_across_pages_and_snaps_without_gliding_on_reentry_to_different_section()
+    {
+        var (window, viewModel, _) = CreateWindow();
+        try
+        {
+            viewModel.CurrentPage = "Downloads";
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            var downloadsPage = window.GetVisualDescendants().OfType<Grid>()
+                .Single(grid => grid.IsVisible && grid.Classes.Contains("cfp-page"));
+            var indicator = downloadsPage.GetVisualDescendants().OfType<Border>()
+                .Single(border => border.Classes.Contains("cfp-local-nav-indicator"));
+            Assert.True(indicator.IsVisible);
+
+            viewModel.CurrentPage = "Launch";
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(indicator.IsVisible);
+
+            viewModel.SelectDownloadSectionCommand.Execute("DownloadQueue");
+            viewModel.CurrentPage = "Downloads";
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(indicator.IsVisible);
+            var transform = Assert.IsType<TranslateTransform>(indicator.RenderTransform);
+            Assert.Null(transform.Transitions);
+            Assert.Null(indicator.Transitions);
+        }
+        finally
+        {
+            CloseImmediately(window);
+            CleanupRoot(viewModel);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Speedrun_tab_indicator_syncs_on_resize_and_page_entry_without_stale_glide()
+    {
+        var (window, viewModel, _) = CreateWindow();
+        try
+        {
+            viewModel.CurrentSpeedrunTab = "Activity";
+            viewModel.CurrentPage = "Speedrun";
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            var indicator = window.FindControl<Border>("SpeedrunTabIndicator")!;
+            var transform = Assert.IsType<TranslateTransform>(indicator.RenderTransform);
+            Assert.Equal(indicator.Bounds.Width, transform.GetBaseValue(TranslateTransform.XProperty).Value, 2);
+            Assert.Null(transform.Transitions);
+
+            viewModel.CurrentSpeedrunTab = "Environment";
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotNull(transform.Transitions);
+            Assert.Equal(0d, transform.GetBaseValue(TranslateTransform.XProperty).Value, 2);
+
+            viewModel.SelectedMotionPreference = new(Crystalfly.Core.Configuration.UiMotionPreference.Reduced, "Reduced");
+            viewModel.CurrentSpeedrunTab = "Activity";
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Null(transform.Transitions);
+            Assert.Equal(indicator.Bounds.Width, transform.X, 2);
+        }
+        finally
+        {
+            CloseImmediately(window);
+            CleanupRoot(viewModel);
+        }
+    }
+
+    [AvaloniaFact]
+    public void System_animation_change_message_syncs_motion_classes_in_reduced_mode()
+    {
+        var animationsEnabled = true;
+        MainWindow.ClientAreaAnimationsOverride = () => animationsEnabled;
+        var (window, viewModel, coordinator) = CreateWindow();
+        try
+        {
+            viewModel.SelectedMotionPreference = new(Crystalfly.Core.Configuration.UiMotionPreference.Reduced, "Reduced");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains("cfp-motion-reduced", window.Classes);
+            Assert.DoesNotContain("cfp-motion-off", window.Classes);
+
+            animationsEnabled = false;
+            var onMsg = typeof(MotionCoordinator).GetMethod("OnSystemSettingsMessage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            object?[] invokeArgs = [IntPtr.Zero, 0x001Au, IntPtr.Zero, IntPtr.Zero, false];
+            onMsg.Invoke(coordinator, invokeArgs);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.DoesNotContain("cfp-motion-reduced", window.Classes);
+            Assert.Contains("cfp-motion-off", window.Classes);
+        }
+        finally
+        {
+            CloseImmediately(window);
+            CleanupRoot(viewModel);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Reduced_motion_runs_short_opacity_fade_for_pages_and_subpages_without_transform()
+    {
+        var page = new Border { Classes = { "cfp-page" }, IsVisible = false };
+        var subpage = new Border { Classes = { "cfp-subpage" }, IsVisible = false };
+        var host = new StackPanel { Children = { page, subpage } };
+        var (window, coordinator) = CreateMotionWindow(host, fullMotion: false, reducedMotion: true);
+        try
+        {
+            page.IsVisible = true;
+            subpage.IsVisible = true;
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(HasActiveAnimation(coordinator, page));
+            Assert.True(HasActiveAnimation(coordinator, subpage));
+            Assert.Null(page.RenderTransform);
+            Assert.Null(subpage.RenderTransform);
+            var state = GetActiveState(coordinator, page);
+            Assert.Equal(TimeSpan.FromMilliseconds(120), (TimeSpan)state.GetType().GetProperty("Duration")!.GetValue(state)!);
+            FinishEntrances(coordinator);
+            Assert.Equal(1, page.Opacity);
+            Assert.Equal(1, subpage.Opacity);
+        }
+        finally
+        {
+            coordinator.Shutdown();
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Inner_list_surface_gets_transitions_without_joining_row_entrance_targets()
+    {
+        var surface = new Border { Classes = { "cfp-instance-surface" } };
+        var item = new ListBoxItem { Content = surface };
+        var list = new ListBox { Items = { item } };
+        var (window, coordinator) = CreateMotionWindow(list, fullMotion: true, reducedMotion: false);
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains(item, entranceAnimationTargets(coordinator));
+            Assert.DoesNotContain(surface, entranceAnimationTargets(coordinator));
+            Assert.NotNull(surface.Transitions);
+        }
+        finally
+        {
+            coordinator.Shutdown();
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Popup_controls_targeting_owner_receive_transitions()
+    {
+        var menuButton = new Button { Classes = { "cfp-instance-menu-item" }, Content = "Action" };
+        var anchor = new Button { Content = "Open" };
+        var popup = new Popup { PlacementTarget = anchor, Child = new Border { Child = menuButton } };
+        var host = new StackPanel { Children = { anchor, popup } };
+        var (window, coordinator) = CreateMotionWindow(host, fullMotion: true, reducedMotion: false);
+        try
+        {
+            popup.Open();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.NotNull(menuButton.Transitions);
+            Assert.True(menuButton.Transitions.Count > 0);
+        }
+        finally
+        {
+            popup.Close();
+            coordinator.Shutdown();
+            window.Close();
+        }
     }
 
     private static void FinishEntrances(MotionCoordinator coordinator)
@@ -750,6 +1250,22 @@ public sealed class PageTransitionMotionTests : IDisposable
             "entranceAnimationTargets",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
         return ((IEnumerable)field.GetValue(coordinator)!).Cast<Control>().ToArray();
+    }
+
+    private static bool IsLogicallyVisibleUnder(Control control, Control root)
+    {
+        for (Avalonia.LogicalTree.ILogical? current = control; current is not null; current = current.LogicalParent)
+        {
+            if (current is Visual visual && !visual.IsVisible)
+            {
+                return false;
+            }
+            if (ReferenceEquals(current, root))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static IEnumerable<object> EnumerateLogical(object parent)

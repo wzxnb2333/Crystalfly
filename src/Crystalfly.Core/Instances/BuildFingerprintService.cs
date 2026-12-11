@@ -15,35 +15,55 @@ public static class BuildFingerprintService
         try
         {
             InstanceDirectory.RejectReparseAncestors(path);
-            if (!File.Exists(path) || new FileInfo(path).Length > 32 * 1024 * 1024) return null;
-            using var stream = File.OpenRead(path);
-            using var pe = new PEReader(stream, PEStreamOptions.PrefetchMetadata);
-            if (!pe.HasMetadata) return null;
-            var reader = pe.GetMetadataReader();
-            foreach (var handle in reader.TypeDefinitions)
+            if (FileHashCache.TryGetDeclaredVersion(path, out var cachedVersion, out var stamp))
             {
-                var type = reader.GetTypeDefinition(handle);
-                if (reader.GetString(type.Name) != "Constants" || reader.GetString(type.Namespace).Length != 0) continue;
-                foreach (var fieldHandle in type.GetFields())
+                return cachedVersion;
+            }
+            if (!stamp.Exists || stamp.Length > 32 * 1024 * 1024) return null;
+            string? parsed = null;
+            using (var stream = File.OpenRead(path))
+            using (var pe = new PEReader(stream, PEStreamOptions.PrefetchMetadata))
+            {
+                if (pe.HasMetadata)
                 {
-                    var field = reader.GetFieldDefinition(fieldHandle);
-                    if (reader.GetString(field.Name) != "GAME_VERSION" || field.GetDefaultValue().IsNil) continue;
-                    var constant = reader.GetConstant(field.GetDefaultValue());
-                    if (constant.TypeCode != ConstantTypeCode.String) return null;
-                    var bytes = reader.GetBlobBytes(constant.Value);
-                    if (bytes.Length > 64) return null;
-                    var value = Encoding.Unicode.GetString(bytes);
-                    return value.All(character => char.IsAsciiDigit(character) || character == '.')
-                        && Version.TryParse(value, out var version)
-                        && version is { Major: 1, Minor: 0, Build: >= 0, Revision: -1 } ? value : null;
+                    var reader = pe.GetMetadataReader();
+                    foreach (var handle in reader.TypeDefinitions)
+                    {
+                        var type = reader.GetTypeDefinition(handle);
+                        if (reader.GetString(type.Name) != "Constants" || reader.GetString(type.Namespace).Length != 0) continue;
+                        foreach (var fieldHandle in type.GetFields())
+                        {
+                            var field = reader.GetFieldDefinition(fieldHandle);
+                            if (reader.GetString(field.Name) != "GAME_VERSION" || field.GetDefaultValue().IsNil) continue;
+                            var constant = reader.GetConstant(field.GetDefaultValue());
+                            if (constant.TypeCode != ConstantTypeCode.String)
+                            {
+                                FileHashCache.CacheDeclaredVersion(path, stamp, null);
+                                return null;
+                            }
+                            var bytes = reader.GetBlobBytes(constant.Value);
+                            if (bytes.Length > 64)
+                            {
+                                FileHashCache.CacheDeclaredVersion(path, stamp, null);
+                                return null;
+                            }
+                            var value = Encoding.Unicode.GetString(bytes);
+                            parsed = value.All(character => char.IsAsciiDigit(character) || character == '.')
+                                && Version.TryParse(value, out var version)
+                                && version is { Major: 1, Minor: 0, Build: >= 0, Revision: -1 } ? value : null;
+                            break;
+                        }
+                        break;
+                    }
                 }
             }
+            FileHashCache.CacheDeclaredVersion(path, stamp, parsed);
+            return parsed;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BadImageFormatException)
         {
             return null;
         }
-        return null;
     }
 
     public static async Task<string> CalculateLaunchFingerprintAsync(
@@ -64,11 +84,28 @@ public static class BuildFingerprintService
         // Inspection has already verified these hashes, including any nested managed loader files.
         foreach (var file in (managedLoaderFiles ?? []).OrderBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase))
             values.Add(file.RelativePath.Replace('\\', '/').ToUpperInvariant() + ":" + file.Sha256.ToUpperInvariant());
-        foreach (var relative in paths.Order(StringComparer.OrdinalIgnoreCase))
+        var orderedPaths = paths.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        var fullPaths = new string[orderedPaths.Length];
+        for (var i = 0; i < orderedPaths.Length; i++)
         {
-            var path = Path.Combine(instanceRoot, relative);
-            InstanceDirectory.RejectReparseAncestors(path);
-            values.Add(relative.ToUpperInvariant() + ":" + (await HashOptionalFileAsync(path, cancellationToken) ?? "missing"));
+            fullPaths[i] = Path.Combine(instanceRoot, orderedPaths[i]);
+            InstanceDirectory.RejectReparseAncestors(fullPaths[i]);
+        }
+        var hashes = new string?[orderedPaths.Length];
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, orderedPaths.Length),
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+                CancellationToken = cancellationToken
+            },
+            async (index, token) =>
+            {
+                hashes[index] = await HashOptionalFileAsync(fullPaths[index], token);
+            });
+        for (var i = 0; i < orderedPaths.Length; i++)
+        {
+            values.Add(orderedPaths[i].ToUpperInvariant() + ":" + (hashes[i] ?? "missing"));
         }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', values))));
     }
@@ -94,33 +131,30 @@ public static class BuildFingerprintService
         await CalculateAsync(instanceRoot, GameDefinition.Detect(instanceRoot)?.Id ?? GameId.HollowKnight, cancellationToken);
 
     public static async Task<BuildFingerprint> CalculateAsync(
-        string instanceRoot, GameId gameId, CancellationToken cancellationToken = default) =>
-        new()
-
+        string instanceRoot, GameId gameId, CancellationToken cancellationToken = default)
+    {
+        var definition = GameDefinition.Get(gameId);
+        var executableTask = HashFileAsync(
+            Path.Combine(instanceRoot, definition.ExecutableName),
+            cancellationToken);
+        var unityPlayerTask = HashOptionalFileAsync(
+            Path.Combine(instanceRoot, "UnityPlayer.dll"),
+            cancellationToken);
+        var globalManagersTask = HashFileAsync(
+            Path.Combine(instanceRoot, definition.DataDirectoryName, "globalgamemanagers"),
+            cancellationToken);
+        await Task.WhenAll((Task)executableTask, unityPlayerTask, globalManagersTask);
+        return new BuildFingerprint
         {
             GameId = gameId,
-            ExecutableSha256 = await HashFileAsync(
-                Path.Combine(instanceRoot, GameDefinition.Get(gameId).ExecutableName),
-                cancellationToken),
-            UnityPlayerSha256 = await HashOptionalFileAsync(
-                Path.Combine(instanceRoot, "UnityPlayer.dll"),
-                cancellationToken),
-            GlobalGameManagersSha256 = await HashFileAsync(
-                Path.Combine(instanceRoot, GameDefinition.Get(gameId).DataDirectoryName, "globalgamemanagers"),
-                cancellationToken)
+            ExecutableSha256 = await executableTask,
+            UnityPlayerSha256 = await unityPlayerTask,
+            GlobalGameManagersSha256 = await globalManagersTask
         };
-
-    private static async Task<string> HashFileAsync(string path, CancellationToken cancellationToken)
-    {
-        await using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            81920,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        return Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
     }
+
+    private static Task<string> HashFileAsync(string path, CancellationToken cancellationToken) =>
+        FileHashCache.HashFileCachedAsync(path, cancellationToken);
 
     private static async Task<string?> HashOptionalFileAsync(string path, CancellationToken cancellationToken) =>
         File.Exists(path) ? await HashFileAsync(path, cancellationToken) : null;

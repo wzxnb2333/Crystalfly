@@ -109,7 +109,7 @@ internal static class GameThemeResources
             AddBrushes(resources,
                 ("CfWindowBrush", "#0C0C1A"),
                 ("CfChromeBrush", "#171426"),
-                ("CfChromeTranslucentBrush", "#B8171426"),
+                ("CfChromeTranslucentBrush", "#D9171426"),
                 ("CfRailBrush", "#141222"),
                 ("CfRailTranslucentBrush", "#BD141222"),
                 ("CfSurfaceBrush", "#211D35"),

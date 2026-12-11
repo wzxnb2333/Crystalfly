@@ -84,13 +84,32 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
         if (plan.Warnings.Count > 0 && !confirmUnverified)
             throw new InvalidOperationException("Confirm unverified game compatibility before installing.");
         // Downloads finish before acquiring the write gate; cancellation cannot leave half an installation.
-        var archives = new Dictionary<string, ThunderstoreCachedPackage>(StringComparer.OrdinalIgnoreCase);
-        foreach (var package in plan.Packages)
+        var archives = new System.Collections.Concurrent.ConcurrentDictionary<string, ThunderstoreCachedPackage>(StringComparer.OrdinalIgnoreCase);
+        if (plan.Packages.Count <= 1)
         {
-            token.ThrowIfCancellationRequested();
-            var name = package.Package.FullName;
-            archives[name] = localArchives?.TryGetValue(name, out var local) == true
-                ? local : await store.GetAsync(package, offline, token);
+            foreach (var package in plan.Packages)
+            {
+                token.ThrowIfCancellationRequested();
+                var name = package.Package.FullName;
+                archives[name] = localArchives?.TryGetValue(name, out var local) == true
+                    ? local : await store.GetAsync(package, offline, token);
+            }
+        }
+        else
+        {
+            await Parallel.ForEachAsync(
+                plan.Packages,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = 3,
+                    CancellationToken = token
+                },
+                async (package, ct) =>
+                {
+                    var name = package.Package.FullName;
+                    archives[name] = localArchives?.TryGetValue(name, out var local) == true
+                        ? local : await store.GetAsync(package, offline, ct);
+                });
         }
         await Gate.WaitAsync(token);
         var staging = NewStaging();
@@ -100,13 +119,27 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
             await RecoverAsync(token);
             var before = await ReadStateAsync(token);
             var existing = before.Packages.ToDictionary(item => item.FullName, StringComparer.OrdinalIgnoreCase);
+            var existingFileOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pkg in before.Packages)
+            {
+                foreach (var file in pkg.Files)
+                {
+                    existingFileOwners[file.Path] = pkg.FullName;
+                }
+            }
+            var planByName = plan.Packages.ToDictionary(item => item.Package.FullName, StringComparer.OrdinalIgnoreCase);
+            var requiredEnabled = new HashSet<string>(plan.RequiredEnabled, StringComparer.OrdinalIgnoreCase);
             var result = existing.ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
             var removals = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var writes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var legacyLoader = !existing.ContainsKey(SilksongLoaderAdapter.PackageName)
                 && plan.Packages.Any(item => SilksongLoaderAdapter.IsLoader(item.Package.FullName))
                     ? await ReadLegacyLoaderReceiptAsync(token) : null;
+            var legacyLoaderFiles = legacyLoader is null
+                ? null
+                : new HashSet<string>(legacyLoader.Files.Select(file => file.RelativePath), StringComparer.OrdinalIgnoreCase);
             var migrationBackups = new List<ThunderstoreLoaderBackupFile>();
+            var migrationBackupPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var package in plan.Packages)
             {
                 var name = package.Package.FullName;
@@ -115,7 +148,7 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                     throw new InvalidOperationException($"Version is locked: {name}");
                 if (old?.Version != package.PreviousVersion && old?.Version != package.Version.VersionNumber)
                     throw new InvalidOperationException("Installed packages changed after preview. Create a new preview.");
-                var enabled = package.DesiredEnabled ?? (old?.Enabled != false || plan.RequiredEnabled.Contains(name, StringComparer.OrdinalIgnoreCase));
+                var enabled = package.DesiredEnabled ?? (old?.Enabled != false || requiredEnabled.Contains(name));
                 if (!repair && old?.Version == package.Version.VersionNumber && old.Enabled == enabled)
                 {
                     result[name] = old with { Pinned = package.DesiredPinned ?? old.Pinned };
@@ -130,23 +163,28 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                     throw new InvalidDataException("Unapproved loader package.");
                 var files = new List<ThunderstoreFileReceipt>();
                 var loaderBackups = old?.LoaderBackups.ToList() ?? [];
+                var oldFilesByPath = old is null
+                    ? null
+                    : old.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
                 using var archive = ZipFile.OpenRead(archiveInfo.Path);
-                var packagePaths = archive.Entries
-                    .Select(entry => ThunderstorePackageStore.MapPath(name, ThunderstorePackageStore.ValidateEntry(entry), loader))
-                    .Where(path => path is not null).Select(path => path!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                HashSet<string>? packagePaths = null;
                 if (loader && legacyLoader is not null)
                 {
+                    packagePaths = archive.Entries
+                        .Select(entry => ThunderstorePackageStore.MapPath(name, ThunderstorePackageStore.ValidateEntry(entry), loader))
+                        .Where(path => path is not null).Select(path => path!).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     foreach (var file in legacyLoader.Files.Where(file => !file.RelativePath.Equals(DoorstopConfigPath, StringComparison.OrdinalIgnoreCase)))
                     {
                         var backup = new ThunderstoreLoaderBackupFile(file.RelativePath, LoaderBackupPath(name, file.RelativePath), file.Sha256);
                         await StageLoaderBackupAsync(staging, backup, token);
                         loaderBackups.Add(backup);
                         migrationBackups.Add(backup);
+                        migrationBackupPaths.Add(backup.Path);
                     }
                     var markerPath = Resolve(DoorstopVersionPath);
                     if (packagePaths.Contains(DoorstopVersionPath)
                         && File.Exists(markerPath)
-                        && !legacyLoader.Files.Any(file => file.RelativePath.Equals(DoorstopVersionPath, StringComparison.OrdinalIgnoreCase)))
+                        && !legacyLoaderFiles!.Contains(DoorstopVersionPath))
                     {
                         await ValidateDoorstopVersionAsync(markerPath, token);
                         var backup = new ThunderstoreLoaderBackupFile(DoorstopVersionPath,
@@ -154,8 +192,10 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                         await StageLoaderBackupAsync(staging, backup, token);
                         loaderBackups.Add(backup);
                         migrationBackups.Add(backup);
+                        migrationBackupPaths.Add(backup.Path);
                     }
                 }
+                var copyBuffer = new byte[81920];
                 foreach (var entry in archive.Entries)
                 {
                     token.ThrowIfCancellationRequested();
@@ -163,41 +203,53 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                     if (relative is null) continue;
                     var configuration = relative.Equals(DoorstopConfigPath, StringComparison.OrdinalIgnoreCase)
                         || relative.StartsWith("BepInEx/config/", StringComparison.OrdinalIgnoreCase);
-                    var conflicting = existing.Values.FirstOrDefault(other => other.FullName != name
-                        && other.Files.Any(file => file.Path.Equals(relative, StringComparison.OrdinalIgnoreCase)));
+                    string? conflictingOwner = existingFileOwners.TryGetValue(relative, out var existingOwner)
+                        && !string.Equals(existingOwner, name, StringComparison.OrdinalIgnoreCase)
+                        ? existingOwner
+                        : null;
                     writes.TryGetValue(relative, out var owner);
-                    if (conflicting is not null || owner is not null && owner != name)
-                        throw new InvalidDataException($"File conflict: {relative} ({conflicting?.FullName ?? owner})");
+                    if (conflictingOwner is not null || owner is not null && owner != name)
+                        throw new InvalidDataException($"File conflict: {relative} ({conflictingOwner ?? owner})");
                     writes[relative] = name;
                     var target = Resolve(relative);
                     if (configuration && File.Exists(target))
                     {
                         // Preserve even externally created configuration, without claiming ownership.
-                        var oldFile = old?.Files.FirstOrDefault(file => file.Path.Equals(relative, StringComparison.OrdinalIgnoreCase));
-                        if (oldFile is not null) files.Add(oldFile);
+                        if (oldFilesByPath is not null && oldFilesByPath.TryGetValue(relative, out var oldFile)) files.Add(oldFile);
                         continue;
                     }
-                    var legacyOwned = loader && legacyLoader?.Files.Any(file =>
-                        file.RelativePath.Equals(relative, StringComparison.OrdinalIgnoreCase)) == true;
+                    var legacyOwned = loader && legacyLoaderFiles?.Contains(relative) == true;
                     var backedUpMetadata = loader && relative.Equals(DoorstopVersionPath, StringComparison.OrdinalIgnoreCase)
-                        && migrationBackups.Any(file => file.Path.Equals(relative, StringComparison.OrdinalIgnoreCase));
-                    if (File.Exists(target) && old?.Files.Any(file => file.Path.Equals(relative, StringComparison.OrdinalIgnoreCase)) != true
+                        && migrationBackupPaths.Contains(relative);
+                    if (File.Exists(target) && oldFilesByPath?.ContainsKey(relative) != true
                         && !legacyOwned && !backedUpMetadata)
                         throw new InvalidDataException($"Refusing to overwrite an unmanaged file: {relative}");
                     var staged = Path.Combine(staging, enabled || configuration ? relative : DisabledPath(name, relative));
                     Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
-                    await using (var input = entry.Open())
-                    await using (var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-                        await input.CopyToAsync(output, token);
+                    string stagedHash;
+                    using (var hasher = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
+                    {
+                        await using (var input = entry.Open())
+                        await using (var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                        {
+                            int read;
+                            while ((read = await input.ReadAsync(copyBuffer, token)) > 0)
+                            {
+                                hasher.AppendData(copyBuffer, 0, read);
+                                await output.WriteAsync(copyBuffer.AsMemory(0, read), token);
+                            }
+                        }
+                        stagedHash = Convert.ToHexString(hasher.GetHashAndReset());
+                    }
                     ThunderstorePackageStore.ValidateArchitecture(staged);
-                    files.Add(new(relative, await ThunderstorePackageStore.HashAsync(staged, token), configuration));
+                    files.Add(new(relative, stagedHash, configuration));
                 }
                 if (old is not null)
                     foreach (var file in old.Files.Where(file => !file.IsConfiguration))
                         removals.Add(old.Enabled ? file.Path : DisabledPath(name, file.Path));
                 if (loader && legacyLoader is not null)
                     foreach (var file in legacyLoader.Files.Where(file => !file.RelativePath.Equals(DoorstopConfigPath, StringComparison.OrdinalIgnoreCase)
-                                 && !packagePaths.Contains(file.RelativePath)))
+                                 && !packagePaths!.Contains(file.RelativePath)))
                         removals.Add(file.RelativePath);
                 result[name] = new ThunderstoreInstalledPackage
                 {
@@ -209,15 +261,18 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                     Dependencies = package.Version.Dependencies.Select(raw =>
                     {
                         var dependency = ThunderstoreIdentity.Dependency(SilksongLoaderAdapter.CanonicalDependency(raw));
-                        var resolved = plan.Packages.Single(item => item.Package.FullName.Equals(dependency.Name, StringComparison.OrdinalIgnoreCase));
+                        var resolved = planByName[dependency.Name];
                         return dependency.Name + "-" + resolved.Version.VersionNumber;
                     }).ToArray(), Files = files, LoaderBackups = loaderBackups
                 };
             }
             var after = before with { Packages = result.Values.OrderBy(item => item.FullName, StringComparer.Ordinal).ToArray() };
+            var enabledNames = new HashSet<string>(
+                after.Packages.Where(item => item.Enabled).Select(item => item.FullName),
+                StringComparer.Ordinal);
             foreach (var package in after.Packages.Where(item => item.Enabled))
                 foreach (var dependency in package.Dependencies.Select(ThunderstoreIdentity.Dependency))
-                    if (!after.Packages.Any(item => item.FullName == dependency.Name && item.Enabled))
+                    if (!enabledNames.Contains(dependency.Name))
                         throw new InvalidDataException($"Enabled package requires a disabled dependency: {package.FullName} → {dependency.Name}");
             foreach (var backup in migrationBackups)
             {
@@ -323,24 +378,53 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
     {
         ValidateTarget(checkRunning: false);
         state = ValidateState(state);
-        var reports = new List<ModHealthReport>();
-        foreach (var package in state.Packages.Where(item => !item.IsLoader))
+        var packages = state.Packages.Where(item => !item.IsLoader).ToArray();
+        var reports = new ModHealthReport[packages.Length];
+        if (packages.Length <= 1)
         {
-            var missing = new List<string>(); var changed = new List<string>();
-            var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in package.Files.Where(file => !file.IsConfiguration))
+            for (var i = 0; i < packages.Length; i++)
             {
-                var path = Resolve(package.Enabled ? file.Path : DisabledPath(package.FullName, file.Path));
-                if (!File.Exists(path)) { missing.Add(file.Path); continue; }
-                var hash = await ThunderstorePackageStore.HashAsync(path, token);
-                hashes[file.Path] = hash;
-                if (hash != file.Sha256) changed.Add(file.Path);
+                reports[i] = await AssessPackageHealthAsync(packages[i], token);
             }
-            reports.Add(new ModHealthReport { ModId = package.FullName, MissingFiles = missing, ModifiedFiles = changed,
-                CurrentFileSha256ByPath = hashes, Status = missing.Count > 0 ? ModHealthStatus.CriticalFileMissing
-                    : changed.Count > 0 ? ModHealthStatus.ModifiedFile : ModHealthStatus.Healthy });
+            return reports;
         }
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, packages.Length),
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+                CancellationToken = token
+            },
+            async (index, ct) =>
+            {
+                reports[index] = await AssessPackageHealthAsync(packages[index], ct);
+            });
         return reports;
+    }
+
+    private async Task<ModHealthReport> AssessPackageHealthAsync(ThunderstoreInstalledPackage package, CancellationToken token)
+    {
+        var missing = new List<string>();
+        var changed = new List<string>();
+        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in package.Files)
+        {
+            if (file.IsConfiguration) continue;
+            var path = Resolve(package.Enabled ? file.Path : DisabledPath(package.FullName, file.Path));
+            if (!File.Exists(path)) { missing.Add(file.Path); continue; }
+            var hash = await FileHashCache.HashFileCachedAsync(path, token);
+            hashes[file.Path] = hash;
+            if (hash != file.Sha256) changed.Add(file.Path);
+        }
+        return new ModHealthReport
+        {
+            ModId = package.FullName,
+            MissingFiles = missing,
+            ModifiedFiles = changed,
+            CurrentFileSha256ByPath = hashes,
+            Status = missing.Count > 0 ? ModHealthStatus.CriticalFileMissing
+                : changed.Count > 0 ? ModHealthStatus.ModifiedFile : ModHealthStatus.Healthy
+        };
     }
 
     public async Task<IReadOnlyList<string>> VerifyAsync(CancellationToken token = default)

@@ -33,6 +33,15 @@ public sealed partial class SettingsViewModel
             return;
         }
 
+        if (GameMenuArtwork.BundledAssetDirectory(game.Value) is { } bundled
+            && ActiveGameMenu?.Game == game
+            && string.Equals(ActiveGameMenu.CachePath, bundled, StringComparison.Ordinal)
+            && gameMenuLoad.IsCompleted)
+        {
+            IsGameMenuUnavailable = false;
+            return;
+        }
+
         var roots = GameMenuArtwork.SearchRoots(settings, dependencies.GetSelectedInstance()?.Record, game.Value);
         if (!gameMenuLoad.IsCompleted && requestedGameMenu == game
             && gameMenuRoots.SequenceEqual(roots, StringComparer.OrdinalIgnoreCase)) return;
