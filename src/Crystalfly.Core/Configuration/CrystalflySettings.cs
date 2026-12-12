@@ -17,7 +17,8 @@ public enum UiTheme
     Dark,
     HollowKnight,
     Silksong,
-    Amethyst
+    Amethyst,
+    SeaOfSorrow
 }
 
 public enum UiMotionPreference

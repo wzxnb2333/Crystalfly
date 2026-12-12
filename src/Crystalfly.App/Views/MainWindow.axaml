@@ -301,11 +301,6 @@
         <Grid>
             <!-- Launch -->
             <Grid x:Name="LaunchPageGrid" Classes="cfp-page cfp-launch-page" IsVisible="{Binding IsLaunchPage}" ColumnDefinitions="224,*">
-                <Border Grid.ColumnSpan="2"
-                        Classes="cfp-launch-issue-frame"
-                        IsHitTestVisible="False"
-                        IsVisible="{Binding HasLaunchIssues}"
-                        ZIndex="100" />
                 <Border Grid.Column="0" Classes="cfp-rail cfp-launch-rail" Padding="12">
                     <Grid RowDefinitions="Auto,*,Auto">
                         <StackPanel Grid.Row="0" Spacing="12" HorizontalAlignment="Stretch">

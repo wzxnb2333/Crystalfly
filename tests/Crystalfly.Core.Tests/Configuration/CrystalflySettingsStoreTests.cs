@@ -293,6 +293,7 @@ public sealed class CrystalflySettingsStoreTests : IDisposable
     [Theory]
     [InlineData(UiTheme.HollowKnight, true, AccentColorPalette.DefaultColor)]
     [InlineData(UiTheme.Silksong, false, "#BE185D")]
+    [InlineData(UiTheme.SeaOfSorrow, false, "#87D6D4")]
     [InlineData(UiTheme.Amethyst, false, AccentColorPalette.DefaultColor)]
     public async Task Game_theme_preserves_explicit_accent_preference(UiTheme theme, bool useCustomAccent, string accent)
     {

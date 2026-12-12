@@ -5,7 +5,7 @@ using Crystalfly.Core.Models;
 
 namespace Crystalfly.App.Appearance;
 
-public sealed class GameMenuScene : IDisposable
+public sealed partial class GameMenuScene : IDisposable
 {
     internal static readonly string[] LayerFiles = ["background.png", "light.png", "particle.png", "mist.png", "foreground.png"];
     private readonly Dictionary<string, Bitmap> layers = new(StringComparer.Ordinal);

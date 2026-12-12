@@ -154,6 +154,13 @@ public sealed partial class GameMenuBackdrop : Control
             return;
         }
         if (scene is null) return;
+        if (scene.IsSeaOfSorrow)
+        {
+            context.DrawImage(scene.Background, bounds);
+            context.Custom(new Layer(bounds, frame, time, scene, scene.Particle!,
+                (ctx, mote, _, viewport, seconds) => DrawSeaOfSorrow(ctx, scene, mote, viewport, seconds)));
+            return;
+        }
         var silk = scene.Game == GameId.Silksong;
         context.DrawImage(scene.Background, frame);
         if (!silk && scene.Light is { } moon) DrawLighting(moon);

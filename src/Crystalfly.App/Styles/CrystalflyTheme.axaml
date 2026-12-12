@@ -671,13 +671,6 @@
         <Setter Property="FontFeatures" Value="tnum" />
     </Style>
 
-    <Style Selector="Border.cfp-launch-issue-frame">
-        <Setter Property="BorderBrush" Value="{DynamicResource CfErrorBrush}" />
-        <Setter Property="BorderThickness" Value="2" />
-        <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="Margin" Value="2" />
-    </Style>
-
     <Style Selector="Border.cfp-nav-group">
         <Setter Property="Background" Value="{DynamicResource CfWindowBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfCardBorderBrush}" />

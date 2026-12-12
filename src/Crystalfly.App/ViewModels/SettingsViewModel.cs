@@ -1018,6 +1018,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         ThemeOptions.Add(new(UiTheme.Amethyst, dependencies.Loc()["ThemeAmethyst"]));
         ThemeOptions.Add(new(UiTheme.HollowKnight, dependencies.Loc()["ThemeHollowKnight"]));
         ThemeOptions.Add(new(UiTheme.Silksong, dependencies.Loc()["ThemeSilksong"]));
+        ThemeOptions.Add(new(UiTheme.SeaOfSorrow, dependencies.Loc()["ThemeSeaOfSorrow"]));
         MotionOptions.Clear();
         MotionOptions.Add(new(UiMotionPreference.FollowSystem, dependencies.Loc()["MotionFollowSystem"]));
         MotionOptions.Add(new(UiMotionPreference.Reduced, dependencies.Loc()["MotionReduced"]));

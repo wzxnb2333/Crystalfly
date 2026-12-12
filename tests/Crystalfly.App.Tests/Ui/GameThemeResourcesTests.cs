@@ -12,6 +12,7 @@ public sealed class GameThemeResourcesTests
     [Theory]
     [InlineData(UiTheme.HollowKnight, null, AccentColorPalette.DefaultColor, "#9CBAD6", false)]
     [InlineData(UiTheme.Silksong, null, AccentColorPalette.DefaultColor, "#DBC9AF", false)]
+    [InlineData(UiTheme.SeaOfSorrow, null, AccentColorPalette.DefaultColor, "#87D6D4", false)]
     [InlineData(UiTheme.Amethyst, false, AccentColorPalette.DefaultColor, "#CC90D0", false)]
     [InlineData(UiTheme.HollowKnight, null, "be185d", "#BE185D", true)]
     [InlineData(UiTheme.Silksong, false, "#BE185D", "#DBC9AF", false)]
@@ -36,6 +37,7 @@ public sealed class GameThemeResourcesTests
     [AvaloniaTheory]
     [InlineData(UiTheme.HollowKnight, "#142232", "#EBF2F8")]
     [InlineData(UiTheme.Silksong, "#2C1820", "#F4EADC")]
+    [InlineData(UiTheme.SeaOfSorrow, "#112633", "#F4F2ED")]
     [InlineData(UiTheme.Amethyst, "#211D35", "#F2EDF2")]
     public void Game_palette_has_readable_controls_and_popups_without_changing_standard_themes(
         UiTheme theme, string surfaceHex, string textHex)

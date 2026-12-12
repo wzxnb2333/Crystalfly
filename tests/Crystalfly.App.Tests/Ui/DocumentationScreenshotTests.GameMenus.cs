@@ -19,6 +19,79 @@ namespace Crystalfly.App.Tests.Ui;
 public sealed partial class DocumentationScreenshotTests
 {
     [AvaloniaFact]
+    public async Task Sea_of_sorrow_uses_its_own_scene_and_switches_back_to_Hornet()
+    {
+        await using var fixture = CreateFixtureWithSystemAnimations();
+        await fixture.PrepareAsync(ScreenshotState.Launch);
+        var model = fixture.ViewModel;
+        var window = fixture.Window;
+        var folder = Environment.GetEnvironmentVariable("CRYSTALFLY_BAY_MENU_ROOT");
+        var hasAtlas = !string.IsNullOrEmpty(folder);
+        SetPrivateField(model, "settings", new CrystalflySettings
+        {
+            SelectedGameId = GameId.Silksong, OnboardingCompleted = true,
+            GameDirectoryDiscoveryCompleted = true, OfflineMode = true,
+            GameDirectories = hasAtlas ? [new() { Path = folder!, GameId = GameId.Silksong, DisplayName = "Silksong" }] : []
+        });
+        var silksong = fixture.Instance.Record with
+        {
+            GameId = GameId.Silksong, Name = "Hollow Knight Silksong", BuildId = "1.1.33339",
+            RootPath = Path.Combine("steamapps", "common", "Hollow Knight Silksong")
+        };
+        SetPrivateField(model, "<SelectedInstance>k__BackingField",
+            new InstanceItemViewModel(silksong, silksong.BuildId, model.Loc["Vanilla"], 0));
+        model.CurrentLoaderState = LoaderState.Vanilla;
+        window.Width = 1100;
+        window.Height = 720;
+        window.Show();
+        window.DataContext = model;
+        var backdrop = window.FindControl<GameMenuBackdrop>("MenuBackdrop")!;
+        var silk = model.Settings.ThemeOptions.Single(o => o.Value == UiTheme.Silksong);
+        var sea = model.Settings.ThemeOptions.Single(o => o.Value == UiTheme.SeaOfSorrow);
+        model.Settings.SelectedTheme = silk;
+        await model.WaitForBackgroundAppearanceRefreshAsync();
+        Assert.False(backdrop.Scene!.IsSeaOfSorrow);
+        model.Settings.SelectedTheme = sea;
+        await model.WaitForBackgroundAppearanceRefreshAsync();
+        UiInteraction.Layout(window);
+        var scene = backdrop.Scene!;
+        Assert.True(scene.IsSeaOfSorrow);
+        Assert.Equal(GameId.Silksong, scene.Game);
+        Assert.Equal(hasAtlas, scene.Foreground is not null);
+        Assert.Equal(hasAtlas ? 4 : 0, scene.Kelp.Count);
+        Assert.Equal(!hasAtlas, model.Settings.IsGameMenuUnavailable);
+        Assert.True(backdrop.IsPlaybackRunning);
+        var first = BackdropDigest(backdrop);
+        await Task.Delay(160);
+        Assert.NotEqual(first, BackdropDigest(backdrop));
+        if (Environment.GetEnvironmentVariable("CRYSTALFLY_UI_SCAN_DIR") is { Length: > 0 } output)
+        {
+            Directory.CreateDirectory(output);
+            UiInteraction.Capture(window, "SeaOfSorrow");
+            using var frame = new RenderTargetBitmap(new PixelSize(1920, 1080));
+            var preview = new GameMenuBackdrop { Scene = scene };
+            preview.Measure(new Size(1920, 1080));
+            preview.Arrange(new Rect(0, 0, 1920, 1080));
+            using (var context = frame.CreateDrawingContext()) preview.Render(context);
+            frame.Save(Path.Combine(output, "SeaOfSorrow-Backdrop.png"), new PngBitmapEncoderOptions());
+        }
+        model.Settings.SelectedMotionPreference = model.Settings.MotionOptions.Single(o => o.Value == UiMotionPreference.Off);
+        Assert.False(backdrop.IsPlaybackRunning);
+        var still = BackdropDigest(backdrop);
+        await Task.Delay(100);
+        Assert.Equal(still, BackdropDigest(backdrop));
+        await fixture.PrepareAsync(ScreenshotState.SettingsBackground);
+        Assert.Null(backdrop.Scene);
+        await model.RemoveBackgroundImageAsync();
+        await model.WaitForBackgroundAppearanceRefreshAsync();
+        Assert.True(backdrop.Scene!.IsSeaOfSorrow);
+        model.Settings.SelectedTheme = silk;
+        await model.WaitForBackgroundAppearanceRefreshAsync();
+        Assert.False(backdrop.Scene!.IsSeaOfSorrow);
+        Assert.False(model.Settings.IsGameMenuUnavailable);
+    }
+
+    [AvaloniaFact]
     public async Task Amethyst_displays_its_bundled_artwork_until_a_custom_background_is_selected()
     {
         await using var fixture = CreateFixtureWithSystemAnimations();

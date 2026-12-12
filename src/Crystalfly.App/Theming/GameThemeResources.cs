@@ -12,6 +12,8 @@ internal static class GameThemeResources
 
     public static ThemeVariant Silksong { get; } = new(nameof(UiTheme.Silksong), ThemeVariant.Dark);
 
+    public static ThemeVariant SeaOfSorrow { get; } = new(nameof(UiTheme.SeaOfSorrow), ThemeVariant.Dark);
+
     public static ThemeVariant Amethyst { get; } = new(nameof(UiTheme.Amethyst), ThemeVariant.Dark);
 
     public static ThemeVariant ResolveVariant(UiTheme theme) => theme switch
@@ -20,6 +22,7 @@ internal static class GameThemeResources
         UiTheme.Dark => ThemeVariant.Dark,
         UiTheme.HollowKnight => HollowKnight,
         UiTheme.Silksong => Silksong,
+        UiTheme.SeaOfSorrow => SeaOfSorrow,
         UiTheme.Amethyst => Amethyst,
         _ => ThemeVariant.Default
     };
@@ -34,13 +37,14 @@ internal static class GameThemeResources
         {
             UiTheme.HollowKnight => "#9CBAD6",
             UiTheme.Silksong => "#DBC9AF",
+            UiTheme.SeaOfSorrow => "#87D6D4",
             UiTheme.Amethyst => "#CC90D0",
             _ => AccentColorPalette.DefaultColor
         };
 
     public static void Apply(UiTheme theme, string effectiveAccent)
     {
-        if (theme is not (UiTheme.HollowKnight or UiTheme.Silksong or UiTheme.Amethyst))
+        if (theme is not (UiTheme.HollowKnight or UiTheme.Silksong or UiTheme.SeaOfSorrow or UiTheme.Amethyst))
         {
             AccentThemeResources.Apply(effectiveAccent);
             return;
@@ -77,6 +81,32 @@ internal static class GameThemeResources
                 ("CfPrimaryActionBrush", "#DCE8F1"),
                 ("CfPrimaryActionHoverBrush", "#F0F6FA"),
                 ("CfOnPrimaryActionBrush", "#101A26"));
+        }
+        else if (theme == UiTheme.SeaOfSorrow)
+        {
+            AddBrushes(resources,
+                ("CfWindowBrush", "#040B13"),
+                ("CfChromeBrush", "#0A1821"),
+                ("CfChromeTranslucentBrush", "#AE09161F"),
+                ("CfRailBrush", "#091720"),
+                ("CfRailTranslucentBrush", "#B4091720"),
+                ("CfSurfaceBrush", "#112633"),
+                ("CfSurfaceTranslucentBrush", "#B4102430"),
+                ("CfSurfaceHoverBrush", "#1B3945"),
+                ("CfSurfaceRaisedBrush", "#193440"),
+                ("CfSurfaceRaisedHoverBrush", "#234956"),
+                ("CfInputBrush", "#091822"),
+                ("CfBorderBrush", "#60848A"),
+                ("CfCardBorderBrush", "#45656D"),
+                ("CfDividerBrush", "#2C4955"),
+                ("CfEdgeBrush", "#C2AC97"),
+                ("CfGraphCanvasBrush", "#081723"),
+                ("CfGraphNodeBorderBrush", "#71989B"),
+                ("CfTextBrush", "#F4F2ED"),
+                ("CfMutedTextBrush", "#B4CDD0"),
+                ("CfPrimaryActionBrush", "#B3E2DD"),
+                ("CfPrimaryActionHoverBrush", "#D1F5EF"),
+                ("CfOnPrimaryActionBrush", "#09232A"));
         }
         else if (theme == UiTheme.Silksong)
         {

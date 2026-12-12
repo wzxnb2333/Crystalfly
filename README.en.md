@@ -139,7 +139,11 @@ Silksong has its own field dictionary and DAT import/export. Configuration editi
 
 ### Make it yours
 
-Choose system, light, dark, or the built-in Amethyst, Hollow Knight, and Silksong themes. Amethyst features an illustrated mine inspired by Crystal Peak in Hollow Knight, where sunbeams cross the cavern, dust drifts through the light, and crystal tips glimmer; Hollow Knight and Silksong both ship with built-in title-menu scenes that work without a registered local game installation. Your instance background takes precedence over the global background, and a custom accent overrides the theme color. Reduced or disabled motion shows a still frame. The interface supports English and Simplified Chinese. Offline mode uses existing valid caches. GitHub downloads support route tests, smart selection, and fallback. App updates verify signed manifests and provide progress, cancellation, and retry.
+Choose system, light, dark, Amethyst, Hollow Knight, Silksong, or Sea of Sorrow. Amethyst features an illustrated mine inspired by Crystal Peak in Hollow Knight, where sunbeams cross the cavern, dust drifts through the light, and crystal tips glimmer. Hollow Knight and Silksong both ship with built-in title-menu scenes.
+
+Sea of Sorrow reads the new menu artwork from a registered Silksong directory to display the needle, barnacle reef and swaying kelp. The deep-sea colors and drifting particles remain visible without compatible artwork. Your instance background takes precedence over the global background, and a custom accent overrides the theme color. Reduced or disabled motion shows a still frame.
+
+The interface supports English and Simplified Chinese. Offline mode uses existing valid caches. GitHub downloads support route tests, smart selection, and fallback. App updates verify signed manifests and provide progress, cancellation, and retry.
 
 <details>
 <summary><strong>More screens · Downloads & personalization</strong></summary>

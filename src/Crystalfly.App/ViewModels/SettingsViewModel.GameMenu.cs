@@ -1,6 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Crystalfly.App.Appearance;
-using Crystalfly.Core.Models;
+using Crystalfly.Core.Configuration;
 
 namespace Crystalfly.App.ViewModels;
 
@@ -8,7 +8,7 @@ public sealed partial class SettingsViewModel
 {
     private Task gameMenuLoad = Task.CompletedTask;
     private CancellationTokenSource? gameMenuCancellation;
-    private GameId? requestedGameMenu;
+    private UiTheme? requestedGameMenu;
     private string[] gameMenuRoots = [];
 
     [ObservableProperty]
@@ -23,8 +23,8 @@ public sealed partial class SettingsViewModel
     internal void RefreshGameMenu()
     {
         var settings = dependencies.GetSettings();
-        var game = GameMenuArtwork.GameFor(settings.Theme);
-        if (game is null || HasActiveBackgroundImage || dependencies.LifetimeCancellation.IsCancellationRequested)
+        var theme = settings.Theme;
+        if (GameMenuArtwork.GameFor(theme) is null || HasActiveBackgroundImage || dependencies.LifetimeCancellation.IsCancellationRequested)
         {
             gameMenuCancellation?.Cancel();
             requestedGameMenu = null;
@@ -33,49 +33,39 @@ public sealed partial class SettingsViewModel
             return;
         }
 
-        if (GameMenuArtwork.BundledAssetDirectory(game.Value) is { } bundled
-            && ActiveGameMenu?.Game == game
-            && string.Equals(ActiveGameMenu.CachePath, bundled, StringComparison.Ordinal)
-            && gameMenuLoad.IsCompleted)
-        {
-            IsGameMenuUnavailable = false;
-            return;
-        }
-
-        var roots = GameMenuArtwork.SearchRoots(settings, dependencies.GetSelectedInstance()?.Record, game.Value);
-        if (!gameMenuLoad.IsCompleted && requestedGameMenu == game
-            && gameMenuRoots.SequenceEqual(roots, StringComparer.OrdinalIgnoreCase)) return;
+        // Hornet and Sea of Sorrow share a game ID, but have different art and animation.
+        var roots = GameMenuArtwork.SearchRoots(settings, dependencies.GetSelectedInstance()?.Record);
+        if (requestedGameMenu == theme && gameMenuRoots.SequenceEqual(roots, StringComparer.OrdinalIgnoreCase)
+            && (!gameMenuLoad.IsCompleted || ActiveGameMenu is { Foreground: not null })) return;
 
         gameMenuCancellation?.Cancel();
-        if (requestedGameMenu != game)
+        if (requestedGameMenu != theme)
         {
             ReplaceGameMenu(null);
             IsGameMenuUnavailable = false;
         }
         gameMenuRoots = roots;
-        requestedGameMenu = game;
+        requestedGameMenu = theme;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(dependencies.LifetimeCancellation);
         gameMenuCancellation = cancellation;
-        gameMenuLoad = LoadGameMenuAsync(gameMenuLoad, game.Value, roots, cancellation);
+        gameMenuLoad = LoadGameMenuAsync(gameMenuLoad, theme, roots, cancellation);
     }
 
-    private async Task LoadGameMenuAsync(Task previous, GameId game, string[] roots, CancellationTokenSource cancellation)
+    private async Task LoadGameMenuAsync(Task previous, UiTheme theme, string[] roots, CancellationTokenSource cancellation)
     {
-        var current = ActiveGameMenu;
         GameMenuScene? loaded = null;
         try
         {
             await previous;
             cancellation.Token.ThrowIfCancellationRequested();
-            loaded = await GameMenuArtwork.LoadAsync(game, roots, Path.Combine(GlobalAppearanceDirectory, "menu-scenes"),
-                current, cancellation.Token);
+            loaded = await GameMenuArtwork.LoadAsync(theme, roots, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             ReplaceGameMenu(loaded);
-            IsGameMenuUnavailable = loaded is null;
+            IsGameMenuUnavailable = loaded.IsSeaOfSorrow && loaded.Foreground is null;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            if (!ReferenceEquals(loaded, current)) loaded?.Dispose();
+            loaded?.Dispose();
         }
         finally
         {

@@ -11,27 +11,31 @@ internal static class GameMenuArtwork
     internal static GameId? GameFor(UiTheme theme) => theme switch
     {
         UiTheme.HollowKnight => GameId.HollowKnight,
-        UiTheme.Silksong => GameId.Silksong,
+        UiTheme.Silksong or UiTheme.SeaOfSorrow => GameId.Silksong,
         _ => null
     };
 
-    internal static string? BundledAssetDirectory(GameId game) => game switch
+    internal static string[] SearchRoots(CrystalflySettings settings, InstanceRecord? selected)
     {
-        GameId.HollowKnight => HollowKnightBundledAssetDirectory,
-        GameId.Silksong => SilksongBundledAssetDirectory,
-        _ => null
-    };
-
-    internal static string[] SearchRoots(CrystalflySettings settings, InstanceRecord? selected, GameId game) => [];
-
-    internal static async Task<GameMenuScene?> LoadAsync(
-        GameId game, string[] roots, string cache, GameMenuScene? current, CancellationToken token)
-    {
-        if (BundledAssetDirectory(game) is not { } bundled) return null;
-        token.ThrowIfCancellationRequested();
-        if (current?.Game == game && string.Equals(current.CachePath, bundled, StringComparison.Ordinal)) return current;
-        return await Task.Run(() => GameMenuScene.LoadBundled(game, bundled, token), token).ConfigureAwait(false);
+        if (settings.Theme != UiTheme.SeaOfSorrow) return [];
+        // Capture only registered locations on the UI thread. Resolve the atlas on the worker.
+        return new[]
+        {
+            selected?.GameId == GameId.Silksong ? selected.RootPath : null,
+            settings.SelectedGameId == GameId.Silksong ? settings.VersionRoot : null,
+            settings.GameWorkspaces.FirstOrDefault(w => w.GameId == GameId.Silksong)?.VersionRoot
+        }.Concat(settings.GameDirectories.Where(d => d.GameId == GameId.Silksong).Select(d => d.Path))
+            .OfType<string>().Where(Path.IsPathFullyQualified).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
+
+    internal static Task<GameMenuScene> LoadAsync(UiTheme theme, string[] roots, CancellationToken token) =>
+        Task.Run(() => theme switch
+        {
+            UiTheme.HollowKnight => GameMenuScene.LoadBundled(GameId.HollowKnight, HollowKnightBundledAssetDirectory, token),
+            UiTheme.Silksong => GameMenuScene.LoadBundled(GameId.Silksong, SilksongBundledAssetDirectory, token),
+            UiTheme.SeaOfSorrow => GameMenuScene.LoadSeaOfSorrow(roots, token),
+            _ => throw new ArgumentOutOfRangeException(nameof(theme))
+        }, token);
 
     // Game versions and mods can use Unity formats that this optional reader cannot decode.
     internal static bool IsArtworkFailure(Exception error) =>
