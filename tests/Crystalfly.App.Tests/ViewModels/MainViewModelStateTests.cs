@@ -3567,15 +3567,11 @@ public sealed class MainViewModelStateTests : IDisposable
         var instanceRoot = test.CreateDirectory("instance");
         var versionRoot = test.CreateDirectory("versions");
         var record = Instance("practice", instanceRoot);
-        _ = test.CreateDirectory(
-            "versions",
-            ".crystalfly",
-            "instances",
-            record.Id,
-            "snapshots",
-            "snapshot-1",
-            "snapshot.json");
-        var viewModel = CreateViewModel();
+        // Snapshot browsing tolerates inaccessible metadata. Transaction recovery must still
+        // surface access errors when the primary journal is a directory and a backup exists.
+        var journal = test.CreateDirectory("versions", ".crystalfly", "transactions", "pending", "journal.json");
+        await File.WriteAllTextAsync(journal + ".bak", "{}");
+        await using var viewModel = CreateViewModel();
         viewModel.VersionRoot = versionRoot;
         SetPrivateField(viewModel, "detailsLoadGeneration", 1L);
         SetPrivateField(

@@ -102,7 +102,9 @@ public sealed class LaunchDependencyRepairTests
     [InlineData(GameId.HollowKnight, false)]
     [InlineData(GameId.HollowKnight, true)]
     [InlineData(GameId.Silksong, true, true)]
-    public async Task Mod_page_previews_only_dependencies_and_never_requests_removal(GameId game, bool confirm, bool useWrench = false)
+    [InlineData(GameId.Silksong, false, false, true)]
+    public async Task Mod_page_previews_only_dependencies_and_never_requests_removal(
+        GameId game, bool confirm, bool useWrench = false, bool graph = false)
     {
         await using var f = await Fixture.CreateAsync(game);
         f.Model.CurrentPage = "Manage";
@@ -113,7 +115,14 @@ public sealed class LaunchDependencyRepairTests
         var repair = game == GameId.Silksong
             ? manager.FindControl<Button>("RepairInstalledDependenciesButton")!
             : f.Window.FindControl<Button>("RepairHkDependenciesButton")!;
-        if (useWrench)
+        if (graph)
+        {
+            f.Model.Thunderstore.ShowInstalledGraphCommand.Execute(null);
+            UiInteraction.Layout(f.Window);
+            Assert.False(repair.IsEffectivelyVisible);
+            repair = manager.FindControl<Button>("RepairGraphDependenciesButton")!;
+        }
+        else if (useWrench)
         {
             f.Model.Thunderstore.SelectedInstalled = f.Model.Thunderstore.Installed.Single(item => item.FullName == "Author-Main");
             UiInteraction.Layout(f.Window);

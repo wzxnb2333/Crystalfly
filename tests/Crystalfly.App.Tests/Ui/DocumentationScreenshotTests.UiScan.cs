@@ -198,8 +198,7 @@ public sealed partial class DocumentationScreenshotTests
         fixture.Window.Show();
         fixture.Window.DataContext = model;
         model.Settings.SelectedMotionPreference = new(UiMotionPreference.Off, model.Loc["MotionOff"]);
-        Dispatcher.UIThread.RunJobs();
-        fixture.Window.UpdateLayout();
+        UiInteraction.Layout(fixture.Window);
         var binding = fixture.Window.FindControl<Grid>("SpeedrunLiveSplitBinding")!;
         Assert.True(binding.IsEffectivelyVisible);
         Assert.Equal("练习分段 Any Percent.lss", model.SpeedrunLiveSplitName);
@@ -225,14 +224,7 @@ public sealed partial class DocumentationScreenshotTests
         Assert.Equal(ActionBounds(delete).Right, ActionBounds(actions[1]).Right);
         Assert.Equal(ActionBounds(folder).Right, ActionBounds(reportButtons[0]).Right);
         Assert.Equal(ActionBounds(delete).Right, ActionBounds(reportButtons[1]).Right);
-        if (Environment.GetEnvironmentVariable("CRYSTALFLY_UI_SCAN_DIR") is { Length: > 0 } output)
-        {
-            Directory.CreateDirectory(output);
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
-            using var frame = fixture.Window.GetLastRenderedFrame();
-            Assert.NotNull(frame);
-            frame.Save(Path.Combine(output, "speedrun-livesplit.png"), new PngBitmapEncoderOptions());
-        }
+        UiInteraction.Capture(window, "speedrun-livesplit");
         model.SelectedSpeedrunInstance = original;
         Dispatcher.UIThread.RunJobs();
         Assert.False(model.HasSpeedrunLiveSplitBinding);

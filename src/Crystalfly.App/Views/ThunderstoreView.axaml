@@ -61,6 +61,16 @@
                         <Button Classes="cfp-icon" Content="{LucideIconContent Store, 16}" Command="{Binding BrowseMarketCommand}" ToolTip.Tip="{Binding Loc[TsBrowseMods]}" AutomationProperties.Name="{Binding Loc[TsBrowseMods]}"/>
                         <Button Classes="cfp-icon" Content="{LucideIconContent ListChecks, 16}" Command="{Binding SelectAllInstalledCommand}" ToolTip.Tip="{Binding Loc[SelectAll]}" AutomationProperties.Name="{Binding Loc[SelectAll]}"/>
                         <Button Classes="cfp-icon" Content="{LucideIconContent ShieldCheck, 16}" Command="{Binding CheckInstalledHealthCommand}" ToolTip.Tip="{Binding Loc[TsVerifyFiles]}" AutomationProperties.Name="{Binding Loc[TsVerifyFiles]}"/>
+                        <Button Name="RepairGraphDependenciesButton" Classes="cfp-icon" Foreground="{DynamicResource CfErrorBrush}"
+                                Content="{LucideIconContent Wrench, 16}" Command="{Binding PreviewRequiredModsCommand}"
+                                ToolTip.Tip="{Binding Loc[RepairDependencies]}" AutomationProperties.Name="{Binding Loc[RepairDependencies]}">
+                            <Button.IsVisible>
+                                <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                                    <Binding Path="HasRequiredModIssues"/>
+                                    <Binding Path="IsInstalledGraphVisible"/>
+                                </MultiBinding>
+                            </Button.IsVisible>
+                        </Button>
                     </WrapPanel>
             <Button Name="SelectTargetInstance" Grid.Column="2" Classes="cfp-secondary" MaxWidth="220" AutomationProperties.Name="{Binding Loc[SelectInstance]}" Command="{Binding ChooseInstanceCommand}" ToolTip.Tip="{Binding TargetName}" VerticalAlignment="Center"><TextBlock Text="{Binding TargetName}" MaxWidth="180" TextTrimming="CharacterEllipsis"/></Button>
             <Button Name="RefreshWorkspace" Grid.Column="3" Classes="cfp-icon" Content="{LucideIconContent RefreshCw, 16}" Command="{Binding RefreshCommand}" ToolTip.Tip="{Binding Loc[Refresh]}" AutomationProperties.Name="{Binding Loc[Refresh]}" VerticalAlignment="Center"/>
@@ -187,7 +197,13 @@
                 </ScrollViewer>
             </Grid>
             <Grid Name="InstalledWorkspace" Classes="cfp-subpage" RowDefinitions="Auto,Auto,*,Auto" ColumnDefinitions="*,Auto" RowSpacing="0" ColumnSpacing="12">
-                <Border Grid.ColumnSpan="2" Classes="cfp-error cfp-state-motion" Margin="0,0,0,8" IsVisible="{Binding HasRequiredModIssues}">
+                <Border Grid.ColumnSpan="2" Classes="cfp-error cfp-state-motion" Margin="0,0,0,8">
+                    <Border.IsVisible>
+                        <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                            <Binding Path="HasRequiredModIssues"/>
+                            <Binding Path="IsInstalledListVisible"/>
+                        </MultiBinding>
+                    </Border.IsVisible>
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <TextBlock Text="{Binding Loc[DependencyProblem]}" VerticalAlignment="Center"/>
                         <Button Grid.Column="1" Name="RepairInstalledDependenciesButton" Classes="cfp-secondary"

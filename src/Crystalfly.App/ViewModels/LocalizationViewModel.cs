@@ -2541,6 +2541,9 @@ public sealed class LocalizationViewModel : ViewModelBase
         if (exception is Crystalfly.Core.Instances.InstanceOwnershipConflictException) return this["ErrorInstanceOwnershipConflict"];
         if (exception is GameConfigurationChangedException) return this["ConfigChangedOnDisk"];
         if (exception is Crystalfly.Core.Saves.SaveChangedException) return this["SaveChangedOnDisk"];
+        // A truncated HTTP response is a network failure, even though its inner exception derives from IOException.
+        if (exception is HttpRequestException { StatusCode: null, InnerException: HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded } })
+            return this["ErrorNetworkRequestFailed"];
         if (Culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
             return Crystalfly.Localization.ErrorTextLocalizer.ForException(exception);
         var key = LocalizedErrorKey(exception);
