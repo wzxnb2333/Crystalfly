@@ -4,6 +4,12 @@ using Crystalfly.Core.Runtime;
 
 namespace Crystalfly.Core.Tests.Runtime;
 
+// The legacy launch fixture must briefly use the real executable name. Other test
+// collections check for that process before touching instance files.
+[CollectionDefinition(nameof(IsolatedPlayerProcess), DisableParallelization = true)]
+public sealed class IsolatedPlayerProcess { }
+
+[Collection(nameof(IsolatedPlayerProcess))]
 public sealed class IsolatedGameLaunchTests
 {
     [Fact]

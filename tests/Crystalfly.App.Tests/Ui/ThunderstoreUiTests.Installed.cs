@@ -171,12 +171,11 @@ public sealed partial class ThunderstoreUiTests
             model.SelectAllInstalledCommand.Execute(null);
             Assert.Equal(names.Length, model.SelectedInstalledCount);
             model.ShowInstalledGraphCommand.Execute(null);
-            Layout(window);
+            UiInteraction.Layout(window);
             var graph = view.FindControl<DependencyGraphView>("InstalledDependencyGraph")!;
             Assert.True(graph.IsEffectivelyVisible);
             Assert.False(view.FindControl<Border>("InstalledDetails")!.IsEffectivelyVisible);
             Assert.True(graph.Bounds.Width > width - 60);
-            Capture("graph");
             Assert.True(graph.Bounds.Height >= view.FindControl<Grid>("InstalledWorkspace")!.Bounds.Height - 124, $"Graph: {graph.Bounds}; workspace: {view.FindControl<Grid>("InstalledWorkspace")!.Bounds}");
             Assert.Equal(6, model.InstalledGraph.Edges.Count);
             Assert.Single(model.InstalledGraph.Nodes, item => item.IsMissing);
@@ -194,7 +193,8 @@ public sealed partial class ThunderstoreUiTests
                 Assert.False(bounds.Intersects(inspectorBounds), $"Node {bounds} behind inspector {inspectorBounds}.");
             }
             inspector.IsExpanded = true;
-            Layout(window);
+            // Commit the expanded panel's hit-test geometry even when screenshots are disabled.
+            UiInteraction.Layout(window);
             Assert.InRange(inspector.Bounds.Height, 36, 300);
             var details = view.FindControl<ScrollViewer>("SilksongGraphInspectorScroll")!;
             var tools = details.GetVisualDescendants().OfType<Button>()
