@@ -8,6 +8,8 @@ namespace Crystalfly.Core.Loaders;
 
 public sealed class LoaderManager
 {
+    internal const string ModdingApiRoot = "hollow_knight_Data/Managed";
+
     private readonly string _instanceRoot;
     private readonly string _transactionRoot;
     private readonly string _receiptPath;
@@ -250,15 +252,15 @@ public sealed class LoaderManager
     public async Task UninstallAsync(CancellationToken cancellationToken = default)
     {
         var receipt = await RequireVerifiedReceiptAsync(cancellationToken);
-        EnsureNoDependentFiles(receipt.LoaderState);
-        EnsureBackupRoot(receipt.BackupRoot);
+        EnsureRollbackMetadata(receipt);
+        EnsureNoDependentFiles(receipt);
         var targetRoot = GetCommonDirectory(_instanceRoot, Path.GetDirectoryName(_receiptPath)!);
         using var workspace = CreateStateWorkspace(targetRoot, ".crystalfly-loader-uninstall-");
         var staging = workspace.CreateDirectory("staging");
         var stagedInstanceRoot = ResolveAtOrUnderRoot(
             staging,
             Normalize(Path.GetRelativePath(targetRoot, _instanceRoot)));
-        var removals = RestoreOriginals(receipt, stagedInstanceRoot)
+        var removals = (await RestoreOriginalsAsync(receipt, stagedInstanceRoot, cancellationToken))
             .Select(path => Normalize(Path.GetRelativePath(
                 targetRoot,
                 ResolveUnderRoot(_instanceRoot, path))))
@@ -294,7 +296,7 @@ public sealed class LoaderManager
         var size = manifest.SizeBytes;
         if (previousReceipt is not null)
         {
-            EnsureBackupRoot(previousReceipt.BackupRoot);
+            EnsureRollbackMetadata(previousReceipt);
         }
         var loaderState = loaderStateOverride ?? GetLoaderState(manifest.Id);
         if (loaderState is not (LoaderState.ModdingApi or LoaderState.BepInEx))
@@ -324,7 +326,7 @@ public sealed class LoaderManager
 
         var packageStaging = workspace.CreateDirectory("staging");
         var prefix = loaderState == LoaderState.ModdingApi
-            ? "hollow_knight_Data/Managed"
+            ? ModdingApiRoot
             : string.Empty;
         var packageContentRoot = GetPackageContentRoot(extracted, loaderState);
         CopyTree(packageContentRoot, ResolveAtOrUnderRoot(packageStaging, prefix));
@@ -353,7 +355,7 @@ public sealed class LoaderManager
             stagedFiles, previousReceipt, stagedBackupRoot, cancellationToken);
         List<string> removals = previousReceipt is null
             ? []
-            : RestoreObsoleteOriginals(previousReceipt, stagedFiles.Keys, stagedInstanceRoot)
+            : (await RestoreOriginalsAsync(previousReceipt, stagedInstanceRoot, cancellationToken, stagedFiles))
                 .Select(path => Normalize(Path.GetRelativePath(
                     targetRoot,
                     ResolveUnderRoot(_instanceRoot, path))))
@@ -410,9 +412,10 @@ public sealed class LoaderManager
                 backupRelativePath = old.BackupRelativePath;
                 if (backupRelativePath is not null)
                 {
-                    CopyFile(
+                    await CopyOriginalAsync(
                         ResolveBackup(previousReceipt!, backupRelativePath),
-                        ResolveUnderRoot(stagedBackupRoot, backupRelativePath));
+                        ResolveUnderRoot(stagedBackupRoot, backupRelativePath),
+                        originalHash!, backupRelativePath, cancellationToken);
                 }
             }
             else
@@ -422,7 +425,8 @@ public sealed class LoaderManager
                 {
                     originalHash = await HashFileAsync(targetPath, cancellationToken);
                     backupRelativePath = staged.Key;
-                    CopyFile(targetPath, ResolveUnderRoot(stagedBackupRoot, backupRelativePath));
+                    await CopyOriginalAsync(targetPath, ResolveUnderRoot(stagedBackupRoot, backupRelativePath),
+                        originalHash, backupRelativePath, cancellationToken);
                 }
                 else
                 {
@@ -441,46 +445,42 @@ public sealed class LoaderManager
         return result;
     }
 
-    private IReadOnlyList<string> RestoreObsoleteOriginals(
-        InstalledPackageReceipt receipt,
-        IEnumerable<string> stagedRelativePaths,
-        string stagingRoot)
+    private static async Task CopyOriginalAsync(
+        string source, string target, string expectedHash, string relativePath, CancellationToken cancellationToken)
     {
-        var staged = stagedRelativePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var removals = new List<string>();
-        foreach (var old in receipt.Files.Where(file => !staged.Contains(file.RelativePath)))
+        cancellationToken.ThrowIfCancellationRequested();
+        CopyFile(source, target);
+        // Verify the staged bytes before the transaction replaces or retires the only rollback copy.
+        if (!StringComparer.OrdinalIgnoreCase.Equals(expectedHash, await HashFileAsync(target, cancellationToken)))
         {
-            if (old.BackupRelativePath is null)
-            {
-                if (File.Exists(ResolveUnderRoot(_instanceRoot, old.RelativePath)))
-                {
-                    removals.Add(old.RelativePath);
-                }
-            }
-            else
-            {
-                CopyFile(
-                    ResolveBackup(receipt, old.BackupRelativePath),
-                    ResolveUnderRoot(stagingRoot, old.RelativePath));
-            }
+            throw new InvalidDataException($"Loader backup SHA-256 mismatch: '{relativePath}'.");
         }
-        return removals;
     }
 
-    private IReadOnlyList<string> RestoreOriginals(InstalledPackageReceipt receipt, string stagingRoot)
+    private async Task<IReadOnlyList<string>> RestoreOriginalsAsync(
+        InstalledPackageReceipt receipt,
+        string stagingRoot,
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string>? replacementFiles = null)
     {
         var removals = new List<string>();
         foreach (var file in receipt.Files)
         {
-            if (file.BackupRelativePath is null)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (replacementFiles?.ContainsKey(file.RelativePath) == true)
+            {
+                continue;
+            }
+            if (file.BackupRelativePath is not null)
+            {
+                await CopyOriginalAsync(
+                    ResolveBackup(receipt, file.BackupRelativePath),
+                    ResolveUnderRoot(stagingRoot, file.RelativePath),
+                    file.OriginalSha256!, file.RelativePath, cancellationToken);
+            }
+            else if (replacementFiles is null || File.Exists(ResolveUnderRoot(_instanceRoot, file.RelativePath)))
             {
                 removals.Add(file.RelativePath);
-            }
-            else
-            {
-                CopyFile(
-                    ResolveBackup(receipt, file.BackupRelativePath),
-                    ResolveUnderRoot(stagingRoot, file.RelativePath));
             }
         }
         return removals;
@@ -512,19 +512,34 @@ public sealed class LoaderManager
         return receipt;
     }
 
-    private void EnsureNoDependentFiles(LoaderState loaderState)
+    private void EnsureNoDependentFiles(InstalledPackageReceipt receipt)
     {
-        var roots = loaderState == LoaderState.BepInEx
+        // Same-family extras do not make the installed receipt drift, but would leave a
+        // non-vanilla instance after the transaction has already discarded that receipt.
+        var owned = receipt.Files.Select(file => Normalize(file.RelativePath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var managed = Path.Combine(_instanceRoot, ModdingApiRoot);
+        var isBepInEx = receipt.LoaderState == LoaderState.BepInEx;
+        var markers = isBepInEx
+            ? new[] { Path.Combine(_instanceRoot, "doorstop_config.ini"), Path.Combine(_instanceRoot, "winhttp.dll") }
+            : Directory.EnumerateFiles(managed, "MMHOOK_TeamCherry*.dll", SearchOption.TopDirectoryOnly)
+                .Append(Path.Combine(managed, "MMHOOK_Assembly-CSharp.dll"));
+        foreach (var marker in markers.Where(File.Exists))
+        {
+            EnsureOwned(marker);
+        }
+        var roots = isBepInEx
             ? new[]
             {
+                Path.Combine(_instanceRoot, "BepInEx", "core"),
                 Path.Combine(_instanceRoot, "BepInEx", "plugins"),
                 Path.Combine(_instanceRoot, "BepInEx", "patchers")
             }
-            : new[] { Path.Combine(_instanceRoot, "hollow_knight_Data", "Managed", "Mods") };
+            : new[] { Path.Combine(managed, "Mods") };
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = false
         };
         foreach (var root in roots)
         {
@@ -537,11 +552,19 @@ public sealed class LoaderManager
                 throw new InvalidOperationException(
                     $"Remove loader-dependent files before changing the loader: '{Normalize(Path.GetRelativePath(_instanceRoot, root))}'.");
             }
-            var file = Directory.EnumerateFiles(root, "*", options).FirstOrDefault();
-            if (file is not null)
+            foreach (var file in Directory.EnumerateFiles(root, "*", options))
+            {
+                EnsureOwned(file);
+            }
+        }
+
+        void EnsureOwned(string file)
+        {
+            var relative = Normalize(Path.GetRelativePath(_instanceRoot, file));
+            if (!owned.Contains(relative))
             {
                 throw new InvalidOperationException(
-                    $"Remove loader-dependent files before changing the loader: '{Normalize(Path.GetRelativePath(_instanceRoot, file))}'.");
+                    $"Remove loader-dependent files before changing the loader: '{relative}'.");
             }
         }
     }
@@ -634,7 +657,10 @@ public sealed class LoaderManager
         string targetRoot,
         ICollection<string> removals)
     {
-        removals.Add(Normalize(Path.GetRelativePath(targetRoot, _receiptPath)));
+        if (File.Exists(_receiptPath))
+        {
+            removals.Add(Normalize(Path.GetRelativePath(targetRoot, _receiptPath)));
+        }
         if (File.Exists(_receiptPath + ".bak"))
         {
             removals.Add(Normalize(Path.GetRelativePath(targetRoot, _receiptPath + ".bak")));
@@ -667,6 +693,22 @@ public sealed class LoaderManager
                 "The system temporary directory must be outside the loader state transaction root.");
         }
         return new TemporaryDirectory(temporaryRoot, prefix);
+    }
+
+    private void EnsureRollbackMetadata(InstalledPackageReceipt receipt)
+    {
+        if (string.IsNullOrWhiteSpace(receipt.BackupRoot))
+        {
+            throw new InvalidOperationException("This loader has no rollback metadata; its original files cannot be restored.");
+        }
+        EnsureBackupRoot(receipt.BackupRoot);
+        foreach (var file in receipt.Files)
+        {
+            if ((file.OriginalSha256 is null) != (file.BackupRelativePath is null))
+            {
+                throw new InvalidDataException($"Incomplete loader backup metadata: '{file.RelativePath}'.");
+            }
+        }
     }
 
     private void EnsureBackupRoot(string path)
@@ -766,7 +808,7 @@ public sealed class LoaderManager
             return extractedRoot;
         }
 
-        var managedRoot = Path.Combine(extractedRoot, "hollow_knight_Data", "Managed");
+        var managedRoot = Path.Combine(extractedRoot, ModdingApiRoot);
         return Directory.Exists(managedRoot) ? managedRoot : extractedRoot;
     }
 

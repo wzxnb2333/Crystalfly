@@ -63,7 +63,9 @@ public partial class MainViewModel
         LaunchInstance: async (command, _) =>
         {
             SelectProtocolInstance(command.InstanceId!);
-            await LaunchGameCoreAsync(force: false);
+            // Only the UI lock ends at successful registration. Keep the protocol task
+            // serialized and owned by PendingExecution through game exit or shutdown.
+            await LaunchGameCoreAsync(force: false, onProcessRegistered: () => IsExternalCommandRunning = false);
         },
         OpenModLocation: (command, _) => OpenProtocolModLocationAsync(command),
         ImportPresetShare: async (command, _) =>

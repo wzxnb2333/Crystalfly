@@ -26,7 +26,8 @@ public enum LaunchIssueCode
     ModLoaderMismatch,
     LoaderCompatibilityUnverified,
     GameDataMissing,
-    SteamSaveProfileUnavailable
+    SteamSaveProfileUnavailable,
+    OutdatedDependency
 }
 
 public sealed record LaunchPreflightIssue

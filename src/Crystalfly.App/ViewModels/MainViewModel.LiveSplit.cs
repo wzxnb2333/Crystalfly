@@ -35,6 +35,15 @@ public partial class MainViewModel
                 || current.Purpose == InstancePurpose.General)
                 throw new InvalidDataException("The speedrun instance identity changed.");
             await InstanceSidecar.SaveAsync(current with { SpeedrunLiveSplitPath = normalized }, lifetimeCancellation.Token);
+            // The generic refresh for a non-launcher instance only checks loader and mod state.
+            // Update the stored projection too, or the next launch will open the previous .lss.
+            if (SelectedInstance?.Record != record && lastInstanceProjection?.Any(item => item.Record == record) == true)
+            {
+                lastInstanceProjection = lastInstanceProjection.Select(item => item.Record == record
+                    ? (item.Record with { SpeedrunLiveSplitPath = normalized }, item.LoaderState, item.LoaderReceipt, item.ModCount)
+                    : item).ToArray();
+                ReprojectInstances();
+            }
         }, target);
     }
 

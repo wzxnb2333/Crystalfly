@@ -32,6 +32,40 @@ public sealed class LocalLoaderPackageManifestTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Assembly-CSharp.dll")]
+    [InlineData("hollow_knight_Data/Managed/Assembly-CSharp.dll")]
+    public async Task Local_modding_api_archive_uses_the_declared_game_path_exactly_once(string archiveEntry)
+    {
+        const string relative = "hollow_knight_Data/Managed/Assembly-CSharp.dll";
+        var package = CreateZip((archiveEntry, "patched"));
+        var manifestPath = await WriteManifestAsync(package, managedFiles: [relative]);
+        var local = await LocalLoaderPackageManifest.LoadAsync(manifestPath, "build-1");
+        string instance = Path.Combine(_root, "instance");
+        string assembly = Path.Combine(instance, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(assembly)!);
+        await File.WriteAllTextAsync(assembly, "vanilla");
+        var manager = new LoaderManager(instance, Path.Combine(_root, "transactions"), Path.Combine(_root, "state", "loader.json"));
+
+        var receipt = await manager.InstallLocalFromFileAsync(local);
+
+        Assert.False(receipt.IsVerified);
+        Assert.Equal(relative, Assert.Single(receipt.Files).RelativePath);
+        Assert.Equal("patched", await File.ReadAllTextAsync(assembly));
+        await manager.UninstallAsync();
+        Assert.Equal("vanilla", await File.ReadAllTextAsync(assembly));
+    }
+
+    [Fact]
+    public async Task Local_modding_api_rejects_mixed_layouts_instead_of_ignoring_flat_files()
+    {
+        const string prefix = "hollow_knight_Data/Managed/";
+        var package = CreateZip(("loader.dll", "flat"), (prefix + "api.dll", "prefixed"));
+        var manifestPath = await WriteManifestAsync(package, managedFiles: [prefix + "loader.dll", prefix + "api.dll"]);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => LocalLoaderPackageManifest.LoadAsync(manifestPath, "build-1"));
+    }
+
+    [Theory]
     [InlineData("hollow_knight_Data/Managed/Assembly-CSharp.dll")]
     [InlineData("hollow_knight_Data/Managed/loader.dll,hollow_knight_Data/Managed/extra.dll")]
     public async Task Load_rejects_managed_files_that_do_not_exactly_match_zip_files(string declared)

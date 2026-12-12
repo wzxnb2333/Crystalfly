@@ -249,7 +249,7 @@ public sealed partial class ThunderstoreViewModel
     }
 
     private string PlanText(ThunderstoreInstallPlan plan) => string.Join(Environment.NewLine, plan.Packages.Select(item =>
-        $"{DisplayName(item.Package.FullName, item.Package.Name)} ({item.Package.FullName})  {item.PreviousVersion ?? "—"} → {item.Version.VersionNumber}{(item.Pinned ? " [" + loc["TsPinned"] + "]" : "")}"));
+        $"{DisplayName(item.Package.FullName, item.Package.Name)} ({item.Package.FullName})  {PlanVersionChange(item)}"));
 
     private void ResetDocument()
     {

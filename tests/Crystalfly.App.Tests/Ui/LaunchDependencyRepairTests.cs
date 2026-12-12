@@ -11,6 +11,7 @@ using Crystalfly.App.Views;
 using Crystalfly.App.Views.Dialogs;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Networking;
 using Crystalfly.Core.Packages;
 using Crystalfly.Core.Runtime;
 using Crystalfly.Core.Serialization;
@@ -20,6 +21,26 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed class LaunchDependencyRepairTests
 {
+    [AvaloniaFact]
+    public async Task Launch_warning_cannot_acknowledge_or_force_a_different_instance()
+    {
+        await using var f = await Fixture.CreateAsync(GameId.HollowKnight);
+        f.Model.LaunchPreflight = new(true, true, true, true, [f.Issue with { Severity = LaunchIssueSeverity.Warning }]);
+        UiInteraction.Layout(f.Window);
+        UiInteraction.Click(f.Window, f.Window.FindControl<Button>("LaunchIssuesButton")!);
+        await UiInteraction.UntilAsync(() => f.Find<LaunchIssuesDialogView>() is not null);
+        var issues = f.Find<LaunchIssuesDialogView>()!;
+        var dialog = Assert.IsType<LaunchIssuesDialogViewModel>(issues.DataContext);
+        Assert.True(dialog.ShowDoNotRemind);
+        dialog.DoNotRemind = true;
+        f.SetTarget(f.Target with { RootPath = Path.Combine(f.Root, "another-library", f.Target.Id) });
+        UiInteraction.Click(f.Window, ButtonFor(issues, dialog.ForceLaunchCommand));
+        await UiInteraction.UntilAsync(() => !issues.IsAttachedToVisualTree());
+        Assert.Null(f.Model.AcknowledgeLaunchWarningsCommand.ExecutionTask);
+        Assert.Null(f.Model.ForceLaunchGameCommand.ExecutionTask);
+        Assert.Equal(0, f.Launches);
+    }
+
     [AvaloniaTheory]
     [InlineData(GameId.Silksong, false)]
     [InlineData(GameId.Silksong, true)]
@@ -216,6 +237,32 @@ public sealed class LaunchDependencyRepairTests
         Assert.Equal(0, f.NetworkCalls);
     }
 
+    [AvaloniaFact]
+    public async Task Silksong_queue_conflict_keeps_the_repair_preview_instead_of_reporting_success()
+    {
+        using var policy = new NetworkPolicy(isOffline: true);
+        await using var f = await Fixture.CreateAsync(GameId.Silksong, "disabled", policy);
+        var catalog = await AtomicJsonStore.ReadAsync<ThunderstoreCatalog>(Path.Combine(f.Root, "catalog.json"));
+        var installed = await AtomicJsonStore.ReadAsync<ThunderstoreInstallState>(
+            Path.Combine(f.Target.RootPath, ThunderstoreInstallService.MetadataDirectory, "installed.json"));
+        var loaderOnly = new ThunderstoreDependencyResolver(catalog).Resolve(
+            f.Target.GameId, f.Target.BuildId,
+            [(SilksongLoaderAdapter.PackageName, SilksongLoaderAdapter.PackageVersion)], installed.Packages);
+        Assert.DoesNotContain("Author-Library", loaderOnly.RequiredEnabled);
+        var existing = ThunderstoreQueueExecutor.Create(f.Target, loaderOnly, "Loader", repair: false);
+        await f.Queue.EnqueueAsync(existing);
+
+        var market = f.Model.Thunderstore;
+        await market.PreviewLaunchDependencyRepairAsync(f.Target, [f.Issue]);
+        Assert.True(market.HasPlan);
+        await market.ConfirmInstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(f.Model.Loc["TsQueueConflict"], market.Error);
+        Assert.True(market.HasPlan);
+        Assert.Equal(existing.Id, Assert.Single(f.Queue.Groups).Id);
+        Assert.Equal(0, f.NetworkCalls);
+    }
+
     private static Button ButtonFor(Control view, object command) => view.GetVisualDescendants().OfType<Button>()
         .Single(button => ReferenceEquals(button.Command, command));
 
@@ -236,7 +283,7 @@ public sealed class LaunchDependencyRepairTests
             .GetField("<SelectedInstance>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(Model, new InstanceItemViewModel(record, record.BuildId, "loader", 1));
 
-        public static async Task<Fixture> CreateAsync(GameId game, string? failure = null)
+        public static async Task<Fixture> CreateAsync(GameId game, string? failure = null, INetworkPolicy? queuePolicy = null)
         {
             var f = new Fixture();
             await CrystalflySettingsStore.SaveAsync(Path.Combine(f.Root, "settings.json"), new()
@@ -245,7 +292,8 @@ public sealed class LaunchDependencyRepairTests
                 ErrorReportingEnabled = false, MotionPreference = UiMotionPreference.Off,
                 Language = UiLanguage.SimplifiedChinese
             });
-            f.Queue = new(Path.Combine(f.Root, "queue.json"), new NoOpExecutor(), () => false, TimeSpan.FromMilliseconds(10));
+            f.Queue = new(Path.Combine(f.Root, "queue.json"), new NoOpExecutor(), () => false,
+                TimeSpan.FromMilliseconds(10), networkPolicy: queuePolicy);
             await f.Queue.InitializeAsync();
             f.Model = new(f.Root, launchOverride: () => { f.Launches++; return Task.CompletedTask; },
                 downloadQueueOverride: f.Queue, gameProcessRunningOverride: () => false,
@@ -284,7 +332,7 @@ public sealed class LaunchDependencyRepairTests
                     new ThunderstoreInstallState { Packages = failure is "pinned" or "disabled" ? [root, new() { FullName = "Author-Library", Version = failure == "pinned" ? "1.0.0" : "2.0.0", Enabled = false, Pinned = failure == "pinned", ArchiveSha256 = new string('A', 64) }] : [root] });
                 var ts = new ThunderstoreViewModel(f.Model.Loc, new(f.client, catalogPath), new(f.client, Path.Combine(f.Root, "cache")),
                     () => f.Model.SelectedInstance?.Record, () => true,
-                    async group => { await f.Queue.EnqueueAsync(group); }, () => Task.CompletedTask,
+                    f.Model.EnqueueThunderstoreAsync, () => Task.CompletedTask,
                     installOffline: (_, _, _) => throw new InvalidOperationException("Launch repair must be queued after confirmation"),
                     getInstallTargets: () => [f.Target, f.Target with { Id = "other", Name = "Other", RootPath = Path.Combine(f.Root, "other") }]);
                 typeof(MainViewModel).GetField("thunderstore", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(f.Model, ts);

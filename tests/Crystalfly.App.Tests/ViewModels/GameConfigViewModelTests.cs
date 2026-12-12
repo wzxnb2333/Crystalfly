@@ -117,6 +117,125 @@ public sealed class GameConfigViewModelTests : IDisposable
         Assert.Equal(0.2, viewModel.ReducedCameraShake);
     }
 
+    [Fact]
+    public async Task Display_only_edit_leaves_external_ini_and_history_byte_for_byte_untouched()
+    {
+        await WriteConfigAsync("; header\r\n[Custom]\r\nFog=0\r\nFog=1\r\n[Empty]\r\n");
+        var model = new GameConfigViewModel(ConfigPath);
+        await model.LoadAsync();
+        await File.AppendAllTextAsync(ConfigPath, "\n[External]\nNewSetting=yes\n");
+        var before = await File.ReadAllBytesAsync(ConfigPath);
+        model.UseDisplaySettings = true;
+        model.DisplayWidth = 2560;
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.False(model.IsDirty);
+        Assert.Equal(before, await File.ReadAllBytesAsync(ConfigPath));
+        Assert.False(File.Exists(ConfigPath + ".bak"));
+        Assert.Equal(2560, (await GameDisplaySettingsStore.LoadAsync(model.DisplaySettingsPath, GameId.HollowKnight)).Width);
+    }
+
+    [Fact]
+    public async Task Ini_only_edit_preserves_comments_duplicate_rows_and_empty_sections()
+    {
+        const string original = "; header\n[Custom]\nFog=0\n# second\nFog=1\n[Empty]\n";
+        await WriteConfigAsync(original);
+        var model = new GameConfigViewModel(ConfigPath);
+        await model.LoadAsync();
+        model.ReducedCameraShake = 0.75;
+        await model.SaveCommand.ExecuteAsync(null);
+        var ini = await AppConfigService.LoadAsync(ConfigPath);
+        Assert.Equal("0", ini.GetValue("Custom", "Fog"));
+        Assert.Equal(["0", "1"], ini.GetSection("Custom")!.KeyValues.Select(item => item.Value));
+        Assert.NotNull(ini.GetSection("Empty"));
+        Assert.Contains("; header", ini.ToString());
+        Assert.Contains("# second", ini.ToString());
+        Assert.Equal(original, await File.ReadAllTextAsync(ConfigPath + ".bak"));
+        Assert.False(File.Exists(model.DisplaySettingsPath));
+
+        model.Entries.Last(entry => entry.Key == "Fog").Value = "2";
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.False(model.IsDirty);
+        ini = await AppConfigService.LoadAsync(ConfigPath);
+        Assert.Equal(["0", "2"], ini.GetSection("Custom")!.KeyValues.Select(item => item.Value));
+        Assert.Equal("0.75", ini.GetValue("Accessibility", "ReducedCameraShake"));
+    }
+
+    [Theory]
+    [InlineData("ini")]
+    [InlineData("display")]
+    [InlineData("backup")]
+    public async Task Changed_configuration_or_history_rejects_both_writes_and_preserves_edits(string changed)
+    {
+        await WriteConfigAsync("[Custom]\nFog=0\n");
+        var model = new GameConfigViewModel(ConfigPath);
+        var display = new GameDisplaySettings { Enabled = true };
+        await GameDisplaySettingsStore.SaveAsync(model.DisplaySettingsPath, display, GameId.HollowKnight);
+        await model.LoadAsync();
+        model.ReducedCameraShake = 0.75;
+        model.DisplayWidth = 2560;
+        var location = changed switch
+        {
+            "ini" => ConfigPath,
+            "display" => model.DisplaySettingsPath,
+            _ => ConfigPath + ".bak"
+        };
+        await File.AppendAllTextAsync(location, " ");
+        var before = await File.ReadAllBytesAsync(ConfigPath);
+        var displayBefore = await File.ReadAllBytesAsync(model.DisplaySettingsPath);
+        Exception? error = null;
+        model.OperationErrorChanged += ex => error = ex;
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.IsType<GameConfigurationChangedException>(error);
+        Assert.True(model.IsDirty);
+        Assert.Equal(0.75, model.ReducedCameraShake);
+        Assert.Equal(2560, model.DisplayWidth);
+        Assert.Equal(before, await File.ReadAllBytesAsync(ConfigPath));
+        Assert.Equal(displayBefore, await File.ReadAllBytesAsync(model.DisplaySettingsPath));
+        Assert.False(File.Exists(model.DisplaySettingsPath + ".bak"));
+    }
+
+    [Fact]
+    public async Task Blocked_second_domain_does_not_leave_partial_ini_and_can_retry()
+    {
+        const string original = "[Accessibility]\nReducedCameraShake=0.2";
+        await WriteConfigAsync(original);
+        var model = new GameConfigViewModel(ConfigPath);
+        await model.LoadAsync();
+        model.ReducedCameraShake = 0.75;
+        model.UseDisplaySettings = true;
+        Directory.CreateDirectory(model.DisplaySettingsPath);
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.True(model.IsDirty);
+        Assert.Equal(original, await File.ReadAllTextAsync(ConfigPath));
+        Assert.False(File.Exists(ConfigPath + ".bak"));
+        Directory.Delete(model.DisplaySettingsPath);
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.False(model.IsDirty);
+        Assert.Equal(original, await File.ReadAllTextAsync(ConfigPath + ".bak"));
+        Assert.True(File.Exists(model.DisplaySettingsPath));
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{\"enabled\":true,\"width\":0}")]
+    public async Task Replacing_a_broken_display_primary_keeps_the_last_readable_backup(string broken)
+    {
+        var model = new GameConfigViewModel(ConfigPath);
+        await GameDisplaySettingsStore.SaveAsync(model.DisplaySettingsPath + ".bak",
+            new GameDisplaySettings { Enabled = true, Width = 1600 }, GameId.HollowKnight);
+        var backup = await File.ReadAllBytesAsync(model.DisplaySettingsPath + ".bak");
+        await File.WriteAllTextAsync(model.DisplaySettingsPath, broken);
+        await model.LoadAsync();
+        Assert.Equal(1600, model.DisplayWidth);
+        model.DisplayWidth = 2560;
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.False(model.IsDirty);
+        Assert.Equal(backup, await File.ReadAllBytesAsync(model.DisplaySettingsPath + ".bak"));
+        Assert.Equal(1600, (await GameDisplaySettingsStore.LoadAsync(model.DisplaySettingsPath + ".bak", GameId.HollowKnight)).Width);
+        Assert.Equal(2560, (await GameDisplaySettingsStore.LoadAsync(model.DisplaySettingsPath, GameId.HollowKnight)).Width);
+        Assert.False(File.Exists(ConfigPath));
+    }
+
     private async Task WriteConfigAsync(string content)
     {
         Directory.CreateDirectory(directory);

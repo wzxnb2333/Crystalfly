@@ -46,7 +46,7 @@ public static class CatalogProvider
     {
         var embedded = EmbeddedCatalog.Load();
         GameCatalog? cache = null;
-        if (File.Exists(cachePath))
+        if (File.Exists(cachePath) || File.Exists(cachePath + ".bak"))
         {
             try
             {
@@ -55,7 +55,8 @@ public static class CatalogProvider
                 ValidateCatalog(candidate, CatalogMerger.Merge(embedded, candidate, null));
                 cache = FilterToEmbeddedBuilds(embedded, candidate);
             }
-            catch (Exception exception) when (exception is IOException or JsonException or InvalidDataException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or JsonException or InvalidDataException)
             {
             }
         }
@@ -74,7 +75,6 @@ public static class CatalogProvider
             ValidateSource(candidate);
             ValidateCatalog(candidate, CatalogMerger.Merge(embedded, null, candidate));
             candidate = FilterToEmbeddedBuilds(embedded, candidate);
-            await AtomicJsonStore.WriteAsync(cachePath, candidate, cancellationToken);
             remote = candidate;
         }
         catch (Exception exception) when (exception is HttpRequestException
@@ -83,6 +83,18 @@ public static class CatalogProvider
             or InvalidDataException
             || exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
+        }
+
+        if (remote is not null)
+        {
+            try
+            {
+                await AtomicJsonStore.WriteAsync(cachePath, remote, cancellationToken);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Caching is best-effort; the current session can use this validated remote catalog.
+            }
         }
 
         return CatalogMerger.Merge(embedded, cache, remote, customCatalogs);

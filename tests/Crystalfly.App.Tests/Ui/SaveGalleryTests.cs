@@ -168,6 +168,20 @@ public sealed class SaveGalleryTests
             editor.SearchText = "modData.unmapped";
             var mod = Assert.Single(editor.DisplayedEntries);
             mod.Value = "changed";
+            foreach (var (language, expected) in new[]
+            {
+                (UiLanguage.English, "Discard edits and reload save"),
+                (UiLanguage.SimplifiedChinese, "放弃编辑并重新读取存档")
+            })
+            {
+                vm.SelectedLanguage = new(language, language.ToString());
+                Layout();
+                var reset = workspace.GetVisualDescendants().OfType<Button>()
+                    .Single(button => ReferenceEquals(button.Command, editor.ResetCommand));
+                Assert.True(reset.IsEffectivelyVisible && reset.IsEffectivelyEnabled);
+                Assert.Equal(expected, ToolTip.GetTip(reset));
+                Assert.Equal(expected, AutomationProperties.GetName(reset));
+            }
             Assert.False(vm.ChooseSaveSource(snapshot));
             vm.SelectPageCommand.Execute("Launch");
             vm.SelectManageTabCommand.Execute("Config");
@@ -212,7 +226,9 @@ public sealed class SaveGalleryTests
                 Assert.False(empty.Exists);
                 var importer = Assert.IsType<SaveEditorViewModel>(await vm.OpenGallerySlotAsync(empty));
                 Assert.Equal(empty.Path, importer.ImportSlot);
-                await importer.ImportFileAsync(Path.Combine(live, prefix, "user1.dat"), importer.ImportSlot);
+                var input = Path.Combine(live, prefix, "user1.dat");
+                var preview = await importer.PreviewImportAsync(input, importer.ImportSlot);
+                await importer.ImportFileAsync(input, importer.ImportSlot, preview);
                 Assert.Equal(empty.Path, importer.SelectedSlot);
                 Assert.Contains("1250", await service.DecryptSaveAsync("practice", null, empty.Path));
                 vm.ExitSaveEditorCommand.Execute(null);
@@ -251,7 +267,7 @@ public sealed class SaveGalleryTests
             vm.ExitSaveEditorCommand.Execute(null);
             await vm.SaveGallery!.Loading;
             recovery = Assert.IsType<SaveEditorViewModel>(await vm.OpenGallerySlotAsync(vm.SaveGallery.Cards[2]));
-            foreach (var operation in new[] { "cancel", "running", "confirm" })
+            foreach (var operation in new[] { "cancel", "changed", "running", "confirm" })
             {
                 var import = window.ImportSaveFileAsync(() => Task.FromResult<string?>(replacement));
                 await UiInteraction.UntilAsync(() => window.GetVisualDescendants().OfType<Crystalfly.App.Views.Dialogs.ConfirmationDialogView>().Any());
@@ -266,6 +282,7 @@ public sealed class SaveGalleryTests
                     return dialog.IsKeyboardFocusWithin;
                 });
                 vm.IsGameRunning = operation == "running";
+                if (operation == "changed") await WriteSlot(prefix + "user2.dat", 4, 999);
                 UiInteraction.Layout(window);
                 Assert.True(dialog.IsKeyboardFocusWithin);
                 var cmd = operation == "cancel" ? details.CancelCommand : details.ConfirmCommand;
@@ -275,6 +292,11 @@ public sealed class SaveGalleryTests
                 vm.IsGameRunning = false;
                 if (operation == "running")
                     recovery = Assert.IsType<SaveEditorViewModel>(await vm.OpenGallerySlotAsync(vm.SaveGallery!.Cards[2]));
+                if (operation == "changed")
+                {
+                    Assert.Contains(vm.Loc["SaveImportChanged"], vm.ErrorMessage);
+                    await File.WriteAllBytesAsync(replacement, replacementBytes);
+                }
                 if (operation != "confirm") Assert.Equal(corruptBytes, await File.ReadAllBytesAsync(Path.Combine(live, damaged.Path)));
                 Assert.Equal(replacementBytes, await File.ReadAllBytesAsync(replacement));
             }

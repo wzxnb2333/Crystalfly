@@ -7,8 +7,10 @@ public sealed class InstanceRenameServiceTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), $"crystalfly-rename-{Guid.NewGuid():N}");
 
-    [Fact]
-    public async Task Rename_moves_instance_directory_and_updates_sidecar()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Rename_moves_instance_directory_and_updates_sidecar(bool nested)
     {
         var source = Directory.CreateDirectory(Path.Combine(root, "Old Name")).FullName;
         await File.WriteAllTextAsync(Path.Combine(source, "hollow_knight.exe"), "game");
@@ -16,6 +18,7 @@ public sealed class InstanceRenameServiceTests : IDisposable
         {
             Id = "instance-id",
             Name = "Old Name",
+            SpeedrunLiveSplitPath = Path.Combine(nested ? source : source + " external", "splits", "run.lss"),
             RootPath = source,
             BuildId = "1.5.78.11833",
             CreatedAt = DateTimeOffset.UtcNow
@@ -27,6 +30,8 @@ public sealed class InstanceRenameServiceTests : IDisposable
         Assert.False(Directory.Exists(source));
         Assert.Equal(Path.Combine(root, "New Name"), renamed.RootPath);
         Assert.Equal("New Name", renamed.Name);
+        Assert.Equal(nested ? Path.Combine(renamed.RootPath, "splits", "run.lss") : original.SpeedrunLiveSplitPath,
+            renamed.SpeedrunLiveSplitPath);
         Assert.Equal(renamed, await InstanceSidecar.LoadAsync(renamed.RootPath));
         Assert.Equal("game", await File.ReadAllTextAsync(Path.Combine(renamed.RootPath, "hollow_knight.exe")));
     }

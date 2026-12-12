@@ -896,6 +896,12 @@ public partial class MainWindow : Window
         }
         var repairTarget = viewModel.SelectedInstance?.Record;
         var repairIssues = viewModel.LaunchPreflight.Issues.ToArray();
+        var launchRoot = viewModel.VersionRoot;
+        bool LaunchTargetStillCurrent() => DataContext == viewModel && !closeRequested && viewModel.CanNavigate
+            && repairTarget is not null && viewModel.SelectedInstance?.Record == repairTarget
+            && viewModel.SelectedGameId == repairTarget.GameId
+            && string.Equals(launchRoot, viewModel.VersionRoot, StringComparison.OrdinalIgnoreCase)
+            && !viewModel.IsSelectedInstanceRunning && viewModel.LaunchPreflight.CanForceLaunch;
         var running = viewModel.IsSelectedInstanceRunning;
         var canForce = !running && viewModel.LaunchPreflight.CanForceLaunch;
         var dialogViewModel = new LaunchIssuesDialogViewModel(
@@ -925,13 +931,15 @@ public partial class MainWindow : Window
                     await PreviewLaunchDependencyRepairAsync(viewModel, repairTarget!, repairIssues);
                 return;
             }
-            if (result is null || !result.ForceLaunch || viewModel.IsSelectedInstanceRunning)
+            if (result is null || !result.ForceLaunch || !canForce || !LaunchTargetStillCurrent()
+                || !repairIssues.SequenceEqual(viewModel.LaunchPreflight.Issues))
             {
                 return;
             }
             if (result.DoNotRemind)
             {
                 await viewModel.AcknowledgeLaunchWarningsCommand.ExecuteAsync(null);
+                if (!LaunchTargetStillCurrent()) return;
             }
             await viewModel.ForceLaunchGameCommand.ExecuteAsync(null);
         }

@@ -3,6 +3,13 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using Crystalfly.App.Tests.Ui;
+using Crystalfly.App.ViewModels.Dialogs;
+using Crystalfly.App.Views;
+using Crystalfly.App.Views.Dialogs;
 using Crystalfly.Core.LocalLow;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Instances;
@@ -16,6 +23,289 @@ namespace Crystalfly.App.Tests.ViewModels;
 public sealed class LaunchReliabilityTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), $"crystalfly-launch-{Guid.NewGuid():N}");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Speedrun_card_launch_uses_its_own_instance_and_splits_after_selecting_another_version(bool silksong)
+    {
+        var lss = Path.Combine(root, "A.lss");
+        var speedrun = (silksong ? await CreateSilksongInstanceAsync() : CreateInstance()) with
+        {
+            Purpose = silksong ? InstancePurpose.CustomSpeedrun : InstancePurpose.OfficialSpeedrun,
+            SpeedrunTemplateId = silksong ? null : "runtime-patches-1578",
+            SpeedrunLiveSplitPath = lss
+        };
+        var regular = new InstanceRecord
+        {
+            Id = "regular-b", Name = "B", GameId = speedrun.GameId, BuildId = "unknown",
+            RootPath = Path.Combine(Path.GetDirectoryName(speedrun.RootPath)!, "B")
+        };
+        var game = GameDefinition.Get(regular.GameId);
+        Directory.CreateDirectory(Path.Combine(regular.RootPath, game.DataDirectoryName));
+        Directory.CreateDirectory(Path.Combine(GetStateRoot(regular), "local-low"));
+        await File.WriteAllTextAsync(Path.Combine(regular.RootPath, game.ExecutableName), "game");
+        await File.WriteAllTextAsync(Path.Combine(regular.RootPath, game.GlobalGameManagersPath), "data");
+        await File.WriteAllTextAsync(lss, "<Run />");
+        await InstanceSidecar.SaveAsync(speedrun);
+        await InstanceSidecar.SaveAsync(regular);
+        var launched = new List<InstanceRecord?>();
+        var opened = new List<string>();
+        MainViewModel? current = null;
+        await using var model = CreateViewModel(speedrun, () =>
+        {
+            launched.Add(current?.SelectedInstance?.Record);
+            return Task.CompletedTask;
+        }, openLiveSplit: opened.Add);
+        current = model;
+        var card = new InstanceItemViewModel(speedrun, speedrun.BuildId, "Vanilla", 0);
+        var other = new InstanceItemViewModel(regular, regular.BuildId, "Vanilla", 0);
+        model.Instances.Instances.Add(card);
+        model.Instances.Instances.Add(other);
+        model.Instances.SpeedrunInstances.Add(card);
+        model.SelectPageCommand.Execute("Speedrun");
+        model.SelectedSpeedrunInstance = card;
+        model.SelectPageCommand.Execute("Versions");
+        model.Instances.SelectInstanceForLaunchCommand.Execute(other);
+        await WaitUntilAsync(() => !model.IsLoadingInstanceDetails);
+        model.SelectPageCommand.Execute("Speedrun");
+        Assert.Equal(regular, model.SelectedInstance?.Record);
+        Assert.Equal(speedrun, model.SelectedSpeedrunInstance?.Record);
+
+        // A missing/stale command parameter must never fall back to the general launcher.
+        await model.LaunchSpeedrunGameCommand.ExecuteAsync(null);
+        await model.LaunchSpeedrunGameCommand.ExecuteAsync(other);
+        await model.LaunchSpeedrunGameCommand.ExecuteAsync(card with { Record = speedrun with { RootPath = regular.RootPath } });
+        Assert.Empty(launched);
+        Assert.Empty(opened);
+        Assert.Equal(regular, model.SelectedInstance?.Record);
+
+        await model.LaunchSpeedrunGameCommand.ExecuteAsync(card);
+        Assert.Null(model.ErrorMessage);
+        Assert.Equal(speedrun, Assert.Single(launched));
+        Assert.Equal(lss, Assert.Single(opened));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Dirty_config_is_preserved_until_saved_or_reset_before_launch(bool force)
+    {
+        var record = CreateInstance();
+        var launches = 0;
+        await using var model = CreateViewModel(record, () => { launches++; return Task.CompletedTask; });
+        model.SelectPageCommand.Execute("Manage");
+        model.SelectManageTabCommand.Execute("Config");
+        await WaitUntilAsync(() => model.GameConfig?.IsLoaded == true);
+        var config = Assert.IsType<GameConfigViewModel>(model.GameConfig);
+        config.UseDisplaySettings = true;
+        config.DisplayWidth = 2560;
+        config.ReducedCameraShake = 0.84;
+        model.SelectPageCommand.Execute("Launch");
+        var command = force ? model.ForceLaunchGameCommand : model.LaunchGameCommand;
+        await command.ExecuteAsync(null);
+        Assert.Equal(0, launches);
+        Assert.Equal("Manage", model.CurrentPage);
+        Assert.Equal("Config", model.CurrentManageTab);
+        Assert.Equal(model.Loc["ConfigSaveBeforeLaunch"], model.ErrorMessage);
+        Assert.Same(config, model.GameConfig);
+        Assert.True(config.IsDirty);
+        Assert.Equal(2560, config.DisplayWidth);
+        Assert.Equal(0.84, config.ReducedCameraShake);
+
+        await config.ResetCommand.ExecuteAsync(null);
+        model.SelectPageCommand.Execute("Launch");
+        await command.ExecuteAsync(null);
+        Assert.Equal(1, launches);
+    }
+
+    [AvaloniaFact]
+    public async Task Protocol_launch_unlocks_navigation_after_registration_but_remains_serial_until_exit()
+    {
+        var record = CreateInstance();
+        var message = $"crystalfly://instance/launch?id={record.Id}";
+        var command = ProtocolCommandParser.Parse(message);
+        var transitions = new List<(bool Locked, bool Tracked)>();
+        StreamWriter? input = null;
+        MainViewModel? current = null;
+        var lockedAtSpawn = false;
+        await using var model = CreateViewModel(record, null, info =>
+        {
+            lockedAtSpawn = current is { IsExternalCommandRunning: true, IsWorkspaceEnabled: false, IsGameRunning: false };
+            Assert.Equal(record.RootPath, info.WorkingDirectory);
+            var child = StartInputFixture();
+            input = child.StandardInput;
+            return child;
+        });
+        current = model;
+        model.Instances.Instances.Add(model.SelectedInstance!);
+        model.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainViewModel.IsExternalCommandRunning))
+                transitions.Add((model.IsExternalCommandRunning, model.IsGameRunning && model.IsSelectedInstanceRunning));
+        };
+        var window = new MainWindow { Width = 1100, Height = 720 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            window.ResumeExternalCommands();
+            window.EnqueueExternalMessage(message);
+            await UiInteraction.UntilAsync(() => window.GetVisualDescendants().OfType<ConfirmationDialogView>().Any());
+            var prompt = Assert.Single(window.GetVisualDescendants().OfType<ConfirmationDialogView>());
+            var confirmation = Assert.IsType<ConfirmationDialogViewModel>(prompt.DataContext);
+            Assert.Contains(record.Name, confirmation.Target);
+            Assert.Null(input);
+            UiInteraction.Click(window, prompt.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.Command == confirmation.ConfirmCommand));
+            await UiInteraction.UntilAsync(() => model.IsGameRunning && !model.IsBusy && !prompt.IsAttachedToVisualTree());
+
+            Assert.True(lockedAtSpawn);
+            Assert.Equal([(true, false), (false, true)], transitions);
+            Assert.True(model.CanNavigate);
+            Assert.False(model.CanAttemptLaunch);
+            Assert.False(model.CanExecuteProtocolCommand(command, out var reason));
+            Assert.Equal(model.Loc["ExternalCommandGameRunning"], reason);
+            var busy = await Assert.ThrowsAsync<InvalidOperationException>(() => model.ExecuteProtocolCommandAsync(command));
+            Assert.Equal(model.Loc["ExternalCommandBusy"], busy.Message);
+            var navigation = window.FindControl<StackPanel>("TopNavigationButtons")!;
+            Assert.True(navigation.IsEnabled);
+            UiInteraction.Click(window, navigation.Children.OfType<Button>()
+                .Single(button => Equals(button.CommandParameter, "Speedrun")));
+            Assert.True(model.IsSpeedrunPage);
+
+            // Incoming links wait at the window gate, unlike a direct service call.
+            window.EnqueueExternalMessage(message);
+            UiInteraction.Layout(window);
+            Assert.Empty(window.GetVisualDescendants().OfType<ConfirmationDialogView>());
+            input!.Close();
+            await UiInteraction.UntilAsync(() => window.GetVisualDescendants().OfType<ConfirmationDialogView>().Any());
+            var queued = Assert.Single(window.GetVisualDescendants().OfType<ConfirmationDialogView>());
+            var next = Assert.IsType<ConfirmationDialogViewModel>(queued.DataContext);
+            Assert.Contains(record.Name, next.Target);
+            UiInteraction.Click(window, queued.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.Command == next.CancelCommand));
+            Assert.False(model.IsGameRunning);
+            Assert.False(model.IsSelectedInstanceRunning);
+            Assert.True(model.CanExecuteProtocolCommand(command, out _));
+            Assert.True(model.CanNavigate);
+            Assert.Equal([(true, false), (false, true)], transitions);
+        }
+        finally
+        {
+            input?.Close();
+            typeof(MainWindow).GetField("closeAfterDispose", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
+            window.Close();
+        }
+    }
+
+    [Fact]
+    public async Task Protocol_launch_shutdown_joins_the_owned_task_once_without_terminating_the_game()
+    {
+        var record = CreateInstance();
+        var command = ProtocolCommandParser.Parse($"crystalfly://instance/launch?id={record.Id}");
+        var cleanups = 0;
+        StreamWriter? input = null;
+        Process? observer = null;
+        await using var model = CreateViewModel(record, null, _ =>
+        {
+            var child = StartInputFixture();
+            input = child.StandardInput;
+            observer = Process.GetProcessById(child.Id);
+            return child;
+        }, disposeSteam: () => { cleanups++; return Task.CompletedTask; });
+        model.Instances.Instances.Add(model.SelectedInstance!);
+        var run = model.ExecuteProtocolCommandAsync(command);
+        try
+        {
+            await WaitUntilAsync(() => model.IsGameRunning && !model.IsBusy);
+            Assert.False(run.IsCompleted);
+            var shutdown = model.DisposeAsync().AsTask();
+            Assert.Same(shutdown, model.DisposeAsync().AsTask());
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(run.IsCompletedSuccessfully);
+            Assert.Equal(1, cleanups);
+            Assert.False(model.IsExternalCommandRunning);
+            Assert.False(model.IsSelectedInstanceRunning);
+            Assert.False(observer!.HasExited);
+        }
+        finally
+        {
+            input?.Close();
+            if (observer is not null)
+            {
+                using (observer) await observer.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Protocol_launch_failure_releases_the_workspace_without_registering_a_game()
+    {
+        var record = CreateInstance();
+        var command = ProtocolCommandParser.Parse($"crystalfly://instance/launch?id={record.Id}");
+        var attempts = 0;
+        await using var model = CreateViewModel(record, null, _ => { attempts++; return null; });
+        model.Instances.Instances.Add(model.SelectedInstance!);
+        var transitions = new List<(bool Locked, bool Running)>();
+        model.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainViewModel.IsExternalCommandRunning))
+                transitions.Add((model.IsExternalCommandRunning, model.IsGameRunning));
+        };
+
+        await model.ExecuteProtocolCommandAsync(command);
+        Assert.Equal(1, attempts);
+        Assert.NotNull(model.ErrorMessage);
+        Assert.Equal([(true, false), (false, false)], transitions);
+        Assert.False(model.IsSelectedInstanceRunning);
+        Assert.True(model.CanNavigate);
+        Assert.True(model.CanExecuteProtocolCommand(command, out _));
+    }
+
+    private static Process StartInputFixture()
+    {
+        // A fixture process that exits on EOF, independent of game installs and timing.
+        var info = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("cmd.exe", "/D /Q /C set /p wait=")
+            : new ProcessStartInfo("/bin/cat");
+        info.UseShellExecute = false;
+        info.CreateNoWindow = true;
+        info.RedirectStandardInput = true;
+        return Process.Start(info)!;
+    }
+
+    [Fact]
+    public async Task Exiting_game_reopens_config_after_a_running_preflight_snapshot()
+    {
+        var record = CreateInstance();
+        StreamWriter? input = null;
+        await using var model = CreateViewModel(record, null, _ =>
+        {
+            var child = StartInputFixture();
+            input = child.StandardInput;
+            return child;
+        });
+        model.SelectPageCommand.Execute("Manage");
+        model.SelectManageTabCommand.Execute("Config");
+        await WaitUntilAsync(() => model.GameConfig?.IsLoaded == true);
+        var run = model.LaunchGameCommand.ExecuteAsync(null);
+        try
+        {
+            await WaitUntilAsync(() => model.IsGameRunning && !model.IsBusy);
+            Assert.Null(model.GameConfig);
+            model.LaunchPreflight = LaunchPreflightEvaluator.Evaluate(
+                false, true, LoaderState.Vanilla, [], true, true, gameProcessRunning: true);
+        }
+        finally
+        {
+            input?.Close();
+            await run.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        Assert.False(model.IsSelectedInstanceRunning);
+        Assert.Equal("Config", model.CurrentManageTab);
+        Assert.True(model.GameConfig?.IsLoaded);
+    }
 
     [Fact]
     public async Task Running_game_opens_its_bound_lss_without_waiting_for_game_exit()
@@ -505,11 +795,13 @@ public sealed class LaunchReliabilityTests : IDisposable
         InstanceRecord record,
         Func<Task>? launch,
         Func<ProcessStartInfo, Process?>? processStarter = null,
-        Action<string>? openLiveSplit = null)
+        Action<string>? openLiveSplit = null,
+        Func<Task>? disposeSteam = null)
     {
         var viewModel = new MainViewModel(
             Path.Combine(root, "app-data"),
             launchOverride: launch,
+            disposeSteamOverride: disposeSteam,
             gameProcessRunningOverride: () => false,
             sharedLocalLowPathOverride: Path.Combine(root, "shared-saves"),
             startGameProcessOverride: processStarter,
@@ -529,15 +821,19 @@ public sealed class LaunchReliabilityTests : IDisposable
         Path.Combine(Path.GetDirectoryName(record.RootPath)!, ".crystalfly",
             record.GameId == GameId.Silksong ? "games/silksong/instances" : "instances", record.Id);
 
-    [Fact]
-    public async Task Launch_uses_persisted_instance_display_arguments_without_touching_real_preferences()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Launch_uses_persisted_instance_display_arguments_without_touching_real_preferences(bool useBackup)
     {
         var record = CreateInstance();
-        await GameDisplaySettingsStore.SaveAsync(GameDisplaySettingsStore.GetPath(GetStateRoot(record)), new()
+        var path = GameDisplaySettingsStore.GetPath(GetStateRoot(record));
+        await GameDisplaySettingsStore.SaveAsync(useBackup ? path + ".bak" : path, new()
         {
             Enabled = true, Width = 2560, Height = 1440,
             WindowMode = GameWindowMode.Windowed, FrameRateMode = GameFrameRateMode.Limited, FrameRateLimit = 144
         }, record.GameId);
+        if (useBackup) await File.WriteAllTextAsync(path, "{\"enabled\":true,\"width\":0}");
         ProcessStartInfo? launched = null;
         await using var model = CreateViewModel(record, null, processStarter: info =>
         {

@@ -99,9 +99,11 @@ public partial class MainWindow
 
     private async void RenameSelectedSpeedrunEnvironment(object? sender, RoutedEventArgs eventArgs)
     {
-        if (DataContext is MainViewModel { SelectedSpeedrunInstance: { } instance } viewModel)
+        if (DataContext is MainViewModel { CanNavigate: true, IsGameRunning: false } viewModel
+            && sender is Button { CommandParameter: InstanceItemViewModel target }
+            && viewModel.ResolveSpeedrunActionTarget(target) is { } instance)
         {
-            await ShowRenameInstanceDialogAsync(viewModel, instance);
+            await ShowRenameInstanceDialogAsync(viewModel, instance, fromSpeedrunCard: true);
         }
     }
 

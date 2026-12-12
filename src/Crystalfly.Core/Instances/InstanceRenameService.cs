@@ -68,7 +68,12 @@ public static class InstanceRenameService
                 Directory.Move(intermediate, destination);
             }
             moved = true;
-            var renamed = existing with { Name = name, RootPath = destination };
+            var renamed = existing with
+            {
+                Name = name,
+                RootPath = destination,
+                SpeedrunLiveSplitPath = GameDirectoryMigrationService.RelocateBoundFile(existing.SpeedrunLiveSplitPath, source, destination)
+            };
             await InstanceSidecar.SaveAsync(renamed, cancellationToken);
             return renamed;
         }

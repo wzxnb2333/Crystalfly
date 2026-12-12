@@ -421,6 +421,9 @@ public sealed class DownloadQueueRenderingTests
             Assert.DoesNotContain(groupViewModel.Error!, visibleTexts);
             Assert.True(groupViewModel.CanRetry);
             Assert.True(groupViewModel.CanCancel);
+            var retryAll = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button =>
+                ReferenceEquals(button.Command, viewModel.DownloadCenter.RetryAllCommand));
+            Assert.True(retryAll.IsEffectivelyEnabled);
 
             var details = Assert.Single(window.GetVisualDescendants().OfType<Expander>(), expander =>
                 expander.Header is TextBlock header && header.Text == viewModel.Loc["QueueDetails"]);

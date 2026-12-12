@@ -27,6 +27,12 @@ public sealed class ApplicationUpdateService
 {
     private static readonly TimeSpan CheckInterval = TimeSpan.FromDays(1);
     private const int CopyBufferSize = 81920;
+    private static readonly TimeSpan MaximumReadIdle = TimeSpan.FromSeconds(30);
+
+    private static TimeSpan ReadIdleLimit(HttpClient client) =>
+        client.Timeout == Timeout.InfiniteTimeSpan || client.Timeout > MaximumReadIdle
+            ? MaximumReadIdle
+            : client.Timeout;
 
     private readonly HttpClient manifestHttpClient;
     private readonly HttpClient assetHttpClient;
@@ -171,6 +177,7 @@ public sealed class ApplicationUpdateService
 
             try
             {
+                linkedCancellation.CancelAfter(ReadIdleLimit(manifestHttpClient));
                 using var response = await manifestHttpClient.GetAsync(
                     manifestUri,
                     HttpCompletionOption.ResponseHeadersRead,
@@ -183,6 +190,8 @@ public sealed class ApplicationUpdateService
                 }
                 response.EnsureSuccessStatusCode();
 
+                // ResponseHeadersRead ends HttpClient's timeout before the body arrives.
+                linkedCancellation.CancelAfter(ReadIdleLimit(manifestHttpClient));
                 string document = await ReadManifestDocumentAsync(
                     response.Content,
                     linkedCancellation.Token).ConfigureAwait(false);
@@ -212,6 +221,10 @@ public sealed class ApplicationUpdateService
                 !cancellationToken.IsCancellationRequested && networkPolicy.IsOffline)
             {
                 return new(ApplicationUpdateCheckStatus.Offline);
+            }
+            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new HttpRequestException("The update manifest request timed out.", exception);
             }
         }
         finally
@@ -266,6 +279,9 @@ public sealed class ApplicationUpdateService
 
         try
         {
+            // The shared package client allows long downloads, but not 30 minutes of silence.
+            var idleLimit = ReadIdleLimit(assetHttpClient);
+            linkedCancellation.CancelAfter(idleLimit);
             using var response = await assetHttpClient.GetAsync(
                 assetUri,
                 HttpCompletionOption.ResponseHeadersRead,
@@ -278,8 +294,10 @@ public sealed class ApplicationUpdateService
                 throw new InvalidDataException("The update asset size does not match the manifest.");
             }
 
+            linkedCancellation.CancelAfter(idleLimit);
             await using Stream source = await response.Content.ReadAsStreamAsync(
                 linkedCancellation.Token).ConfigureAwait(false);
+            linkedCancellation.CancelAfter(Timeout.InfiniteTimeSpan);
             await using var destination = new FileStream(
                 tempPath,
                 new FileStreamOptions
@@ -300,9 +318,12 @@ public sealed class ApplicationUpdateService
             {
                 while (true)
                 {
+                    // The deadline is for lack of network progress, not the whole download.
+                    linkedCancellation.CancelAfter(idleLimit);
                     int bytesRead = await source.ReadAsync(
                         buffer.AsMemory(0, CopyBufferSize),
                         linkedCancellation.Token).ConfigureAwait(false);
+                    linkedCancellation.CancelAfter(Timeout.InfiniteTimeSpan);
                     if (bytesRead == 0)
                     {
                         break;
@@ -357,9 +378,15 @@ public sealed class ApplicationUpdateService
 
             return tempPath;
         }
-        catch
+        catch (Exception exception)
         {
             File.Delete(tempPath);
+            if (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                if (onlineCancellationToken.IsCancellationRequested) throw new OfflineModeException();
+                // Only explicit user cancellation should return to the idle dialog.
+                throw new HttpRequestException("The update download timed out.", exception);
+            }
             throw;
         }
     }

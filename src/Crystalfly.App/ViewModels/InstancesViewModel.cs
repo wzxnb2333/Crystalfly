@@ -278,7 +278,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
             await dependencies.RefreshInstancesQuietly();
             var renamed = Instances.FirstOrDefault(instance => instance.Id == instanceId);
             dependencies.SetSelectedInstance(renamed);
-            if (selected.Record.Purpose == InstancePurpose.OfficialSpeedrun)
+            if (selected.Record.Purpose is InstancePurpose.OfficialSpeedrun or InstancePurpose.CustomSpeedrun)
             {
                 dependencies.SetSelectedSpeedrunInstance(renamed);
                 dependencies.SetCurrentPage("Speedrun");

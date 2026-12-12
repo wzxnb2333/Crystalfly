@@ -5,6 +5,16 @@ namespace Crystalfly.Core.Tests.Saves;
 public sealed class SaveGameEditorTests
 {
     [Theory]
+    [InlineData("""{"area":null}""")]
+    [InlineData("""{"items":[null]}""")]
+    public void Rebuild_rejects_edits_that_would_silently_be_written_as_null(string json)
+    {
+        var entry = Assert.Single(SaveGameEditor.Flatten(json));
+        Assert.Equal(json, SaveGameEditor.Rebuild(json, [entry]));
+        Assert.Throws<FormatException>(() => SaveGameEditor.Rebuild(json, [entry with { Value = "Dirtmouth" }]));
+    }
+
+    [Theory]
     [InlineData("9007199254740993")]
     [InlineData("9223372036854775807")]
     [InlineData("0.1234567890123456789012345678")]

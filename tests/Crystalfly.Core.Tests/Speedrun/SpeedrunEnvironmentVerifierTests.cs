@@ -134,6 +134,50 @@ public sealed class SpeedrunEnvironmentVerifierTests : IDisposable
     }
 
     [Fact]
+    public async Task A_valid_backup_cannot_certify_a_broken_live_configuration()
+    {
+        var fixture = await CreateFixtureAsync();
+        var path = fixture.Request.RuntimePatchesConfigurationPath;
+        File.Copy(path, path + ".bak");
+        await File.WriteAllTextAsync(path, "{broken");
+
+        var report = (await fixture.Verifier.VerifyAndWriteReportAsync(fixture.Request)).Report;
+
+        Assert.False(report.IsReadyToLaunch);
+        Assert.False(report.IsOfficiallyVerified);
+        Assert.Null(report.RuntimePatchesConfiguration);
+        Assert.Contains(report.Issues, issue => issue.Code == SpeedrunIssueCode.InvalidRuntimePatchesConfiguration);
+        Assert.Equal("{broken", await File.ReadAllTextAsync(path));
+        Assert.Equal(new RuntimePatchesConfiguration(), await RuntimePatchesConfiguration.ReadAsync(path));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_manifest_core_file_is_checked_once_and_does_not_break_reporting(bool mismatch)
+    {
+        var fixture = await CreateFixtureAsync();
+        var game = new SpeedrunFileRule
+        {
+            RelativePath = "hollow_knight.exe",
+            Sha256 = mismatch ? new string('0', 64) : fixture.Request.ExpectedBuild.ExecutableSha256!,
+            Kind = SpeedrunFileKind.Game
+        };
+        var request = fixture.Request with
+        {
+            FileManifest = fixture.Request.FileManifest with { Files = [.. fixture.Request.FileManifest.Files, game] }
+        };
+
+        var result = await fixture.Verifier.VerifyAndWriteReportAsync(request);
+
+        Assert.True(File.Exists(result.ReportPath));
+        Assert.Single(result.Report.Files, file => file.RelativePath == game.RelativePath);
+        Assert.Equal(!mismatch, result.Report.IsOfficiallyVerified);
+        if (mismatch)
+            Assert.Contains(result.Report.Issues, issue => issue.Code == SpeedrunIssueCode.HashMismatch);
+    }
+
+    [Fact]
     public async Task Enabled_rule_sensitive_features_warn_but_do_not_block_launch()
     {
         VerificationFixture fixture = await CreateFixtureAsync("1.4.3.2");

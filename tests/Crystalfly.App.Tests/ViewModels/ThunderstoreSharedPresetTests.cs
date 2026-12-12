@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Crystalfly.App.Downloads;
 using Crystalfly.App.ViewModels;
 using Crystalfly.Core.Models;
@@ -8,6 +9,81 @@ namespace Crystalfly.App.Tests.ViewModels;
 
 public sealed partial class ThunderstoreViewModelTests
 {
+    [Theory]
+    [InlineData("shared")]
+    [InlineData("json")]
+    [InlineData("zip")]
+    public async Task Retargeting_an_import_uses_only_original_requests_and_the_new_instances_state(string route)
+    {
+        var wanted = Package("Author", "Wanted", "1.0.0");
+        var unrelated = Package("Author", "Unrelated", "1.0.0");
+        var existing = Package("Author", "Existing", "1.0.0");
+        var loader = Package("silksong_modding", "BepInExPack_Silksong", "1.0.3");
+        var catalogPath = Path.Combine(root, "retarget.json");
+        await AtomicJsonStore.WriteAsync(catalogPath, new ThunderstoreCatalog { Packages = [wanted, unrelated, existing, loader] });
+        var first = new InstanceRecord { Id = "first", GameId = GameId.Silksong, Name = "First", BuildId = "build", RootPath = Path.Combine(root, "first") };
+        var second = first with { Id = "second", Name = "Second", RootPath = Path.Combine(root, "second") };
+        foreach (var target in new[] { first, second })
+        {
+            var extra = target == first ? unrelated : existing;
+            await AtomicJsonStore.WriteAsync(Path.Combine(target.RootPath, ThunderstoreInstallService.MetadataDirectory, "installed.json"),
+                new ThunderstoreInstallState { Packages = [
+                    new() { FullName = extra.FullName, Version = "1.0.0", Enabled = false, ArchiveSha256 = new string('A', 64) },
+                    new() { FullName = loader.FullName, Version = SilksongLoaderAdapter.PackageVersion, IsLoader = true,
+                        RuntimeVersion = SilksongLoaderAdapter.RuntimeVersion, ArchiveSha256 = SilksongLoaderAdapter.Sha256 }
+                ] });
+        }
+        using var client = new HttpClient(new Handler(() => throw new InvalidOperationException("No network")));
+        DownloadQueueGroup? queued = null;
+        var vm = new ThunderstoreViewModel(new(), new(client, catalogPath), new(client, Path.Combine(root, "cache")),
+            () => first, () => true, group => { queued = group; return Task.CompletedTask; }, () => Task.CompletedTask,
+            getInstallTargets: () => [first, second]);
+        await vm.RefreshCommand.ExecuteAsync(null);
+        var preset = new ThunderstorePreset("Practice", first.GameId, first.BuildId, [new(wanted.FullName, "1.0.0", false, true)]);
+        if (route == "shared") await vm.ImportSharedPresetAsync(first, preset);
+        else if (route == "json")
+        {
+            var path = Path.Combine(root, "preset.json");
+            await AtomicJsonStore.WriteAsync(path, preset);
+            await vm.ImportPresetAsync(path);
+        }
+        else
+        {
+            var path = Path.Combine(root, "wanted.zip");
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                using var writer = new StreamWriter(archive.CreateEntry("manifest.json").Open());
+                writer.Write("""{"name":"Wanted","version_number":"1.0.0","dependencies":[]}""");
+            }
+            await vm.ImportZipAsync(path);
+        }
+
+        Assert.True(vm.HasPlan, vm.Error);
+        await vm.SelectInstallTargetAsync(second);
+        await vm.SelectInstallTargetAsync(first);
+        await vm.SelectInstallTargetAsync(second);
+        Assert.Null(vm.Error);
+        Assert.Null(queued);
+        await vm.ConfirmInstallCommand.ExecuteAsync(null);
+
+        Assert.NotNull(queued);
+        Assert.Equal(second.Id, queued.TargetInstanceId);
+        var plan = Assert.IsType<ThunderstoreInstallPlan>(queued.ThunderstorePlan);
+        Assert.DoesNotContain(plan.Packages, item => item.Package.FullName == unrelated.FullName);
+        Assert.DoesNotContain(unrelated.FullName, plan.RequiredEnabled);
+        Assert.DoesNotContain(existing.FullName, plan.RequiredEnabled);
+        var kept = Assert.Single(plan.Packages, item => item.Package.FullName == existing.FullName);
+        Assert.Null(kept.DesiredEnabled);
+        Assert.Null(kept.DesiredPinned);
+        var requested = Assert.Single(plan.Packages, item => item.Package.Name == wanted.Name);
+        if (route == "zip") Assert.True(requested.IsLocal);
+        else
+        {
+            Assert.False(requested.DesiredEnabled);
+            Assert.True(requested.DesiredPinned);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -39,8 +115,10 @@ public sealed partial class ThunderstoreViewModelTests
         Assert.Equal(switchTarget ? vm.Loc["TsTargetChanged"] : null, vm.Error);
     }
 
-    [Fact]
-    public async Task Shared_preset_previews_saved_version_and_state_before_confirmation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Shared_preset_previews_saved_version_and_state_before_confirmation(bool previouslyPinned)
     {
         var package = Package("Author", "Main", "2.0.0") with
         {
@@ -51,18 +129,28 @@ public sealed partial class ThunderstoreViewModelTests
         await AtomicJsonStore.WriteAsync(catalogPath, new ThunderstoreCatalog { Packages = [package, loader] });
         using var http = new HttpClient(new Handler(() => throw new InvalidOperationException("No network")));
         var target = new InstanceRecord { Id = "silk", GameId = GameId.Silksong, Name = "Silk", BuildId = "target-build", RootPath = Path.Combine(root, "game") };
+        var statePath = Path.Combine(target.RootPath, ThunderstoreInstallService.MetadataDirectory, "installed.json");
+        if (previouslyPinned)
+            await AtomicJsonStore.WriteAsync(statePath, new ThunderstoreInstallState { Packages = [
+                new() { FullName = package.FullName, Version = "1.0.0", Enabled = true, Pinned = true, ArchiveSha256 = new string('A', 64) }
+            ] });
         DownloadQueueGroup? queued = null;
         var vm = new ThunderstoreViewModel(new(), new(http, catalogPath), new(http, Path.Combine(root, "cache")),
             () => target, () => true, group => { queued = group; return Task.CompletedTask; }, () => Task.CompletedTask);
         await vm.RefreshCommand.ExecuteAsync(null);
 
         await vm.ImportSharedPresetAsync(target, new("Practice", GameId.Silksong, "source-build",
-            [new(package.FullName, "1.0.0", false, true)]));
+            [new(package.FullName, "1.0.0", false, !previouslyPinned)]));
 
         Assert.Null(vm.Error);
         Assert.True(vm.HasPlan);
         Assert.Null(queued);
-        Assert.False(File.Exists(Path.Combine(target.RootPath, ThunderstoreInstallService.MetadataDirectory, "installed.json")));
+        Assert.Equal(previouslyPinned, File.Exists(statePath));
+        var row = Assert.Single(vm.PlanItems, item => item.FullName == package.FullName);
+        Assert.Contains(vm.Loc["TsDisabled"], row.VersionChange);
+        Assert.Contains(vm.Loc[previouslyPinned ? "TsUnpin" : "TsPinned"], row.VersionChange);
+        if (previouslyPinned) Assert.DoesNotContain(vm.Loc["TsPinned"], row.VersionChange);
+        Assert.Contains(row.VersionChange, vm.PreviewText);
         await vm.ConfirmInstallCommand.ExecuteAsync(null);
         Assert.NotNull(queued);
         Assert.Equal(target.Id, queued.TargetInstanceId);
@@ -70,7 +158,7 @@ public sealed partial class ThunderstoreViewModelTests
         var planned = Assert.Single(queued.ThunderstorePlan.Packages, item => item.Package.FullName == package.FullName);
         Assert.Equal("1.0.0", planned.Version.VersionNumber);
         Assert.False(planned.DesiredEnabled);
-        Assert.True(planned.DesiredPinned);
+        Assert.Equal(!previouslyPinned, planned.DesiredPinned);
     }
 
     [Theory]

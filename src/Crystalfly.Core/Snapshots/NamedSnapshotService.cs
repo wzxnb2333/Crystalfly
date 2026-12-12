@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Crystalfly.Core.LocalLow;
 using Crystalfly.Core.Models;
@@ -10,6 +11,8 @@ using Crystalfly.Core.Transactions;
 namespace Crystalfly.Core.Snapshots;
 
 public sealed record SaveEditSource(string Json, IReadOnlyList<SaveEntry> Entries, bool CanEdit, string Sha256);
+
+public sealed record NamedSnapshotListing(IReadOnlyList<NamedSnapshot> Snapshots, IReadOnlyList<string> UnavailablePaths);
 
 public sealed partial class NamedSnapshotService
 {
@@ -31,6 +34,17 @@ public sealed partial class NamedSnapshotService
         this.processProbe = processProbe;
     }
 
+    // An interrupted save write may have moved a slot out of the live directory.
+    // Recover before taking an inventory, reading snapshot metadata or backing up a slot.
+    private async Task<string> RecoverTransactionsAsync(CancellationToken token)
+    {
+        var root = ResolveUnderBase(storagePath, "transactions");
+        var recoveries = await FileTransaction.RecoverPendingAsync(root, token);
+        if (recoveries.Any(item => item.State == TransactionState.NeedsAttention))
+            throw new InvalidOperationException("A pending file transaction needs attention.");
+        return root;
+    }
+
     public async Task<NamedSnapshot> CreateAsync(
         string instanceId,
         string name,
@@ -39,6 +53,7 @@ public sealed partial class NamedSnapshotService
         ValidateSegment(instanceId, nameof(instanceId));
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         using var guard = HollowKnightProcessGuard.Acquire(mutexName, processProbe);
+        await RecoverTransactionsAsync(cancellationToken);
         var sourcePath = GetInstanceLocalLowPath(instanceId);
         if (!Directory.Exists(sourcePath))
         {
@@ -84,29 +99,55 @@ public sealed partial class NamedSnapshotService
 
     public async Task<IReadOnlyList<NamedSnapshot>> ListAsync(
         string instanceId,
+        CancellationToken cancellationToken = default) =>
+        (await ListWithIssuesAsync(instanceId, cancellationToken)).Snapshots;
+
+    public async Task<NamedSnapshotListing> ListWithIssuesAsync(
+        string instanceId,
         CancellationToken cancellationToken = default)
     {
         ValidateSegment(instanceId, nameof(instanceId));
+        cancellationToken.ThrowIfCancellationRequested();
         var snapshotsRoot = GetSnapshotsRoot(instanceId);
-        if (!Directory.Exists(snapshotsRoot))
+        string[] directories;
+        try
         {
-            return [];
+            directories = Directory.GetDirectories(snapshotsRoot);
+        }
+        catch (DirectoryNotFoundException) when (!File.Exists(snapshotsRoot))
+        {
+            return new([], []);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return new([], [snapshotsRoot]);
         }
 
+        // Snapshot browsing is optional for launch. Keep bad entries on disk and report
+        // them separately; restore and writes still validate the selected snapshot in full.
         var snapshots = new List<NamedSnapshot>();
-        foreach (var directory in Directory
-            .EnumerateDirectories(snapshotsRoot)
+        var unavailable = new List<string>();
+        foreach (var directory in directories
             .Where(path => !Path.GetFileName(path).StartsWith(".", StringComparison.Ordinal))
             .Order(StringComparer.OrdinalIgnoreCase))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var snapshot = await AtomicJsonStore.ReadAsync<NamedSnapshot>(
-                Path.Combine(directory, MetadataFileName),
-                cancellationToken);
-            ValidateSnapshot(instanceId, directory, snapshot);
-            snapshots.Add(snapshot);
+            try
+            {
+                var snapshot = await AtomicJsonStore.ReadAsync<NamedSnapshot>(
+                    Path.Combine(directory, MetadataFileName), cancellationToken);
+                ValidateSnapshot(instanceId, directory, snapshot);
+                if (Directory.Exists(snapshot.SnapshotPath)) snapshots.Add(snapshot);
+                else unavailable.Add(directory);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                or InvalidDataException or JsonException or ArgumentException or NotSupportedException)
+            {
+                unavailable.Add(directory);
+            }
         }
-        return snapshots.OrderBy(snapshot => snapshot.CreatedAt).ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(snapshots.OrderBy(snapshot => snapshot.CreatedAt).ToArray(), unavailable);
     }
 
     public async Task DeleteAsync(
@@ -117,6 +158,7 @@ public sealed partial class NamedSnapshotService
         ValidateSegment(instanceId, nameof(instanceId));
         ValidateSegment(snapshotId, nameof(snapshotId));
         using var guard = HollowKnightProcessGuard.Acquire(mutexName, processProbe);
+        await RecoverTransactionsAsync(cancellationToken);
         var snapshotRoot = Path.Combine(GetSnapshotsRoot(instanceId), snapshotId);
         await Task.Run(
             () => LocalLowDirectory.DeleteIfExists(snapshotRoot),
@@ -131,6 +173,7 @@ public sealed partial class NamedSnapshotService
         ValidateSegment(instanceId, nameof(instanceId));
         ValidateSegment(snapshotId, nameof(snapshotId));
         using var guard = HollowKnightProcessGuard.Acquire(mutexName, processProbe);
+        var transactions = await RecoverTransactionsAsync(cancellationToken);
         var snapshotRoot = Path.Combine(GetSnapshotsRoot(instanceId), snapshotId);
         var snapshot = await AtomicJsonStore.ReadAsync<NamedSnapshot>(
             Path.Combine(snapshotRoot, MetadataFileName),
@@ -155,17 +198,10 @@ public sealed partial class NamedSnapshotService
                     save + "/",
                     StringComparison.OrdinalIgnoreCase)))
                 .Where(path => !stagedFiles.Contains(path));
-            var recoveries = await FileTransaction.RecoverPendingAsync(
-                Path.Combine(storagePath, "transactions"),
-                cancellationToken);
-            if (recoveries.Any(recovery => recovery.State == TransactionState.NeedsAttention))
-            {
-                throw new InvalidOperationException("A pending file transaction needs attention.");
-            }
             await FileTransaction.ReplaceDirectoryAsync(
                 stagingPath,
                 instancePath,
-                Path.Combine(storagePath, "transactions"),
+                transactions,
                 "restore-named-snapshot",
                 removals,
                 cancellationToken);
@@ -279,12 +315,7 @@ public sealed partial class NamedSnapshotService
             ? GetInstanceLocalLowPath(instanceId)
             : Path.Combine(GetSnapshotsRoot(instanceId), snapshotId, "data");
         var filePath = ResolveUnderBase(basePath, slotRelativePath);
-        var transactionRoot = ResolveUnderBase(storagePath, "transactions");
-        var recoveries = await FileTransaction.RecoverPendingAsync(transactionRoot, cancellationToken);
-        if (recoveries.Any(recovery => recovery.State == TransactionState.NeedsAttention))
-        {
-            throw new InvalidOperationException("A pending file transaction needs attention.");
-        }
+        var transactionRoot = await RecoverTransactionsAsync(cancellationToken);
         byte[] original;
         try { original = await File.ReadAllBytesAsync(filePath, cancellationToken); }
         catch (IOException ex) when (expectedSha256 is not null && ex is FileNotFoundException or DirectoryNotFoundException)
@@ -379,6 +410,9 @@ public sealed partial class NamedSnapshotService
     private void ValidateSnapshot(string instanceId, string snapshotRoot, NamedSnapshot snapshot)
     {
         if (snapshot.GameId != gameId) throw new InvalidDataException("Snapshot belongs to a different game.");
+        if (string.IsNullOrWhiteSpace(snapshot.Name) || string.IsNullOrWhiteSpace(snapshot.Id)
+            || string.IsNullOrWhiteSpace(snapshot.SourcePath) || string.IsNullOrWhiteSpace(snapshot.SnapshotPath))
+            throw new InvalidDataException("Named snapshot metadata is incomplete.");
         ValidateSegment(snapshot.Id, nameof(snapshot.Id));
         var expectedRoot = Path.Combine(GetSnapshotsRoot(instanceId), snapshot.Id);
         if (!LocalLowDirectory.PathEquals(snapshotRoot, expectedRoot)
@@ -427,7 +461,7 @@ public sealed partial class NamedSnapshotService
 
     private static void ValidateHash(string hash)
     {
-        if (hash.Length != 64 || hash.Any(character => !Uri.IsHexDigit(character)))
+        if (hash is not { Length: 64 } || hash.Any(character => !Uri.IsHexDigit(character)))
         {
             throw new InvalidDataException("Named snapshot hash is not a SHA-256 value.");
         }

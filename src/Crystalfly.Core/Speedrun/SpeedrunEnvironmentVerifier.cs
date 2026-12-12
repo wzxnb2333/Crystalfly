@@ -73,8 +73,17 @@ public sealed class SpeedrunEnvironmentVerifier(TimeProvider? timeProvider = nul
                 issues,
                 cancellationToken);
 
+            var coreFiles = actualFiles.ToDictionary(file => file.RelativePath, StringComparer.OrdinalIgnoreCase);
             foreach ((string relativePath, SpeedrunFileRule rule) in expectedFiles)
             {
+                if (coreFiles.TryGetValue(relativePath, out var coreFile))
+                {
+                    if (rule.Kind == SpeedrunFileKind.Tool || rule.AssetId is not null)
+                        AddIssue(issues, SpeedrunIssueCode.InvalidFileManifest, "Core game file cannot be a tool.", relativePath);
+                    if (!string.Equals(coreFile.Sha256, rule.Sha256, StringComparison.OrdinalIgnoreCase))
+                        AddIssue(issues, SpeedrunIssueCode.HashMismatch, "Game file hash does not match the manifest.", relativePath);
+                    continue;
+                }
                 await VerifyManifestFileAsync(
                     instanceRoot,
                     relativePath,
@@ -125,7 +134,7 @@ public sealed class SpeedrunEnvironmentVerifier(TimeProvider? timeProvider = nul
     {
         try
         {
-            RuntimePatchesConfiguration configuration = await RuntimePatchesConfiguration.ReadAsync(
+            RuntimePatchesConfiguration configuration = await RuntimePatchesConfiguration.ReadCurrentAsync(
                 request.RuntimePatchesConfigurationPath,
                 cancellationToken);
             if (RuntimePatchesPolicy.Normalize(

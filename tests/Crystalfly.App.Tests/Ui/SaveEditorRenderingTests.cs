@@ -161,6 +161,19 @@ public sealed class SaveEditorRenderingTests
             Assert.Contains(list.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "德特茅斯" && t.IsEffectivelyVisible);
             Assert.Equal(3, editor.Entries.Count);
             Assert.Equal("false", dash.ToEntry().Value);
+
+            editor.SearchText = "";
+            var unset = new SaveEntryViewModel(new SaveEntry("modData.unset", "", SaveEntry.KindNull));
+            var empty = new SaveEntryViewModel(new SaveEntry("modData.empty", "", SaveEntry.KindString));
+            editor.Entries = [unset, empty];
+            Dispatcher.UIThread.RunJobs();
+            var inputs = list.GetVisualDescendants().OfType<TextBox>().ToArray();
+            var nullInput = Assert.Single(inputs, box => box.DataContext == unset);
+            Assert.True(nullInput.IsReadOnly);
+            Assert.False(nullInput.IsEnabled);
+            var emptyInput = Assert.Single(inputs, box => box.DataContext == empty);
+            Assert.False(emptyInput.IsReadOnly);
+            Assert.True(emptyInput.IsEnabled);
         }
         finally
         {

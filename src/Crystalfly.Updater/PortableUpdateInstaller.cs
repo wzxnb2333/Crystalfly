@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Crystalfly.Updater;
 
-internal static class PortableUpdateInstaller
+internal static partial class PortableUpdateInstaller
 {
     private const string PreservedDataDirectory = "Data";
     private const string ApplicationExecutableName = "Crystalfly.App.exe";
@@ -34,16 +34,13 @@ internal static class PortableUpdateInstaller
             ?? throw new IOException("Portable update target must have a parent directory.");
         string recoveryRoot = Path.Combine(parent, RecoveryDirectoryName);
         string recovery = Path.Combine(recoveryRoot, Guid.NewGuid().ToString("N"));
-        string[] originalEntryNames = ProgramEntries(target)
-            .Select(path => Path.GetFileName(path))
-            .ToArray();
         var operation = new PortableUpdateOperation(
             target,
             recovery,
             Path.Combine(recovery, BackupDirectoryName),
             Path.Combine(recovery, OperationLogName),
             Path.Combine(recovery, HealthFileName),
-            originalEntryNames);
+            Changes: []);
         string staging = Path.Combine(recovery, StagingDirectoryName);
         Directory.CreateDirectory(staging);
         Directory.CreateDirectory(operation.BackupDirectory);
@@ -54,16 +51,31 @@ internal static class PortableUpdateInstaller
             await ExtractSafeAsync(archive, staging, cancellationToken).ConfigureAwait(false);
             ValidatePreparedDirectory(staging);
             cancellationToken.ThrowIfCancellationRequested();
-            ApplyPreparedDirectory(staging, target, operation.BackupDirectory, moveOverride ?? Move);
-            DeleteDirectoryIfPresent(staging);
-            return operation;
-        }
-        catch (PortableUpdateRollbackException)
-        {
-            throw;
+            operation = operation with { Changes = PlanFiles(staging, target, cancellationToken) };
+            PersistOperation(operation);
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch
         {
+            DeleteRecoveryDirectory(operation);
+            throw;
+        }
+
+        try
+        {
+            ApplyPreparedDirectory(operation, staging, moveOverride ?? Move);
+            return operation;
+        }
+        catch (Exception failure)
+        {
+            try
+            {
+                RestoreBackup(operation);
+            }
+            catch (Exception rollbackFailure)
+            {
+                throw new PortableUpdateRollbackException(operation.BackupDirectory, failure, rollbackFailure);
+            }
             DeleteRecoveryDirectory(operation);
             throw;
         }
@@ -98,7 +110,12 @@ internal static class PortableUpdateInstaller
                 continue;
             }
             ValidateRecoveryPaths(operation);
-            if (!operation.Committed && !File.Exists(operation.HealthFilePath))
+            bool rollback = !operation.Committed && !File.Exists(operation.HealthFilePath);
+            if (operation.Changes is null)
+            {
+                RecoverLegacyEntries(operation, rollback);
+            }
+            else if (rollback)
             {
                 RestoreBackup(operation);
             }
@@ -323,89 +340,6 @@ internal static class PortableUpdateInstaller
         }
     }
 
-    private static void ApplyPreparedDirectory(
-        string staging,
-        string target,
-        string backup,
-        Action<string, string> move)
-    {
-        List<(string Backup, string Original)> movedToBackup = [];
-        List<string> installed = [];
-        try
-        {
-            foreach (string existing in ProgramEntries(target).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
-            {
-                string backupPath = Path.Combine(backup, Path.GetFileName(existing));
-                move(existing, backupPath);
-                movedToBackup.Add((backupPath, existing));
-            }
-
-            foreach (string prepared in ProgramEntries(staging).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
-            {
-                string destination = Path.Combine(target, Path.GetFileName(prepared));
-                move(prepared, destination);
-                installed.Add(destination);
-            }
-        }
-        catch (Exception applyException)
-        {
-            try
-            {
-                foreach (string path in installed.AsEnumerable().Reverse())
-                {
-                    DeletePath(path);
-                }
-                foreach ((string backupPath, string originalPath) in movedToBackup.AsEnumerable().Reverse())
-                {
-                    if (File.Exists(backupPath) || Directory.Exists(backupPath))
-                    {
-                        move(backupPath, originalPath);
-                    }
-                }
-            }
-            catch (Exception rollbackException) when (rollbackException is IOException
-                or UnauthorizedAccessException)
-            {
-                throw new PortableUpdateRollbackException(backup, applyException, rollbackException);
-            }
-            throw;
-        }
-    }
-
-    private static void RestoreBackup(PortableUpdateOperation operation)
-    {
-        string[] backupEntries = Directory.Exists(operation.BackupDirectory)
-            ? Directory.EnumerateFileSystemEntries(operation.BackupDirectory).ToArray()
-            : [];
-        HashSet<string> backupNames = backupEntries
-            .Select(path => Path.GetFileName(path))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        bool hasOriginalInventory = operation.OriginalEntryNames is not null;
-        HashSet<string> originalNames = (operation.OriginalEntryNames ?? [])
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        foreach (string entry in ProgramEntries(operation.TargetDirectory).ToArray())
-        {
-            string name = Path.GetFileName(entry);
-            if (backupNames.Contains(name) || (hasOriginalInventory && !originalNames.Contains(name)))
-            {
-                DeletePath(entry);
-            }
-        }
-
-        foreach (string backupEntry in backupEntries.OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
-        {
-            string original = Path.Combine(operation.TargetDirectory, Path.GetFileName(backupEntry));
-            Move(backupEntry, original);
-        }
-    }
-
-    private static IEnumerable<string> ProgramEntries(string directory) =>
-        Directory.EnumerateFileSystemEntries(directory).Where(path => !string.Equals(
-            Path.GetFileName(path),
-            PreservedDataDirectory,
-            StringComparison.OrdinalIgnoreCase));
-
     private static PortableUpdateOperation ReadAndValidateOperation(
         string operationLogPath,
         string recoveryRoot)
@@ -523,18 +457,6 @@ internal static class PortableUpdateInstaller
         else
         {
             File.Move(source, destination);
-        }
-    }
-
-    private static void DeletePath(string path)
-    {
-        if (Directory.Exists(path))
-        {
-            Directory.Delete(path, recursive: true);
-        }
-        else if (File.Exists(path))
-        {
-            File.Delete(path);
         }
     }
 

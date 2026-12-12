@@ -75,22 +75,34 @@ public static class ThunderstoreReceiptProjection
             || path.Equals("winhttp.dll", StringComparison.OrdinalIgnoreCase)
             || path.Equals(".doorstop_version", StringComparison.OrdinalIgnoreCase));
 
+    private static InstalledModReceipt ProjectMod(ThunderstoreInstalledPackage item, string root)
+    {
+        var minimums = new Dictionary<string, Version>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in item.Dependencies)
+        {
+            var (name, version) = ThunderstoreIdentity.Dependency(SilksongLoaderAdapter.CanonicalDependency(raw));
+            if (SilksongLoaderAdapter.IsLoader(name)) continue;
+            var minimum = ThunderstoreIdentity.Version(version);
+            if (!minimums.TryGetValue(name, out var previous) || minimum > previous) minimums[name] = minimum;
+        }
+        return new InstalledModReceipt
+        {
+            GameId = GameId.Silksong, Id = item.FullName, Name = item.FullName, Version = item.Version,
+            LoaderId = "bepinex-silksong-" + SilksongLoaderAdapter.RuntimeVersion,
+            Enabled = item.Enabled, Pinned = item.Pinned, IsLocal = item.IsLocal,
+            InstallRoot = root, Ownership = ModOwnership.Managed,
+            Dependencies = minimums.Keys.ToArray(), MinimumDependencyVersions = minimums,
+            Files = item.Files.Where(file => !file.IsConfiguration).Select(file => new InstalledFileReceipt
+                { RelativePath = file.Path, Sha256 = file.Sha256 }).ToArray()
+        };
+    }
+
     public static ModDiscoveryResult Mods(ThunderstoreInstallState state, string root)
     {
         var packages = state.Packages.Where(item => !item.IsLoader).ToArray();
         return new ModDiscoveryResult
         {
-            InstalledReceipts = packages.Select(item => new InstalledModReceipt
-            {
-                GameId = GameId.Silksong, Id = item.FullName, Name = item.FullName, Version = item.Version,
-                LoaderId = "bepinex-silksong-" + SilksongLoaderAdapter.RuntimeVersion,
-                Enabled = item.Enabled, Pinned = item.Pinned, IsLocal = item.IsLocal,
-                InstallRoot = root, Ownership = ModOwnership.Managed,
-                Dependencies = item.Dependencies.Select(ThunderstoreIdentity.Dependency)
-                    .Where(dependency => dependency.Name != SilksongLoaderAdapter.PackageName).Select(dependency => dependency.Name).ToArray(),
-                Files = item.Files.Where(file => !file.IsConfiguration).Select(file => new InstalledFileReceipt
-                    { RelativePath = file.Path, Sha256 = file.Sha256 }).ToArray()
-            }).ToArray(),
+            InstalledReceipts = packages.Select(item => ProjectMod(item, root)).ToArray(),
             Mods = packages.Select(item => new ModDiscoveryEntry
             {
                 Id = item.FullName, Name = item.FullName, Enabled = item.Enabled, InstallRoot = root,

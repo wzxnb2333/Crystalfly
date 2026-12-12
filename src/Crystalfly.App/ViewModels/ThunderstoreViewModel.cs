@@ -222,7 +222,7 @@ public sealed partial class ThunderstoreViewModel(
             OnPropertyChanged(nameof(InstalledCount));
         }
     }
-    private void ResetPlan() { launchRepairTarget = null; HasPlan = false; pendingPlan = null; pendingTarget = null; installTarget = null; installRequests = []; PreviewText = ""; NotifyActions(); }
+    private void ResetPlan() { launchRepairTarget = null; HasPlan = false; pendingPlan = null; pendingTarget = null; installTarget = null; installRequests = []; installPreset = null; PreviewText = ""; NotifyActions(); }
     private void Filter(string? locatedPackage = null)
     {
         if (catalog is null || suppressFilters) return;
@@ -439,6 +439,7 @@ public sealed partial class ThunderstoreViewModel(
             var candidate = nextPackages[i];
             if (!string.Equals(current.FullName, candidate.FullName, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(current.Version, candidate.Version, StringComparison.Ordinal)
+                || !current.Dependencies.SequenceEqual(candidate.Dependencies)
                 || current.Enabled != candidate.Enabled
                 || current.Pinned != candidate.Pinned
                 || current.IsLoader != candidate.IsLoader
@@ -472,23 +473,28 @@ public sealed partial class ThunderstoreViewModel(
         var version = SelectedVersion ?? throw new InvalidOperationException(loc["SelectMod"]);
         await CreatePlanAsync(target, selected, version, repair);
     });
-    private void PresentPlan(InstanceRecord target, ThunderstoreInstallPlan plan, bool repair, bool launchDependencyRepair = false)
+    private void PresentPlan(InstanceRecord target, ThunderstoreInstallPlan plan,
+        IReadOnlyList<(string Name, string? Version)> requests, bool repair, bool launchDependencyRepair = false,
+        IReadOnlyDictionary<string, ThunderstorePresetEntry>? preset = null)
     {
         if (!GetAvailableInstallTargets().Contains(target)) return;
         PendingUninstall = null;
-        pendingPlan = plan;
+        // A resolved plan includes packages already installed on this instance.
+        // Retargeting must start from the user's requests, never from that closure.
+        installRequests = requests;
+        installPreset = preset;
+        pendingPlan = WithPresetState(plan, preset);
         launchRepairTarget = launchDependencyRepair ? target : null;
         RefreshInstallAction();
         pendingTarget = target.Id;
         installTarget = target;
         installContext = ContextKey();
-        installRequests = plan.Packages.Select(item => (item.Package.FullName, (string?)item.Version.VersionNumber)).ToArray();
         InstallTargets.Clear();
         foreach (var candidate in repair || launchDependencyRepair ? [target] : GetAvailableInstallTargets())
             InstallTargets.Add(new(this, candidate));
         NotifyInstallTarget();
         repairPlan = repair;
-        PreviewText = PlanText(plan);
+        PreviewText = PlanText(pendingPlan);
         OnPropertyChanged(nameof(PlanItems));
         HasPlan = true;
     }
@@ -586,10 +592,11 @@ public sealed partial class ThunderstoreViewModel(
         Filter();
         SelectedPackage = package;
         var state = await new ThunderstoreInstallService(target, store).ReadStateAsync();
+        (string Name, string? Version)[] requests = [(package.FullName, manifest.Version)];
         var plan = new ThunderstoreDependencyResolver(augmented).Resolve(target.GameId, target.BuildId,
-            [(package.FullName, manifest.Version)], state.Packages);
+            requests, state.Packages);
         plan = plan with { Packages = plan.Packages.Select(item => item.Package.FullName == package.FullName ? item with { IsLocal = true } : item).ToArray() };
-        PresentPlan(target, plan, false);
+        PresentPlan(target, plan, requests, false);
     });
     public Task ExportPresetAsync(string path) => RunAsync(async () =>
     {
@@ -627,15 +634,19 @@ public sealed partial class ThunderstoreViewModel(
         if (context != generation || getTarget() != target) throw new InvalidOperationException(loc["TsTargetChanged"]);
         var state = await new ThunderstoreInstallService(target, store).ReadStateAsync();
         if (context != generation || getTarget() != target) throw new InvalidOperationException(loc["TsTargetChanged"]);
-        var plan = new ThunderstoreDependencyResolver(catalog!).Resolve(target.GameId, target.BuildId,
-            preset.Packages.Select(item => (item.FullName, (string?)item.Version)).ToArray(), state.Packages);
-        plan = plan with { Packages = plan.Packages.Select(item =>
-        {
-            var saved = preset.Packages.FirstOrDefault(value => value.FullName == item.Package.FullName);
-            return saved is null ? item : item with { DesiredEnabled = saved.Enabled, DesiredPinned = saved.Pinned };
-        }).ToArray() };
-        PresentPlan(target, plan, false);
+        var requests = preset.Packages.Select(item => (item.FullName, (string?)item.Version)).ToArray();
+        var plan = new ThunderstoreDependencyResolver(catalog!).Resolve(target.GameId, target.BuildId, requests, state.Packages);
+        PresentPlan(target, plan, requests, false,
+            preset: preset.Packages.ToDictionary(item => item.FullName, StringComparer.OrdinalIgnoreCase));
     }
+
+    private static ThunderstoreInstallPlan WithPresetState(ThunderstoreInstallPlan plan,
+        IReadOnlyDictionary<string, ThunderstorePresetEntry>? preset) =>
+        preset is null ? plan : plan with
+        {
+            Packages = plan.Packages.Select(item => preset.TryGetValue(item.Package.FullName, out var saved)
+                ? item with { DesiredEnabled = saved.Enabled, DesiredPinned = saved.Pinned } : item).ToArray()
+        };
 
     [ObservableProperty]
     public partial string LastSharedPresetUrl { get; set; } = string.Empty;

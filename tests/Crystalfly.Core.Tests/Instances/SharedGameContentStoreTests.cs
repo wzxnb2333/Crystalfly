@@ -1,4 +1,6 @@
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Runtime;
@@ -63,6 +65,111 @@ public sealed class SharedGameContentStoreTests : IDisposable
         await File.WriteAllTextAsync(Resource(source), "independent edit");
         Assert.Equal("mod replacement", await File.ReadAllTextAsync(Resource(clone)));
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(root, ".crystalfly", "shared-content-v1"), "*.bin", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void Pool_inventory_only_includes_direct_content_objects_in_registered_game_directories()
+    {
+        var store = new SharedGameContentStore(root);
+        Assert.Empty(store.EnumeratePoolFiles(null, default));
+        var pool = Path.Combine(root, ".crystalfly", "shared-content-v1");
+        var name = new string('A', 64) + ".bin";
+        foreach (var directory in new[] { "HollowKnight", "Silksong", "private", Path.Combine("Silksong", "nested") })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(pool, directory)).FullName;
+            File.WriteAllText(Path.Combine(folder, name), "sample");
+            File.WriteAllText(Path.Combine(folder, "invalid.bin"), "not managed");
+        }
+        Assert.Equal(new[] { Path.Combine(pool, "HollowKnight", name), Path.Combine(pool, "Silksong", name) },
+            store.EnumeratePoolFiles(null, default).Order(StringComparer.Ordinal));
+        Assert.Equal(Path.Combine(pool, "Silksong", name), Assert.Single(store.EnumeratePoolFiles(GameId.Silksong, default)));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        Assert.Throws<OperationCanceledException>(() => store.EnumeratePoolFiles(null, canceled.Token).ToArray());
+    }
+
+    [Fact]
+    public async Task Detach_follows_renamed_links_but_preserves_private_files_with_identical_bytes_and_acl()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var source = await CreateAsync("source", GameId.HollowKnight);
+        var clone = await InstanceCloneService.CloneAsync(source.RootPath, "clone", "clone");
+        var store = new SharedGameContentStore(root);
+        var original = await HashAsync(Resource(source));
+        var renamed = Resource(clone) + ".bak";
+        File.Move(Resource(clone), renamed);
+        var privateFile = Resource(clone);
+        await File.WriteAllBytesAsync(privateFile, await File.ReadAllBytesAsync(renamed));
+        var info = new FileInfo(privateFile);
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+            FileSystemRights.WriteData | FileSystemRights.AppendData, AccessControlType.Deny));
+        info.SetAccessControl(acl);
+        var privateId = SharedGameContentStore.Identity(privateFile);
+        Assert.True(store.HasManagedLinks(clone.RootPath, default));
+
+        using (File.Open(Path.Combine(clone.RootPath, "BepInEx", "config", "mod.cfg"), FileMode.Open, FileAccess.Read, FileShare.None))
+            clone = await store.MaterializeAsync(clone);
+        Assert.False(clone.UsesSharedContent);
+        Assert.False(store.HasManagedLinks(clone.RootPath, default));
+        Assert.False((await InstanceSidecar.LoadAsync(clone.RootPath))!.UsesSharedContent);
+        Assert.Equal(original, await HashAsync(renamed));
+        Assert.Equal(1u, SharedGameContentStore.LinkCount(renamed));
+        var detachedId = SharedGameContentStore.Identity(renamed);
+        await File.WriteAllTextAsync(renamed, "private edit");
+        Assert.Equal(original, await HashAsync(Resource(source)));
+        await store.MaterializeAsync(clone);
+        Assert.Equal(detachedId, SharedGameContentStore.Identity(renamed));
+        Assert.Equal(privateId, SharedGameContentStore.Identity(privateFile));
+        Assert.Throws<UnauthorizedAccessException>(() => File.WriteAllText(privateFile, "must stay protected"));
+    }
+
+    [Fact]
+    public async Task Failed_detach_recovers_stale_flag_and_can_retry_even_for_link_from_other_game_pool()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var source = await CreateAsync("source", GameId.Silksong);
+        var clone = await InstanceCloneService.CloneAsync(source.RootPath, "clone", "clone");
+        var target = await CreateAsync("target", GameId.HollowKnight);
+        var moved = Path.Combine(target.RootPath, "backup.dat");
+        File.Move(Resource(clone), moved);
+        var store = new SharedGameContentStore(root);
+        Assert.False(target.UsesSharedContent);
+        Assert.True(store.HasManagedLinks(target.RootPath, default));
+        using (File.Open(moved, FileMode.Open, FileAccess.Read, FileShare.None))
+            await Assert.ThrowsAnyAsync<IOException>(() => store.MaterializeAsync(target));
+        Assert.True((await InstanceSidecar.LoadAsync(target.RootPath))!.UsesSharedContent);
+        Assert.Equal(SharedGameContentStore.Identity(Resource(source)), SharedGameContentStore.Identity(moved));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.MaterializeAsync(target, canceled.Token));
+        Assert.True((await InstanceSidecar.LoadAsync(target.RootPath))!.UsesSharedContent);
+
+        target = await store.MaterializeAsync(target);
+        Assert.False(target.UsesSharedContent);
+        Assert.Equal(1u, SharedGameContentStore.LinkCount(moved));
+        Assert.Equal(await HashAsync(Resource(source)), await HashAsync(moved));
+    }
+
+    [Fact]
+    public async Task Clone_does_not_propagate_protected_hardlinks_outside_the_registered_pool()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var source = await CreateAsync("source", GameId.HollowKnight);
+        var store = new SharedGameContentStore(root);
+        source = await store.OptimizeAsync(source);
+        var pool = Path.Combine(root, ".crystalfly", "shared-content-v1");
+        var stored = Directory.EnumerateFiles(Path.Combine(pool, source.GameId.ToString()), "*.bin").Single();
+        var privateDirectory = Directory.CreateDirectory(Path.Combine(pool, "unregistered")).FullName;
+        var external = Path.Combine(privateDirectory, Path.GetFileName(stored));
+        File.Move(stored, external);
+        Assert.Equal(2u, SharedGameContentStore.LinkCount(Resource(source)));
+        Assert.False(store.HasManagedLinks(source.RootPath, default));
+        var clone = await InstanceCloneService.CloneAsync(source.RootPath, "clone", "clone");
+        Assert.NotEqual(SharedGameContentStore.Identity(Resource(source)), SharedGameContentStore.Identity(Resource(clone)));
+        Assert.False(clone.UsesSharedContent);
+        await File.WriteAllTextAsync(Resource(clone), "private");
+        Assert.Equal(SharedGameContentStore.Identity(external), SharedGameContentStore.Identity(Resource(source)));
     }
 
     [Fact]

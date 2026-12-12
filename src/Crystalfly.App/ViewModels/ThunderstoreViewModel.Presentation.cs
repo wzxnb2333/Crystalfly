@@ -16,7 +16,17 @@ public sealed partial class ThunderstoreViewModel
     public IReadOnlyList<ThunderstorePlanItemViewModel> PlanItems => pendingPlan?.Packages.Select(item => new ThunderstorePlanItemViewModel(
         loc[item.Package.FullName == SilksongLoaderAdapter.PackageName ? "Loader" : "Mods"],
         DisplayName(item.Package.FullName, item.Package.Name), item.Package.FullName,
-        $"{item.PreviousVersion ?? "—"} → {item.Version.VersionNumber}{(item.Pinned ? " · " + loc["TsPinned"] : "")}")).ToArray() ?? [];
+        PlanVersionChange(item))).ToArray() ?? [];
+
+    private string PlanVersionChange(ThunderstoreResolvedPackage item)
+    {
+        var change = $"{item.PreviousVersion ?? "—"} → {item.Version.VersionNumber}";
+        if (item.DesiredEnabled is bool enabled) change += " · " + loc[enabled ? "TsEnabled" : "TsDisabled"];
+        if (item.DesiredPinned ?? item.Pinned) change += " · " + loc["TsPinned"];
+        else if (item.Pinned) change += " · " + loc["TsUnpin"];
+        return change;
+    }
+
     public bool HasTarget => getTarget()?.GameId == GameId.Silksong;
     public bool HasCatalog => catalog is not null;
     public bool HasPackageSelection => SelectedPackage is not null;
@@ -127,10 +137,10 @@ public sealed partial class ThunderstoreViewModel
         var selectedCatalog = catalog ?? throw new InvalidOperationException(loc["TsCatalogRequired"]);
         var state = await new ThunderstoreInstallService(target, store).ReadStateAsync();
         if (expectedGeneration != generation || !GetAvailableInstallTargets().Contains(target)) return;
+        (string Name, string? Version)[] requests = [(package.FullName, version.VersionNumber)];
         var plan = new ThunderstoreDependencyResolver(selectedCatalog).Resolve(target.GameId, target.BuildId,
-            [(package.FullName, version.VersionNumber)], state.Packages);
-        PresentPlan(target, plan, repair);
-        installRequests = [(package.FullName, version.VersionNumber)];
+            requests, state.Packages);
+        PresentPlan(target, plan, requests, repair);
     }
 
     public int ContextVersion => generation;

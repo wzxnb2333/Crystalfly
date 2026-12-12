@@ -92,8 +92,10 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(destination, "hollow_knight.exe")));
     }
 
-    [Fact]
-    public async Task A_shared_instance_moved_to_another_library_can_be_modified_independently()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_shared_instance_moved_to_another_library_can_be_modified_independently(bool staleFlag)
     {
         if (!OperatingSystem.IsWindows()) return;
         var library = Path.Combine(root, "source-library");
@@ -103,12 +105,59 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
         await File.WriteAllBytesAsync(Path.Combine(source, relative), new byte[2 * 1024 * 1024]);
         var clone = await InstanceCloneService.CloneAsync(source, "practice", "practice");
         Assert.True(clone.UsesSharedContent);
+        if (staleFlag) await InstanceSidecar.SaveAsync(clone with { UsesSharedContent = false });
         var destination = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "new-library")).FullName, "practice");
         var result = await CreateService(true).MigrateAsync(clone.RootPath, destination);
         Assert.True(result.SourceCleanupCompleted, result.SourceCleanupError);
         Assert.False((await InstanceSidecar.LoadAsync(destination))!.UsesSharedContent);
         await File.WriteAllTextAsync(Path.Combine(destination, relative), "new resource");
         Assert.Equal(2 * 1024 * 1024, new FileInfo(Path.Combine(source, relative)).Length);
+        var pool = Path.Combine(library, ".crystalfly", "shared-content-v1");
+        Assert.Single(Directory.EnumerateFiles(pool, "*.bin", SearchOption.AllDirectories));
+        var last = await CreateService(true).MigrateAsync(source, Path.Combine(root, "new-library", "base"));
+        Assert.True(last.SourceCleanupCompleted, last.SourceCleanupError);
+        Assert.Empty(Directory.EnumerateFiles(pool, "*.bin", SearchOption.AllDirectories));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Interrupted_same_library_rename_only_repairs_unchanged_metadata(bool changed)
+    {
+        var source = CreateGame(Path.Combine(root, "before"));
+        var destination = Path.Combine(root, "after");
+        var record = (await CreateManagedRecordAsync(source)) with { SpeedrunLiveSplitPath = Path.Combine(source, "splits", "run.lss") };
+        await InstanceSidecar.SaveAsync(record);
+        var operation = Path.Combine(root, ".crystalfly", "staging", "migration-fixed");
+        var checkpoint = Path.Combine(operation, "migration.json");
+        string? saved = null;
+        var interrupted = CreateService(true, move: (from, to) =>
+        {
+            saved = File.ReadAllText(checkpoint);
+            Directory.Move(from, to);
+            throw new IOException("process stopped after rename");
+        });
+        await Assert.ThrowsAsync<IOException>(() => interrupted.MigrateAsync(source, destination));
+        // Recreate the on-disk checkpoint that an abrupt exit would leave behind.
+        Directory.CreateDirectory(operation);
+        await File.WriteAllTextAsync(checkpoint, saved!);
+        if (changed)
+        {
+            var edited = record with { Name = "manual edit", RootPath = destination };
+            await InstanceSidecar.SaveAsync(edited);
+            await Assert.ThrowsAsync<IOException>(() => CreateService(true).MigrateAsync(source, destination));
+            Assert.Equal(edited, await InstanceSidecar.LoadStoredAsync(destination));
+        }
+        else
+        {
+            var result = await CreateService(true).MigrateAsync(source, destination);
+            Assert.True(result.SourceCleanupCompleted);
+            Assert.Equal(record with { RootPath = destination, SpeedrunLiveSplitPath = Path.Combine(destination, "splits", "run.lss") },
+                await InstanceSidecar.LoadStoredAsync(destination));
+            Assert.False(File.Exists(checkpoint));
+        }
+        Assert.False(Directory.Exists(source));
+        Assert.True(Directory.Exists(destination));
     }
 
     [Fact]

@@ -27,11 +27,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private readonly object backgroundRefreshLock = new();
     private InstanceAppearanceSettings selectedInstanceAppearance = new();
     private InstanceAppearanceSettings persistedSelectedInstanceAppearance = new();
-    private string? persistedSelectedInstanceAppearanceId;
+    private string? persistedSelectedInstanceAppearancePath;
     private BackgroundImageSettings? persistedGlobalBackground;
     private Task backgroundOpacitySaveQueue = Task.CompletedTask;
     private Task backgroundRefreshTask = Task.CompletedTask;
-    private CancellationTokenSource? backgroundOpacitySaveDelay;
+    private readonly Dictionary<string, CancellationTokenSource> backgroundOpacityDelays = new(StringComparer.OrdinalIgnoreCase);
     private readonly AsyncWakeSignal backgroundOpacityFlushSignal = new();
     private bool backgroundOpacityFlushing;
     private CancellationTokenSource? backgroundRefreshCancellation;
@@ -177,16 +177,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
         var next = editable with { OpacityPercent = normalized };
         if (IsEditingInstanceBackground)
         {
-            var instance = dependencies.GetSelectedInstance();
-            if (instance is null)
-            {
-                return;
-            }
+            var path = CurrentInstanceAppearancePath();
+            if (path is null || !string.Equals(path, persistedSelectedInstanceAppearancePath, StringComparison.OrdinalIgnoreCase))
+                return; // No appearance has been loaded for this selection yet.
             selectedInstanceAppearance = selectedInstanceAppearance with { BackgroundImage = next };
             ActiveBackgroundOpacity = normalized / 100d;
             var snapshot = selectedInstanceAppearance;
-            QueueBackgroundOpacitySave(
-                () => SaveInstanceBackgroundOpacityAsync(instance.Id, snapshot));
+            QueueBackgroundOpacitySave(path, () => SaveInstanceBackgroundOpacityAsync(path, snapshot));
         }
         else
         {
@@ -195,7 +192,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             {
                 ActiveBackgroundOpacity = normalized / 100d;
             }
-            QueueBackgroundOpacitySave(() => SaveGlobalBackgroundOpacityAsync(next));
+            QueueBackgroundOpacitySave(GlobalAppearanceDirectory, () => SaveGlobalBackgroundOpacityAsync(next));
         }
         OnPropertyChanged(nameof(BackgroundPreviewOpacity));
     }
@@ -208,29 +205,30 @@ public sealed partial class SettingsViewModel : ViewModelBase
         {
             if (IsEditingInstanceBackground)
             {
-                var instance = dependencies.GetSelectedInstance()
+                var path = CurrentInstanceAppearancePath()
                     ?? throw new InvalidOperationException(dependencies.Loc()["BackgroundNoInstance"]);
-                var directory = GetInstanceAppearanceDirectory(instance.Id);
+                var directory = Path.GetDirectoryName(path)!;
                 var current = selectedInstanceAppearance.BackgroundImage;
+                await FlushPendingOpacityAsync(path);
                 await backgroundImageService.ReplaceAsync(
                     sourcePath,
                     directory,
                     current,
                     async (next, token) =>
                     {
-                        var updated = selectedInstanceAppearance with { BackgroundImage = next };
-                        await InstanceAppearanceSettingsStore.SaveAsync(
-                            GetInstanceAppearanceSettingsPath(instance.Id),
-                            updated,
-                            token);
-                        selectedInstanceAppearance = updated;
-                        persistedSelectedInstanceAppearance = updated;
-                        persistedSelectedInstanceAppearanceId = instance.Id;
+                        var updated = new InstanceAppearanceSettings { BackgroundImage = next };
+                        await InstanceAppearanceSettingsStore.SaveAsync(path, updated, token);
+                        if (IsCurrentAppearance(path))
+                        {
+                            selectedInstanceAppearance = persistedSelectedInstanceAppearance = updated;
+                            persistedSelectedInstanceAppearancePath = path;
+                        }
                     },
                     cancellationToken);
             }
             else
             {
+                await FlushPendingOpacityAsync(GlobalAppearanceDirectory);
                 await dependencies.FlushSettingsSavesAsync();
                 var current = dependencies.GetSettings().BackgroundImage;
                 await backgroundImageService.ReplaceAsync(
@@ -257,27 +255,28 @@ public sealed partial class SettingsViewModel : ViewModelBase
         {
             if (IsEditingInstanceBackground)
             {
-                var instance = dependencies.GetSelectedInstance()
+                var path = CurrentInstanceAppearancePath()
                     ?? throw new InvalidOperationException(dependencies.Loc()["BackgroundNoInstance"]);
                 var current = selectedInstanceAppearance.BackgroundImage;
+                await FlushPendingOpacityAsync(path);
                 await backgroundImageService.RemoveAsync(
-                    GetInstanceAppearanceDirectory(instance.Id),
+                    Path.GetDirectoryName(path)!,
                     current,
                     async (_, token) =>
                     {
-                        var updated = selectedInstanceAppearance with { BackgroundImage = null };
-                        await InstanceAppearanceSettingsStore.SaveAsync(
-                            GetInstanceAppearanceSettingsPath(instance.Id),
-                            updated,
-                            token);
-                        selectedInstanceAppearance = updated;
-                        persistedSelectedInstanceAppearance = updated;
-                        persistedSelectedInstanceAppearanceId = instance.Id;
+                        var updated = new InstanceAppearanceSettings { BackgroundImage = null };
+                        await InstanceAppearanceSettingsStore.SaveAsync(path, updated, token);
+                        if (IsCurrentAppearance(path))
+                        {
+                            selectedInstanceAppearance = persistedSelectedInstanceAppearance = updated;
+                            persistedSelectedInstanceAppearancePath = path;
+                        }
                     },
                     cancellationToken);
             }
             else
             {
+                await FlushPendingOpacityAsync(GlobalAppearanceDirectory);
                 await dependencies.FlushSettingsSavesAsync();
                 await backgroundImageService.RemoveAsync(
                     GlobalAppearanceDirectory,
@@ -355,14 +354,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private async Task LoadBackgroundAppearanceCoreAsync(CancellationToken cancellationToken = default)
     {
         var generation = Interlocked.Increment(ref backgroundLoadGeneration);
-        var selected = dependencies.GetSelectedInstance();
+        var path = CurrentInstanceAppearancePath();
         var instanceAppearance = new InstanceAppearanceSettings();
-        if (selected is not null && !string.IsNullOrWhiteSpace(dependencies.GetVersionRoot()))
+        if (path is not null)
         {
             try
             {
                 instanceAppearance = await InstanceAppearanceSettingsStore.LoadAsync(
-                    GetInstanceAppearanceSettingsPath(selected.Id),
+                    path,
                     cancellationToken);
             }
             catch (Exception exception) when (exception is IOException
@@ -373,9 +372,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             }
         }
 
-        var instanceDirectory = selected is not null && !string.IsNullOrWhiteSpace(dependencies.GetVersionRoot())
-            ? GetInstanceAppearanceDirectory(selected.Id)
-            : null;
+        var instanceDirectory = Path.GetDirectoryName(path);
         var globalSettings = dependencies.GetSettings().BackgroundImage;
         var currentActiveKey = activeBackgroundKey;
         var currentActiveBitmap = ActiveBackgroundImage;
@@ -421,7 +418,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         var activeSettings = validInstance ? instanceAppearance.BackgroundImage : globalSettings;
         selectedInstanceAppearance = instanceAppearance;
         persistedSelectedInstanceAppearance = instanceAppearance;
-        persistedSelectedInstanceAppearanceId = selected?.Id;
+        persistedSelectedInstanceAppearancePath = path;
         HasInstanceBackgroundOverride = validInstance;
         if (!reusedActive)
         {
@@ -438,8 +435,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private void RefreshBackgroundPreview()
     {
         var settingsForScope = GetEditableBackgroundSettings();
-        var directory = IsEditingInstanceBackground && dependencies.GetSelectedInstance() is { } instance
-            ? GetInstanceAppearanceDirectory(instance.Id)
+        var directory = IsEditingInstanceBackground
+            ? Path.GetDirectoryName(CurrentInstanceAppearancePath())
             : GlobalAppearanceDirectory;
         var key = TryGetBackgroundFileKey(directory, settingsForScope);
         if (key is null && IsEditingInstanceBackground)
@@ -514,7 +511,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     private async Task SaveGlobalBackgroundOpacityAsync(BackgroundImageSettings next)
     {
-        dependencies.SetSettings(dependencies.GetSettings() with { BackgroundImage = next });
+        if (!Equals(dependencies.GetSettings().BackgroundImage, next)) return;
         try
         {
             var snapshot = dependencies.GetSettings();
@@ -538,33 +535,34 @@ public sealed partial class SettingsViewModel : ViewModelBase
     }
 
     private async Task SaveInstanceBackgroundOpacityAsync(
-        string instanceId,
+        string path,
         InstanceAppearanceSettings snapshot)
     {
         try
         {
-            await InstanceAppearanceSettingsStore.SaveAsync(
-                GetInstanceAppearanceSettingsPath(instanceId),
-                snapshot);
-            if (string.Equals(dependencies.GetSelectedInstance()?.Id, instanceId, StringComparison.OrdinalIgnoreCase))
+            // A removed or migrated instance must not be recreated by an old slider event.
+            if (snapshot.BackgroundImage is not { } image ||
+                !File.Exists(Path.Combine(Path.GetDirectoryName(path)!, image.FileName))) return;
+            await InstanceAppearanceSettingsStore.SaveAsync(path, snapshot);
+            if (IsCurrentAppearance(path))
             {
                 persistedSelectedInstanceAppearance = snapshot;
-                persistedSelectedInstanceAppearanceId = instanceId;
+                persistedSelectedInstanceAppearancePath = path;
             }
         }
         catch (Exception exception) when (IsExpectedSettingsException(exception))
         {
-            if (string.Equals(dependencies.GetSelectedInstance()?.Id, instanceId, StringComparison.OrdinalIgnoreCase)
+            if (IsCurrentAppearance(path)
                 && Equals(selectedInstanceAppearance.BackgroundImage, snapshot.BackgroundImage))
             {
                 selectedInstanceAppearance = string.Equals(
-                    persistedSelectedInstanceAppearanceId,
-                    instanceId,
+                    persistedSelectedInstanceAppearancePath,
+                    path,
                     StringComparison.OrdinalIgnoreCase)
                     ? persistedSelectedInstanceAppearance
                     : new InstanceAppearanceSettings();
                 HasInstanceBackgroundOverride = TryGetExistingBackgroundSettings(
-                    GetInstanceAppearanceDirectory(instanceId),
+                    Path.GetDirectoryName(path)!,
                     selectedInstanceAppearance.BackgroundImage) is not null;
                 ActiveBackgroundOpacity = HasInstanceBackgroundOverride
                     ? selectedInstanceAppearance.BackgroundImage!.OpacityPercent / 100d
@@ -578,8 +576,12 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private string GetInstanceAppearanceDirectory(string instanceId) =>
         Path.Combine(dependencies.GetInstanceStateRoot(instanceId), "appearance");
 
-    private string GetInstanceAppearanceSettingsPath(string instanceId) =>
-        Path.Combine(GetInstanceAppearanceDirectory(instanceId), "appearance.json");
+    private string? CurrentInstanceAppearancePath() =>
+        dependencies.GetSelectedInstance() is { } instance && !string.IsNullOrWhiteSpace(dependencies.GetVersionRoot())
+            ? Path.Combine(GetInstanceAppearanceDirectory(instance.Id), "appearance.json") : null;
+
+    private bool IsCurrentAppearance(string path) =>
+        string.Equals(path, CurrentInstanceAppearancePath(), StringComparison.OrdinalIgnoreCase);
 
     private void SetBackgroundOpacityWithoutSaving(double value)
     {
@@ -595,25 +597,33 @@ public sealed partial class SettingsViewModel : ViewModelBase
         OnPropertyChanged(nameof(BackgroundPreviewOpacity));
     }
 
-    private void QueueBackgroundOpacitySave(Func<Task> save)
+    private Task FlushPendingOpacityAsync(string path)
     {
         lock (backgroundOpacitySaveLock)
         {
-            backgroundOpacitySaveDelay?.Cancel();
-            backgroundOpacitySaveDelay?.Dispose();
-            backgroundOpacitySaveDelay = new CancellationTokenSource();
-            backgroundOpacitySaveQueue = SaveBackgroundOpacityAfterAsync(
-                backgroundOpacitySaveQueue,
-                save,
-                backgroundOpacitySaveDelay.Token);
+            // Finish the valid slider edit even if validating a replacement image fails.
+            if (!backgroundOpacityDelays.ContainsKey(path)) return Task.CompletedTask;
+            backgroundOpacityFlushSignal.Signal();
+            return backgroundOpacitySaveQueue;
+        }
+    }
+
+    private void QueueBackgroundOpacitySave(string path, Func<Task> save)
+    {
+        lock (backgroundOpacitySaveLock)
+        {
+            // Switching games, libraries or scopes must not cancel another target's write.
+            if (backgroundOpacityDelays.Remove(path, out var previous)) previous.Cancel();
+            var delay = new CancellationTokenSource();
+            backgroundOpacityDelays[path] = delay;
+            backgroundOpacitySaveQueue = SaveBackgroundOpacityAfterAsync(backgroundOpacitySaveQueue, path, save, delay);
         }
     }
 
     private async Task SaveBackgroundOpacityAfterAsync(
-        Task previous,
-        Func<Task> save,
-        CancellationToken cancellationToken)
+        Task previous, string path, Func<Task> save, CancellationTokenSource delay)
     {
+        var cancellationToken = delay.Token;
         try
         {
             await previous;
@@ -622,6 +632,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             {
                 await backgroundOpacityFlushSignal.WaitOrDelayAsync(flush, TimeSpan.FromMilliseconds(300), cancellationToken);
             }
+            cancellationToken.ThrowIfCancellationRequested();
             await save();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -630,6 +641,15 @@ public sealed partial class SettingsViewModel : ViewModelBase
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             dependencies.SetErrorMessage(dependencies.Loc().ErrorMessageFor(exception));
+        }
+        finally
+        {
+            lock (backgroundOpacitySaveLock)
+            {
+                if (ReferenceEquals(backgroundOpacityDelays.GetValueOrDefault(path), delay))
+                    backgroundOpacityDelays.Remove(path);
+                delay.Dispose();
+            }
         }
     }
 
@@ -689,8 +709,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
         ReplaceGameMenu(null);
         await pending;
         refreshCancellation?.Dispose();
-        backgroundOpacitySaveDelay?.Dispose();
-        backgroundOpacitySaveDelay = null;
         activeBackgroundKey = null;
         previewBackgroundKey = null;
         ReplaceActiveBackgroundBitmap(null);

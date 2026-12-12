@@ -175,6 +175,24 @@ public static class SteamDownloadQueueGroupFactory
     public static string GetChunkCacheDirectory(DownloadQueueGroup group) =>
         Path.Combine(GetVersionRoot(group), ".crystalfly", "steam-chunks", group.Id);
 
+    internal static string? GetOwnedChunkCacheDirectory(DownloadQueueGroup group)
+    {
+        if (group.Items.Count == 0 || string.IsNullOrEmpty(group.Items[0].PackageId)
+            || !IsSteamItem(group.Items[0]) || string.IsNullOrWhiteSpace(group.TargetInstanceId)
+            || !Path.IsPathFullyQualified(group.TargetInstanceRoot)
+            || Path.GetFullPath(group.TargetInstanceRoot) != group.TargetInstanceRoot
+            || !Guid.TryParseExact(group.Id, "N", out var id) || id.ToString("N") != group.Id)
+            return null;
+
+        var item = group.Items[0];
+        var matches = IsSteamRepairItem(item)
+            ? group.Kind == DownloadQueueGroupKind.InstanceRepair && item.Id == $"{group.Id}:game-repair"
+                && group.DeduplicationKey == $"steam-repair:{group.TargetInstanceId}"
+            : group.Kind == DownloadQueueGroupKind.AssetInstall && item.Id == $"{group.Id}:game"
+                && group.DeduplicationKey == $"steam-instance:{group.GameId}:{group.TargetInstanceRoot}";
+        return matches ? GetChunkCacheDirectory(group) : null;
+    }
+
     private static string GetVersionRoot(DownloadQueueGroup group)
     {
         ArgumentNullException.ThrowIfNull(group);

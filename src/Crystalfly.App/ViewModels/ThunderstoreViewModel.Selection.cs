@@ -11,6 +11,7 @@ public sealed partial class ThunderstoreViewModel
     private InstanceRecord? installTarget;
     private string? installContext;
     private IReadOnlyList<(string Name, string? Version)> installRequests = [];
+    private IReadOnlyDictionary<string, ThunderstorePresetEntry>? installPreset;
     public ObservableCollection<ThunderstoreInstallTargetOptionViewModel> InstallTargets { get; } = [];
     public string InstallTargetName => installTarget?.Name ?? TargetName;
     public int SelectedPackageCount => selectedPackages.Count;
@@ -46,8 +47,7 @@ public sealed partial class ThunderstoreViewModel
         var state = await new ThunderstoreInstallService(target, store).ReadStateAsync();
         if (expected != generation) return;
         var plan = new ThunderstoreDependencyResolver(selectedCatalog).Resolve(target.GameId, target.BuildId, requests, state.Packages);
-        PresentPlan(target, plan, false);
-        installRequests = requests;
+        PresentPlan(target, plan, requests, false);
     });
 
     internal IReadOnlyList<InstanceRecord> GetAvailableInstallTargets() =>
@@ -69,12 +69,7 @@ public sealed partial class ThunderstoreViewModel
             if (expected != generation || pendingPlan is null) return;
             var plan = new ThunderstoreDependencyResolver(catalog ?? throw new InvalidOperationException(loc["TsCatalogRequired"]))
                 .Resolve(target.GameId, target.BuildId, requests, state.Packages);
-            var previous = pendingPlan;
-            pendingPlan = plan with { Packages = plan.Packages.Select(item =>
-            {
-                var old = previous.Packages.FirstOrDefault(candidate => candidate.Package.FullName == item.Package.FullName);
-                return old is null ? item : item with { DesiredEnabled = old.DesiredEnabled, DesiredPinned = old.DesiredPinned, IsLocal = old.IsLocal };
-            }).ToArray() };
+            pendingPlan = WithPresetState(plan, installPreset);
             installTarget = target;
             pendingTarget = target.Id;
             PreviewText = PlanText(pendingPlan);

@@ -1,9 +1,13 @@
 using System.IO.Compression;
+using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Packages;
+using Crystalfly.Core.Serialization;
 using Crystalfly.Core.Transactions;
 
 namespace Crystalfly.Core.Speedrun;
+
+public sealed record SpeedrunReinstall(string InstanceId, RuntimePatchesConfiguration Configuration);
 
 public sealed record SpeedrunProvisioningRequest
 {
@@ -18,6 +22,8 @@ public sealed record SpeedrunProvisioningRequest
     public required string PackageCacheRoot { get; init; }
 
     public SpeedrunSaveStatesMode SaveStatesMode { get; init; }
+
+    public SpeedrunReinstall? Reinstall { get; init; }
 
     public IReadOnlyDictionary<string, string> LocalPackagePaths { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);
@@ -66,16 +72,24 @@ public sealed class SpeedrunEnvironmentProvisioner
             "speedrun file manifest");
         ValidateTemplate(template, manifest, request.LoadNormaliserSeconds);
 
-        var instanceRoot = ExistingDirectory(request.InstanceRoot, nameof(request.InstanceRoot));
+        var instanceRoot = Path.TrimEndingDirectorySeparator(ExistingDirectory(request.InstanceRoot, nameof(request.InstanceRoot)));
         var transactionRoot = Path.GetFullPath(request.TransactionRoot);
         var cacheRoot = Path.GetFullPath(request.PackageCacheRoot);
         Directory.CreateDirectory(transactionRoot);
         Directory.CreateDirectory(cacheRoot);
-        var workspace = Path.Combine(transactionRoot, $".speedrun-{Guid.NewGuid():N}");
+        // Mode switches replace the game DLL and the profile under .crystalfly together.
+        // Stage outside their common parent so FileTransaction can journal both trees.
+        var targetRoot = request.Reinstall is null ? instanceRoot : Path.GetDirectoryName(instanceRoot)
+            ?? throw new InvalidDataException("A speedrun instance must have a parent library.");
+        var workspace = request.Reinstall is null
+            ? Path.Combine(transactionRoot, $".speedrun-{Guid.NewGuid():N}")
+            : Directory.CreateTempSubdirectory("Crystalfly-speedrun-").FullName;
         var staging = Path.Combine(workspace, "staging");
-        Directory.CreateDirectory(staging);
         try
         {
+            var gameStage = request.Reinstall is null ? staging :
+                InstanceDirectory.ResolveUnderRoot(staging, Path.GetFileName(instanceRoot));
+            Directory.CreateDirectory(gameStage);
             var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string assetId in RuntimePatchesPolicy.GetRequiredAssetIds(
                          template.BuildId,
@@ -115,7 +129,7 @@ public sealed class SpeedrunEnvironmentProvisioner
                     {
                         throw new InvalidDataException($"Duplicate speedrun target: '{relativePath}'.");
                     }
-                    string target = ResolveUnderRoot(staging, relativePath);
+                    string target = ResolveUnderRoot(gameStage, relativePath);
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     await CopyAssetAsync(
                         asset,
@@ -128,11 +142,14 @@ public sealed class SpeedrunEnvironmentProvisioner
                 }
             }
 
+            if (request.Reinstall is { } reinstall)
+                await StageReinstallAsync(instanceRoot, gameStage, template, request.SaveStatesMode, reinstall, cancellationToken);
+
             try
             {
                 return await FileTransaction.ApplyDirectoryAsync(
                     staging,
-                    instanceRoot,
+                    targetRoot,
                     transactionRoot,
                     "provision-speedrun-environment",
                     cancellationToken);
@@ -141,7 +158,7 @@ public sealed class SpeedrunEnvironmentProvisioner
             {
                 await ThrowIfRecoveryRequiredAsync(
                     transactionRoot,
-                    instanceRoot,
+                    targetRoot,
                     failure);
                 throw;
             }
@@ -153,6 +170,47 @@ public sealed class SpeedrunEnvironmentProvisioner
                 Directory.Delete(workspace, recursive: true);
             }
         }
+    }
+
+    private static async Task StageReinstallAsync(string instanceRoot, string gameStage,
+        SpeedrunTemplate template, SpeedrunSaveStatesMode mode, SpeedrunReinstall reinstall, CancellationToken token)
+    {
+        var current = await InstanceSidecar.LoadStoredAsync(instanceRoot, token);
+        if (current is not { GameId: GameId.HollowKnight, Purpose: InstancePurpose.OfficialSpeedrun }
+            || current.Id != reinstall.InstanceId || !PathEquals(current.RootPath, instanceRoot)
+            || current.BuildId != template.BuildId || !RuntimePatchesPolicy.IsCurrentTemplate(current.SpeedrunTemplateId)
+            || OfficialSpeedrunTemplatePolicy.GetViolation(template, mode) is not null)
+            throw new InvalidDataException("The selected speedrun instance no longer matches its template.");
+
+        var metadata = InstanceSidecar.GetMetadataPath(gameStage, current.Id);
+        await AtomicJsonStore.WriteAsync(metadata + ".bak", current, token);
+        await AtomicJsonStore.WriteAsync(metadata, current with
+        {
+            SpeedrunTemplateId = template.Id,
+            SpeedrunRulesRevision = template.RulesRevision,
+            SpeedrunSaveStatesMode = mode
+        }, token);
+
+        static string ConfigPath(string metadataPath) =>
+            Path.Combine(Path.GetDirectoryName(metadataPath)!, "local-low", RuntimePatchesConfiguration.FileName);
+
+        var live = ConfigPath(InstanceSidecar.GetMetadataPath(instanceRoot, current.Id));
+        var staged = ConfigPath(metadata);
+        InstanceDirectory.RejectReparseAncestors(live);
+        if (File.Exists(live))
+        {
+            try
+            {
+                var previous = await RuntimePatchesConfiguration.ReadCurrentAsync(live, token);
+                await RuntimePatchesConfiguration.WriteAsync(staged + ".bak", previous, token);
+            }
+            catch (InvalidDataException)
+            {
+                // A reinstall can repair a corrupt primary. Keep any existing good backup.
+            }
+        }
+        await RuntimePatchesConfiguration.WriteAsync(staged,
+            RuntimePatchesPolicy.Normalize(current.BuildId, mode, reinstall.Configuration), token);
     }
 
     private static async Task ThrowIfRecoveryRequiredAsync(

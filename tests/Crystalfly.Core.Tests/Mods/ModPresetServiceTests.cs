@@ -217,6 +217,61 @@ public sealed class ModPresetServiceTests : IDisposable
         Assert.Equal(["base", "feature"], installed.Select(receipt => receipt.Id));
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Restore_preserves_dependencies_of_mods_added_after_apply_before_any_changes(
+        bool previouslyDisabled, bool laterEnabled)
+    {
+        var service = CreateService();
+        if (previouslyDisabled) await WriteInstalledModAsync("base", enabled: false);
+        await service.CaptureRestorePointAsync("preset", ["base", "feature"]);
+        await WriteInstalledModAsync("base", enabled: true);
+        await WriteInstalledModAsync("feature", enabled: true, dependencies: ["base"]);
+        await WriteInstalledModAsync("later", enabled: laterEnabled, pinned: true, dependencies: ["BASE"]);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.RestoreLastAsync());
+
+        Assert.Contains("later", error.Message);
+        Assert.Contains("base", error.Message, StringComparison.OrdinalIgnoreCase);
+        var installed = await new ModManager(InstanceRoot, Path.Combine(root, "transactions"),
+            Path.Combine(root, "state", "mods")).GetInstalledAsync();
+        Assert.Equal(["base", "feature", "later"], installed.Select(receipt => receipt.Id));
+        Assert.True(installed[0].Enabled);
+        Assert.True(installed[1].Enabled);
+        Assert.Equal(laterEnabled, installed[2].Enabled);
+        Assert.True(installed[2].Pinned);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restore_allows_removing_the_entire_group_or_disabling_a_dependency_with_no_enabled_users(
+        bool previouslyDisabled)
+    {
+        var service = CreateService();
+        if (previouslyDisabled) await WriteInstalledModAsync("base", enabled: false);
+        await service.CaptureRestorePointAsync("preset", ["base", "feature"]);
+        await WriteInstalledModAsync("base", enabled: true);
+        await WriteInstalledModAsync("feature", enabled: true, dependencies: ["base"]);
+        if (previouslyDisabled) await WriteInstalledModAsync("later", enabled: false, dependencies: ["base"]);
+        await WriteInstalledModAsync("unrelated", enabled: true, dependencies: ["already-missing"]);
+
+        await service.RestoreLastAsync();
+
+        var installed = await new ModManager(InstanceRoot, Path.Combine(root, "transactions"),
+            Path.Combine(root, "state", "mods")).GetInstalledAsync();
+        Assert.DoesNotContain(installed, receipt => receipt.Id == "feature");
+        Assert.True(installed.Single(receipt => receipt.Id == "unrelated").Enabled);
+        if (previouslyDisabled)
+        {
+            Assert.False(installed.Single(receipt => receipt.Id == "base").Enabled);
+            Assert.False(installed.Single(receipt => receipt.Id == "later").Enabled);
+        }
+        else Assert.DoesNotContain(installed, receipt => receipt.Id == "base");
+    }
+
     [Fact]
     public async Task Capture_records_unmanaged_external_mod_as_name_and_hash_only()
     {

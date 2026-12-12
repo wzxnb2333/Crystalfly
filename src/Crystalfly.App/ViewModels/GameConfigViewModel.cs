@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Crystalfly.Core.Configuration;
@@ -20,6 +21,8 @@ public sealed partial class ConfigEntryViewModel : ObservableObject
     [ObservableProperty]
     public partial string Value { get; set; }
 
+    internal IniEntry? Original { get; init; }
+
     public ConfigEntryViewModel(string section, string key, string value)
     {
         Section = section;
@@ -31,14 +34,14 @@ public sealed partial class ConfigEntryViewModel : ObservableObject
 /// <summary>
 /// Edits an instance's <c>AppConfig.ini</c>. Known accessibility settings are exposed as typed
 /// sliders while every section/key/value is also available in an advanced editable list. The
-/// underlying <see cref="IniDocument"/> is the source of truth: slider changes write through to
-/// the document immediately and value edits in the advanced list write through as well, so
-/// unknown fields are preserved and the two editors never conflict.
+/// sliders and advanced rows share the same values. Each original row keeps its position in
+/// the loaded INI so comments, empty sections and duplicate keys survive an edit.
 /// </summary>
 public sealed partial class GameConfigViewModel : ViewModelBase
 {
     private readonly string configPath;
-    private IniDocument document = new();
+    private GameConfigurationEdit? edit;
+    private long revision;
     private bool suppressDirty;
 
     /// <summary>Absolute path of the <c>AppConfig.ini</c> being edited.</summary>
@@ -69,35 +72,21 @@ public sealed partial class GameConfigViewModel : ViewModelBase
 
     public double ReducedCameraShake
     {
-        get => AppConfigService.GetDouble(
-            document,
-            AppConfigService.AccessibilitySection,
-            AppConfigService.ReducedCameraShakeKey,
-            0);
-        set => SetAccessibility(
-            AppConfigService.ReducedCameraShakeKey,
-            nameof(ReducedCameraShake),
-            value);
+        get => GetAccessibility(AppConfigService.ReducedCameraShakeKey);
+        set => SetAccessibility(AppConfigService.ReducedCameraShakeKey, value);
     }
 
     public double ReducedControllerRumble
     {
-        get => AppConfigService.GetDouble(
-            document,
-            AppConfigService.AccessibilitySection,
-            AppConfigService.ReducedControllerRumbleKey,
-            0);
-        set => SetAccessibility(
-            AppConfigService.ReducedControllerRumbleKey,
-            nameof(ReducedControllerRumble),
-            value);
+        get => GetAccessibility(AppConfigService.ReducedControllerRumbleKey);
+        set => SetAccessibility(AppConfigService.ReducedControllerRumbleKey, value);
     }
 
     /// <summary>Loads (or reloads) the document from disk and rebuilds the editors.</summary>
     public async Task LoadAsync(CancellationToken cancellationToken = default)
     {
-        document = await AppConfigService.LoadAsync(configPath, cancellationToken);
-        var display = await GameDisplaySettingsStore.LoadAsync(DisplaySettingsPath, gameId, cancellationToken);
+        edit = await GameConfigurationEdit.LoadAsync(configPath, DisplaySettingsPath, gameId, cancellationToken);
+        var display = edit.Display;
         suppressDirty = true;
         try
         {
@@ -107,9 +96,8 @@ public sealed partial class GameConfigViewModel : ViewModelBase
             WindowModeIndex = (int)display.WindowMode;
             FrameRateModeIndex = (int)display.FrameRateMode;
             FrameRateLimit = display.FrameRateLimit;
-            OnPropertyChanged(nameof(ReducedCameraShake));
-            OnPropertyChanged(nameof(ReducedControllerRumble));
-            RebuildEntries();
+            RebuildEntries(edit.Document);
+            RefreshAccessibilityProperties();
             IsDirty = false;
             IsLoaded = true;
         }
@@ -122,13 +110,14 @@ public sealed partial class GameConfigViewModel : ViewModelBase
     [RelayCommand]
     private Task SaveAsync(CancellationToken cancellationToken) => RunCommandAsync(async () =>
     {
-        var display = CreateDisplaySettings();
-        display.Validate(gameId);
-        RebuildDocumentFromEntries();
-        await AppConfigService.SaveAsync(configPath, document, cancellationToken);
-        await GameDisplaySettingsStore.SaveAsync(DisplaySettingsPath, display, gameId, cancellationToken);
-        IsDirty = false;
-        Saved?.Invoke();
+        if (edit is not { } current) return;
+        var saving = revision;
+        await current.SaveAsync(BuildDocument(current.Document), CreateDisplaySettings(), cancellationToken);
+        if (ReferenceEquals(edit, current) && revision == saving)
+        {
+            IsDirty = false;
+            Saved?.Invoke();
+        }
     }, cancellationToken);
 
     [RelayCommand]
@@ -172,19 +161,35 @@ public sealed partial class GameConfigViewModel : ViewModelBase
 
         entry.PropertyChanged -= OnEntryPropertyChanged;
         Entries.Remove(entry);
+        RefreshAccessibilityProperties();
         MarkDirty();
     }
 
-    private void SetAccessibility(string key, string propertyName, double value)
+    private ConfigEntryViewModel? AccessibilityRow(string key) => Entries.FirstOrDefault(entry =>
+        string.Equals(entry.Section, AppConfigService.AccessibilitySection, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase));
+
+    private double GetAccessibility(string key) =>
+        double.TryParse(AccessibilityRow(key)?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            ? value : 0;
+
+    private void SetAccessibility(string key, double value)
     {
-        var clamped = Math.Clamp(value, 0, 1);
-        AppConfigService.SetDouble(document, AppConfigService.AccessibilitySection, key, clamped);
-        OnPropertyChanged(propertyName);
-        RefreshEntryValue(AppConfigService.AccessibilitySection, key);
+        var text = Math.Clamp(value, 0, 1).ToString("0.###", CultureInfo.InvariantCulture);
+        if (AccessibilityRow(key) is { } row)
+        {
+            row.Value = text;
+            return;
+        }
+
+        var added = new ConfigEntryViewModel(AppConfigService.AccessibilitySection, key, text);
+        added.PropertyChanged += OnEntryPropertyChanged;
+        Entries.Add(added);
+        RefreshAccessibilityProperties();
         MarkDirty();
     }
 
-    private void RebuildEntries()
+    private void RebuildEntries(IniDocument document)
     {
         foreach (var entry in Entries)
         {
@@ -199,7 +204,7 @@ public sealed partial class GameConfigViewModel : ViewModelBase
                 var entry = new ConfigEntryViewModel(
                     section.Name,
                     keyValue.Key ?? string.Empty,
-                    keyValue.Value);
+                    keyValue.Value) { Original = keyValue };
                 entry.PropertyChanged += OnEntryPropertyChanged;
                 next.Add(entry);
             }
@@ -209,57 +214,40 @@ public sealed partial class GameConfigViewModel : ViewModelBase
 
     private void OnEntryPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (sender is not ConfigEntryViewModel entry)
-        {
-            return;
-        }
-
-        if (e.PropertyName == nameof(ConfigEntryViewModel.Value))
-        {
-            // Write the value through to the document immediately so it stays the source of truth.
-            if (!string.IsNullOrWhiteSpace(entry.Key))
-            {
-                document.SetValue(entry.Section, entry.Key, entry.Value);
-                RefreshAccessibilityProperties();
-            }
-        }
-
+        RefreshAccessibilityProperties();
         MarkDirty();
     }
 
-    private void RefreshEntryValue(string section, string key)
+    private IniDocument BuildDocument(IniDocument source)
     {
-        var value = document.GetValue(section, key) ?? string.Empty;
-        foreach (var entry in Entries)
+        var document = new IniDocument();
+        var rows = Entries.Where(row => row.Original is not null).ToDictionary(row => row.Original!);
+        var retained = new HashSet<ConfigEntryViewModel>();
+        if (Entries.Any(row => string.IsNullOrEmpty(row.Section)))
+            document.GetOrAddSection(IniDocument.DefaultSectionName);
+
+        foreach (var original in source.Sections)
         {
-            if (string.Equals(entry.Section, section, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase))
+            var section = document.GetOrAddSection(original.Name);
+            foreach (var entry in original.Entries)
             {
-                entry.Value = value;
-                return;
+                if (entry.Kind != IniEntryKind.KeyValue)
+                {
+                    section.Entries.Add(entry);
+                }
+                else if (rows.TryGetValue(entry, out var row)
+                    && string.Equals(row.Section, original.Name, StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(row.Key))
+                {
+                    section.Entries.Add(IniEntry.CreateKeyValue(row.Key, row.Value));
+                    retained.Add(row);
+                }
             }
         }
-
-        // The key was not yet visible (e.g. first edit of a default value); surface it.
-        var added = new ConfigEntryViewModel(section, key, value);
-        added.PropertyChanged += OnEntryPropertyChanged;
-        Entries.Add(added);
-    }
-
-    private void RebuildDocumentFromEntries()
-    {
-        document = new IniDocument();
-        foreach (var entry in Entries)
-        {
-            if (string.IsNullOrWhiteSpace(entry.Key))
-            {
-                continue;
-            }
-
-            document.SetValue(entry.Section, entry.Key, entry.Value);
-        }
-
-        RefreshAccessibilityProperties();
+        // Append only new rows or rows explicitly moved to another section.
+        foreach (var row in Entries.Where(row => !retained.Contains(row) && !string.IsNullOrWhiteSpace(row.Key)))
+            document.GetOrAddSection(row.Section ?? IniDocument.DefaultSectionName).Entries.Add(IniEntry.CreateKeyValue(row.Key, row.Value));
+        return document;
     }
 
     private void RefreshAccessibilityProperties()
@@ -272,6 +260,7 @@ public sealed partial class GameConfigViewModel : ViewModelBase
     {
         if (!suppressDirty)
         {
+            revision++;
             IsDirty = true;
         }
     }

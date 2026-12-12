@@ -50,7 +50,7 @@ public static class BuildFingerprintService
                             var value = Encoding.Unicode.GetString(bytes);
                             parsed = value.All(character => char.IsAsciiDigit(character) || character == '.')
                                 && Version.TryParse(value, out var version)
-                                && version is { Major: 1, Minor: 0, Build: >= 0, Revision: -1 } ? value : null;
+                                && version is { Major: 1, Build: >= 0, Revision: -1 } ? value : null;
                             break;
                         }
                         break;

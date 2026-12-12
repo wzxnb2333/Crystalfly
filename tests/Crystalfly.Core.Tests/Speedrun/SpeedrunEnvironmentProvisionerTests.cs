@@ -28,6 +28,75 @@ public sealed class SpeedrunEnvironmentProvisionerTests : IDisposable
     }
 
     [Fact]
+    public async Task Reinstall_commits_the_assembly_profile_and_switches_in_one_journal()
+    {
+        string target = CreateInstanceFile("original");
+        var (request, profile, configurationPath) = await CreateReinstallAsync();
+
+        var result = await new SpeedrunEnvironmentProvisioner().ProvisionAsync(request);
+
+        Assert.Equal(TransactionState.Committed, result.State);
+        Assert.Contains(result.Changes, change => change.RelativePath.EndsWith("/Assembly-CSharp.dll", StringComparison.Ordinal));
+        Assert.Contains(result.Changes, change => change.RelativePath.EndsWith("/instance.json", StringComparison.Ordinal));
+        Assert.Contains(result.Changes, change => change.RelativePath.EndsWith("/" + RuntimePatchesConfiguration.FileName, StringComparison.Ordinal));
+        Assert.Equal("replacement", await File.ReadAllTextAsync(target));
+        Assert.Equal(profile with { SpeedrunSaveStatesMode = SpeedrunSaveStatesMode.Mini },
+            await InstanceSidecar.LoadAsync(request.InstanceRoot));
+        Assert.True((await RuntimePatchesConfiguration.ReadAsync(configurationPath)).TextMasher);
+        Assert.False((await RuntimePatchesConfiguration.ReadAsync(configurationPath + ".bak")).TextMasher);
+    }
+
+    [Fact]
+    public async Task Locked_assembly_rolls_back_the_already_staged_profile_and_configuration()
+    {
+        string target = CreateInstanceFile("original");
+        var (request, profile, configurationPath) = await CreateReinstallAsync();
+
+        using (File.Open(target, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            await Assert.ThrowsAnyAsync<IOException>(() => new SpeedrunEnvironmentProvisioner().ProvisionAsync(request));
+
+        Assert.Equal("original", await File.ReadAllTextAsync(target));
+        Assert.Equal(profile, await InstanceSidecar.LoadAsync(request.InstanceRoot));
+        Assert.False((await RuntimePatchesConfiguration.ReadAsync(configurationPath)).TextMasher);
+        Assert.False(File.Exists(configurationPath + ".bak"));
+        Assert.Empty(Directory.EnumerateDirectories(request.TransactionRoot));
+    }
+
+    [Fact]
+    public async Task Reinstall_rechecks_the_instance_identity_before_writing()
+    {
+        string target = CreateInstanceFile("original");
+        var (request, profile, configurationPath) = await CreateReinstallAsync();
+        var stale = request with { Reinstall = request.Reinstall! with { InstanceId = "replaced" } };
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => new SpeedrunEnvironmentProvisioner().ProvisionAsync(stale));
+
+        Assert.Equal("original", await File.ReadAllTextAsync(target));
+        Assert.Equal(profile, await InstanceSidecar.LoadAsync(request.InstanceRoot));
+        Assert.False((await RuntimePatchesConfiguration.ReadAsync(configurationPath)).TextMasher);
+    }
+
+    private async Task<(SpeedrunProvisioningRequest, InstanceRecord, string)> CreateReinstallAsync()
+    {
+        var request = Request(CreateZip(("Assembly-CSharp.dll", "replacement")), ContentSha256("replacement"));
+        var profile = new InstanceRecord
+        {
+            Id = "speedrun", Name = "Test", RootPath = request.InstanceRoot, BuildId = "1.4.3.2",
+            Purpose = InstancePurpose.OfficialSpeedrun, ProvisioningMode = InstanceProvisioningMode.FullCopy,
+            SpeedrunTemplateId = request.TemplateId, SpeedrunRulesRevision = RuntimePatchesPolicy.RulesRevision,
+            SpeedrunSaveStatesMode = SpeedrunSaveStatesMode.None, SpeedrunLiveSplitPath = "keep.lss"
+        };
+        await InstanceSidecar.SaveAsync(profile);
+        var config = Path.Combine(root, ".crystalfly", "instances", profile.Id, "local-low", RuntimePatchesConfiguration.FileName);
+        await RuntimePatchesConfiguration.WriteAsync(config, new RuntimePatchesConfiguration());
+        return (request with
+        {
+            TransactionRoot = Path.Combine(root, ".crystalfly", "transactions"),
+            Reinstall = new SpeedrunReinstall(profile.Id, new RuntimePatchesConfiguration { TextMasher = true })
+        }, profile, config);
+    }
+
+    [Fact]
     public async Task Provision_verifies_and_installs_a_direct_dll_asset()
     {
         string target = CreateInstanceFile("vanilla");

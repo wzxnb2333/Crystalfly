@@ -128,6 +128,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     private Task steamReconnectTask = Task.CompletedTask;
     private long selectedModContentLoadGeneration;
     private bool loadingRuntimePatchesConfiguration;
+    private bool selectingVerificationCard;
+    private long runtimePatchesConfigurationGeneration;
     private CancellationTokenSource? selectedModContentLoadCancellation;
     private Task selectedModContentLoadTask = Task.CompletedTask;
     private OfficialCatalogLoadResult? officialCatalogResult;
@@ -647,6 +649,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     public bool HasSelectedSpeedrunInstance => SelectedSpeedrunInstance is not null;
 
+    public bool IsSelectedSpeedrunInstanceRunning => SelectedSpeedrunInstance is { } item
+        && runningInstancePaths.Contains(item.RootPath);
+
     public bool IsSelectedSpeedrunLegacy => SelectedSpeedrunInstance?.Record.SpeedrunTemplateId is { } templateId
         && RuntimePatchesPolicy.IsLegacyTemplate(templateId);
 
@@ -734,7 +739,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         SelectedSpeedrunSupportedFeatures.HasFlag(RuntimePatchesFeature.TextMasher);
 
     public bool IsRuntimePatchesConfigurationEditable =>
-        IsSelectedSpeedrunCurrent && !IsGameRunning && !IsBusy;
+        IsSelectedSpeedrunCurrent && !IsGameRunning && !IsBusy && !loadingRuntimePatchesConfiguration;
 
     public bool IsDownloadsPage => CurrentPage == "Downloads";
 
@@ -1059,6 +1064,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedSpeedrunInstance))]
+    [NotifyPropertyChangedFor(nameof(IsSelectedSpeedrunInstanceRunning))]
     [NotifyPropertyChangedFor(nameof(HasRuntimePatchesEnvironment))]
     [NotifyPropertyChangedFor(nameof(IsSelectedSpeedrunLegacy))]
     [NotifyPropertyChangedFor(nameof(IsSelectedSpeedrunCurrent))]
@@ -2299,8 +2305,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             settings.FavoriteInstanceIds.Contains(item.Record.Id, StringComparer.Ordinal));
     }
 
-    // Re-projects the instance list from the last disk inspection when the language
-    // switches so localized version labels refresh without re-scanning the game directory. The selected
+    // Re-projects the instance list when the language or a LiveSplit binding changes
+    // without re-scanning the game directory. The selected
     // instances are re-resolved to their new items but the details reload is suppressed:
     // re-selecting the same instance must not clear and reload the Mod list or presets
     // that were just refreshed against the new language.
@@ -2404,15 +2410,59 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task ForceLaunchGameAsync() => LaunchGameCoreAsync(force: true);
 
-    private async Task LaunchGameCoreAsync(bool force)
+    // The speedrun card can remain on A while the main launcher selects B. Resolve
+    // the captured record against the active library, never against the launcher's selection.
+    internal InstanceItemViewModel? ResolveSpeedrunActionTarget(InstanceItemViewModel? target)
     {
-        if (launchOverride is not null && SelectedInstance is null)
+        if (lifetimeCancellation.IsCancellationRequested || !IsSpeedrunPage || !IsSpeedrunEnvironmentTab
+            || target is null || target.Record != SelectedSpeedrunInstance?.Record
+            || target.Record.GameId != SelectedGameId
+            || target.Record.Purpose is not (InstancePurpose.OfficialSpeedrun or InstancePurpose.CustomSpeedrun)
+            || !string.Equals(Path.GetDirectoryName(target.RootPath), Path.TrimEndingDirectorySeparator(VersionRoot),
+                StringComparison.OrdinalIgnoreCase)
+            || !Instances.SpeedrunInstances.Any(item => item.Record == target.Record)) return null;
+        return Instances.Instances.FirstOrDefault(item => item.Record == target.Record);
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task LaunchSpeedrunGameAsync(InstanceItemViewModel? target)
+    {
+        if (!CanNavigate) return Task.CompletedTask;
+        if (ResolveSpeedrunActionTarget(target) is not { } instance)
+        {
+            ErrorMessage = Loc["SpeedrunNoInstance"];
+            return Task.CompletedTask;
+        }
+        return LaunchGameCoreAsync(force: false, speedrunTarget: instance);
+    }
+
+    private async Task LaunchGameCoreAsync(bool force, InstanceItemViewModel? speedrunTarget = null,
+        Action? onProcessRegistered = null)
+    {
+        if (launchOverride is not null && SelectedInstance is null && speedrunTarget is null)
         {
             await launchOverride();
             return;
         }
         if (IsBusy || IsSwitchingGame) return;
+        if (SaveEditor?.IsDirty == true)
+        {
+            ErrorMessage = Loc["SaveBeforeGameSwitch"];
+            return;
+        }
+        if (GameConfig?.IsDirty == true)
+        {
+            // Re-enter the existing editor without resetting its tab or changing instances.
+            CurrentPage = "Manage";
+            ErrorMessage = Loc["ConfigSaveBeforeLaunch"];
+            return;
+        }
         ErrorMessage = null;
+        if (speedrunTarget is not null)
+        {
+            SelectedInstance = speedrunTarget;
+            if (SelectedInstance?.Record != speedrunTarget.Record) return;
+        }
         if (SelectedInstance is not { } selected)
         {
             ErrorMessage = Loc["NoInstance"];
@@ -2434,6 +2484,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         try
         {
             if (!await ReloadSelectedInstanceDetailsAsync() || !ReferenceEquals(selected, SelectedInstance)) return;
+            if (speedrunTarget is not null && ResolveSpeedrunActionTarget(speedrunTarget) is null) return;
             if (force ? !LaunchPreflight.CanForceLaunch : !LaunchPreflight.CanLaunchNormally)
             {
                 ErrorMessage ??= Loc["LaunchBlocked"];
@@ -2449,7 +2500,6 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             {
                 if (record.SpeedrunTemplateId is not null)
                 {
-                    SpeedrunReportPath = null;
                     await VerifySpeedrunLaunchAsync(record);
                 }
                 else await EnsureTransactionsHealthyAsync(token);
@@ -2472,6 +2522,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             }, lifetimeCancellation.Token);
             registered = runningInstancePaths.Add(record.RootPath);
             NotifyRunningInstancesChanged();
+            if (registered && process is not null) onProcessRegistered?.Invoke();
             OpenBoundLiveSplit(record);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException
@@ -2492,7 +2543,11 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 NotifyRunningInstancesChanged();
                 DownloadCenter.DownloadQueue.NotifyGameExited();
                 catalogPackageQueueExecutor?.NotifyGameExited();
-                if (SelectedInstance?.Record == record) await ReloadSelectedInstanceDetailsAsync();
+                // A refresh during play can leave GameAlreadyRunning in the old preflight.
+                // Reopen Config only after the new inspection has cleared that stale lock.
+                if (SelectedInstance?.Record == record && await ReloadSelectedInstanceDetailsAsync()
+                    && CurrentManageTab == "Config" && GameConfig is null && !IsSelectedInstanceRunning)
+                    await LoadGameConfigAsync();
             }
         }
     }
@@ -2506,6 +2561,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             else _ = LoadGameConfigAsync();
         }
         OnPropertyChanged(nameof(IsSelectedInstanceRunning));
+        OnPropertyChanged(nameof(IsSelectedSpeedrunInstanceRunning));
         OnPropertyChanged(nameof(LaunchReadinessTitle));
         OnPropertyChanged(nameof(LaunchReadinessHint));
         OnPropertyChanged(nameof(CanLaunch));
@@ -3397,7 +3453,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             await CreateSilksongSpeedrunInstanceAsync();
             return;
         }
-        if (SelectedSpeedrunTemplate is null || !Directory.Exists(VersionRoot))
+        if (SelectedSpeedrunTemplate is not { } template || !Directory.Exists(VersionRoot))
         {
             ErrorMessage = Loc["SelectSpeedrunTemplate"];
             return;
@@ -3407,6 +3463,10 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        // The create picker and the active environment are independent and can change during I/O.
+        var mode = EffectiveSaveStatesMode(template.BuildId, RuntimePatchesSaveStatesMode);
+        var sourceId = SelectedSpeedrunSourceInstance?.Id;
+        var requestCatalog = catalog;
         IsBusy = true;
         ErrorMessage = null;
         string? createdRoot = null;
@@ -3423,24 +3483,22 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                         throw new InvalidOperationException(Loc["CloseGameFirst"]);
                     }
                     await EnsureTransactionsHealthyAsync();
-                    var source = await FindVanillaSourceAsync(
-                            SelectedSpeedrunTemplate.BuildId,
-                            SelectedSpeedrunSourceInstance?.Id)
+                    var source = await FindVanillaSourceAsync(template.BuildId, sourceId)
                         ?? throw new InvalidOperationException(Loc["NoVanillaSource"]);
                     var name = string.IsNullOrWhiteSpace(SpeedrunEnvironmentName)
-                        ? UniqueInstanceName(string.Format(Loc["SpeedrunDefaultNameFormat"], SelectedSpeedrunTemplate.Name))
+                        ? UniqueInstanceName(string.Format(Loc["SpeedrunDefaultNameFormat"], template.Name))
                         : SpeedrunEnvironmentName.Trim();
                     var clone = await Task.Run(() => InstanceCloneService.CloneAsync(
                         source.RootPath, name, Guid.NewGuid().ToString("N"), cancellationToken,
                         shareContent: true), cancellationToken);
                     createdRoot = clone.RootPath;
-                    if (SelectedSpeedrunTemplate.RequiredAssetIds.Count > 0)
+                    if (template.RequiredAssetIds.Count > 0)
                     {
                         await ProvisionSpeedrunEnvironmentAsync(new SpeedrunProvisioningRequest
                         {
-                            Catalog = catalog,
-                            TemplateId = SelectedSpeedrunTemplate.Id,
-                            SaveStatesMode = RuntimePatchesSaveStatesMode,
+                            Catalog = requestCatalog,
+                            TemplateId = template.Id,
+                            SaveStatesMode = mode,
                             InstanceRoot = clone.RootPath,
                             TransactionRoot = Path.Combine(paths.GetVersionDataRoot(VersionRoot, SelectedGameId), "transactions"),
                             PackageCacheRoot = Path.Combine(paths.GetVersionDataRoot(VersionRoot, SelectedGameId), "packages"),
@@ -3449,14 +3507,14 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     }
                     clone = clone with
                     {
-                        Purpose = SelectedSpeedrunTemplate.IsOfficial
+                        Purpose = template.IsOfficial
                             ? InstancePurpose.OfficialSpeedrun
                             : InstancePurpose.CustomSpeedrun,
                         ProvisioningMode = InstanceProvisioningMode.FullCopy,
                         LoaderId = null,
-                        SpeedrunTemplateId = SelectedSpeedrunTemplate.Id,
-                        SpeedrunRulesRevision = SelectedSpeedrunTemplate.RulesRevision,
-                        SpeedrunSaveStatesMode = RuntimePatchesSaveStatesMode,
+                        SpeedrunTemplateId = template.Id,
+                        SpeedrunRulesRevision = template.RulesRevision,
+                        SpeedrunSaveStatesMode = mode,
                         LoadNormaliserSeconds = null
                     };
                     var isolation = new LocalLowIsolationService(
@@ -3467,8 +3525,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     await RuntimePatchesConfiguration.WriteAsync(
                         createdRuntimePatchesConfigurationPath,
                         RuntimePatchesPolicy.Normalize(
-                            SelectedSpeedrunTemplate.BuildId,
-                            RuntimePatchesSaveStatesMode,
+                            template.BuildId,
+                            mode,
                             new RuntimePatchesConfiguration()),
                         cancellationToken);
                     await InstanceSidecar.SaveAsync(clone, cancellationToken);
@@ -3479,8 +3537,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             var clone = createdInstance
                 ?? throw new InvalidOperationException(Loc["ErrorSpeedrunNotCreated"]);
             SetSpeedrunReminder(
-                SelectedSpeedrunTemplate.IsOfficial
-                    && catalog.SpeedrunFileManifests.Any(manifest => manifest.Id == SelectedSpeedrunTemplate.FileManifestId)
+                template.IsOfficial
+                    && requestCatalog.SpeedrunFileManifests.Any(manifest => manifest.Id == template.FileManifestId)
                         ? "SpeedrunNeedsVerification"
                         : "SpeedrunUnverified",
                 visible: false);
@@ -3631,7 +3689,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         var value = newValue;
         OnPropertyChanged(nameof(IsSelectedInstanceRunning));
-        if (!suppressInstanceDetailsReload && oldValue?.Id != value?.Id && SaveEditor?.IsDirty == true)
+        if (!suppressInstanceDetailsReload && SaveEditor?.IsDirty == true
+            && (!SameSaveInstance(oldValue?.Record, value?.Record)
+                || SaveGallery is { } opened && opened.VersionRoot != VersionRoot))
         {
             suppressInstanceDetailsReload = true;
             SelectedInstance = oldValue;
@@ -3647,21 +3707,28 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
         if (thunderstore is not null) _ = thunderstore.SetContextAsync(refreshInstalled: false);
-        var snapshotToRestore = oldValue?.Record == value?.Record ? SelectedSnapshot : null;
+        var snapshotToRestore = SameSaveInstance(oldValue?.Record, value?.Record) ? SelectedSnapshot : null;
         long generation = Interlocked.Increment(ref detailsLoadGeneration);
         var previousLoadCancellation = Interlocked.Exchange(ref detailsLoadCancellation, null);
         previousLoadCancellation?.Cancel();
         previousLoadCancellation?.Dispose();
         GameConfig = null;
-        if (oldValue?.Record != value?.Record || SaveEditor?.IsDirty != true) SaveEditor = null;
+        if (SaveEditor is { IsDirty: true } draft)
+            draft.UpdateTargetVersion(value?.Record.BuildId);
+        else
+            SaveEditor = null;
         IsLoadingInstanceDetails = value is not null;
         AvailableLoaders.Clear();
         SelectedLoader = null;
         ModManagement.ClearAvailableMods();
         ModManagement.ClearInstalledMods();
         Snapshots.Clear();
-        if (SaveEditor?.IsDirty != true) SelectedSnapshot = null;
-        RefreshSaveGallery(force: true);
+        UnavailableSnapshotPaths = null;
+        if (SaveEditor?.IsDirty != true)
+        {
+            SelectedSnapshot = null;
+            RefreshSaveGallery(force: true);
+        }
         lock (presetCollectionGate)
         {
             ModPresets.Clear();
@@ -3714,13 +3781,30 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     private async Task ReinstallSpeedrunEnvironmentAsync()
     {
         if (SelectedSpeedrunInstance is not { } selected
-            || !IsSelectedSpeedrunCurrent
-            || SelectedSpeedrunTemplate is null
-            || IsMutationBlocked())
+            || !IsRuntimePatchesConfigurationEditable)
+            return;
+
+        // Never install the template currently chosen for creating a different environment.
+        var template = ResolveSpeedrunTemplate(selected.Record);
+        if (template is null || IsMutationBlocked())
         {
+            if (template is null) ErrorMessage = Loc["SpeedrunTemplateMissing"];
+            RestoreInstalledMode(selected);
             return;
         }
 
+        var storage = paths.GetVersionDataRoot(VersionRoot, selected.Record.GameId);
+        var request = new SpeedrunProvisioningRequest
+        {
+            Catalog = catalog,
+            TemplateId = template.Id,
+            SaveStatesMode = RuntimePatchesSaveStatesMode,
+            InstanceRoot = selected.RootPath,
+            TransactionRoot = Path.Combine(storage, "transactions"),
+            PackageCacheRoot = Path.Combine(storage, "packages"),
+            HttpClient = packageHttpClient,
+            Reinstall = new SpeedrunReinstall(selected.Id, CurrentRuntimePatchesConfiguration())
+        };
         IsBusy = true;
         ErrorMessage = null;
         try
@@ -3734,51 +3818,29 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     {
                         throw new InvalidOperationException(Loc["CloseGameFirst"]);
                     }
-                    await ProvisionSpeedrunEnvironmentAsync(new SpeedrunProvisioningRequest
-                    {
-                        Catalog = catalog,
-                        TemplateId = SelectedSpeedrunTemplate.Id,
-                        SaveStatesMode = RuntimePatchesSaveStatesMode,
-                        InstanceRoot = selected.RootPath,
-                        TransactionRoot = Path.Combine(paths.GetVersionDataRoot(VersionRoot, SelectedGameId), "transactions"),
-                        PackageCacheRoot = Path.Combine(paths.GetVersionDataRoot(VersionRoot, SelectedGameId), "packages"),
-                        HttpClient = packageHttpClient
-                    });
-                    await RuntimePatchesConfiguration.WriteAsync(
-                        GetRuntimePatchesConfigurationPath(selected.Record),
-                        RuntimePatchesPolicy.Normalize(
-                            selected.Record.BuildId,
-                            RuntimePatchesSaveStatesMode,
-                            new RuntimePatchesConfiguration
-                            {
-                                ScreenShakeModifier = RuntimePatchesScreenShakeModifier,
-                                MiniSaveStates = RuntimePatchesMiniSaveStates,
-                                FasterIntroSkip = RuntimePatchesFasterIntroSkip,
-                                TextMasher = RuntimePatchesTextMasher
-                            }),
-                        cancellationToken);
-                    await InstanceSidecar.SaveAsync(selected.Record with
-                    {
-                        SpeedrunTemplateId = SelectedSpeedrunTemplate.Id,
-                        SpeedrunRulesRevision = SelectedSpeedrunTemplate.RulesRevision,
-                        SpeedrunSaveStatesMode = RuntimePatchesSaveStatesMode
-                    }, cancellationToken);
+                    await runtimePatchesConfigurationSaveLock.WaitAsync(cancellationToken);
+                    try { await ProvisionSpeedrunEnvironmentAsync(request); }
+                    finally { runtimePatchesConfigurationSaveLock.Release(); }
                 },
                 lifetimeCancellation.Token);
+            var selectionToRestore = SelectedSpeedrunInstance?.Id;
             SetSpeedrunReminder("SpeedrunNeedsVerification", visible: false);
             SpeedrunReportPath = null;
             SpeedrunReminderIsError = false;
             await RefreshAsync();
-            SelectedSpeedrunInstance = Instances.SpeedrunInstances.FirstOrDefault(instance => instance.Id == selected.Id);
+            SelectedSpeedrunInstance = Instances.SpeedrunInstances.FirstOrDefault(instance => instance.Id == selectionToRestore);
         }
         catch (Exception exception) when (exception is IOException
             or InvalidDataException
             or InvalidOperationException
             or UnauthorizedAccessException
+            or ArgumentException
+            or JsonException
             or HttpRequestException
             or TimeoutException
             or OperationCanceledException)
         {
+            RestoreInstalledMode(selected);
             if (!lifetimeCancellation.IsCancellationRequested)
             {
                 ErrorMessage = Loc.ErrorMessageFor(exception);
@@ -3788,6 +3850,21 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         {
             IsBusy = false;
         }
+    }
+
+    private void RestoreInstalledMode(InstanceItemViewModel selected)
+    {
+        if (!ReferenceEquals(SelectedSpeedrunInstance, selected)) return;
+        var loading = loadingRuntimePatchesConfiguration;
+        loadingRuntimePatchesConfiguration = true;
+        try { RuntimePatchesSaveStatesMode = GetSpeedrunSaveStatesMode(selected.Record); }
+        finally { loadingRuntimePatchesConfiguration = loading; }
+    }
+
+    private SpeedrunTemplate? ResolveSpeedrunTemplate(InstanceRecord instance)
+    {
+        var id = RuntimePatchesPolicy.GetTemplateId(instance.BuildId) ?? instance.SpeedrunTemplateId;
+        return catalog.SpeedrunTemplates.SingleOrDefault(template => template.Id == id && template.BuildId == instance.BuildId);
     }
 
     private async Task ProvisionSpeedrunEnvironmentAsync(SpeedrunProvisioningRequest request)
@@ -3809,6 +3886,11 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         OnPropertyChanged(nameof(SpeedrunLiveSplitPath));
         OnPropertyChanged(nameof(SpeedrunLiveSplitName));
         OnPropertyChanged(nameof(HasSpeedrunLiveSplitBinding));
+        // A list re-projection isn't a user selection. Preserve the independently selected
+        // launcher instance, its loaded details and the speedrun card's verification result.
+        if (suppressInstanceDetailsReload) return;
+        ++runtimePatchesConfigurationGeneration;
+        loadingRuntimePatchesConfiguration = value?.Record.GameId == GameId.HollowKnight;
         SpeedrunReportPath = null;
         SpeedrunReminderIsError = false;
         if (value?.Record.GameId == GameId.Silksong)
@@ -3838,50 +3920,35 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         }
 
         SelectedInstance = Instances.Instances.FirstOrDefault(instance => instance.Id == value.Id) ?? value;
-        string selectedTemplateId = RuntimePatchesPolicy.GetTemplateId(value.Record.BuildId)
-            ?? value.Record.SpeedrunTemplateId
-            ?? string.Empty;
-        SelectedSpeedrunTemplate = catalog.SpeedrunTemplates.SingleOrDefault(template =>
-            string.Equals(template.Id, selectedTemplateId, StringComparison.Ordinal))
-            ?? catalog.SpeedrunTemplates.SingleOrDefault(template =>
-                RuntimePatchesPolicy.IsLegacyTemplate(value.Record.SpeedrunTemplateId)
-                && string.Equals(template.BuildId, value.Record.BuildId, StringComparison.Ordinal)
-                && string.Equals(
-                    template.Id,
-                    RuntimePatchesPolicy.GetTemplateId(value.Record.BuildId),
-                    StringComparison.Ordinal));
-        loadingRuntimePatchesConfiguration = true;
+        var template = ResolveSpeedrunTemplate(value.Record);
+        SelectedSpeedrunTemplate = SpeedrunTemplates.FirstOrDefault(item => item.Id == template?.Id) ?? template;
         RuntimePatchesSaveStatesMode = GetSpeedrunSaveStatesMode(value.Record);
+        RuntimePatchesScreenShakeModifier = RuntimePatchesFasterIntroSkip = RuntimePatchesTextMasher = false;
         RuntimePatchesMiniSaveStates = RuntimePatchesSaveStatesMode == SpeedrunSaveStatesMode.Mini
             && string.Equals(value.Record.BuildId, "1.5.78.11833", StringComparison.Ordinal);
-        loadingRuntimePatchesConfiguration = false;
-        _ = LoadRuntimePatchesConfigurationAsync(value.Record);
+        _ = LoadRuntimePatchesConfigurationAsync(value.Record, normalizeOnDisk: !selectingVerificationCard);
     }
 
-    private async Task LoadRuntimePatchesConfigurationAsync(InstanceRecord instance)
+    private async Task LoadRuntimePatchesConfigurationAsync(InstanceRecord instance, bool normalizeOnDisk = true)
     {
+        var generation = ++runtimePatchesConfigurationGeneration;
+        var path = GetRuntimePatchesConfigurationPath(instance);
         loadingRuntimePatchesConfiguration = true;
+        OnPropertyChanged(nameof(IsRuntimePatchesConfigurationEditable));
+        await runtimePatchesConfigurationSaveLock.WaitAsync();
         try
         {
-            RuntimePatchesConfiguration configuration = await RuntimePatchesConfiguration.ReadAsync(
-                GetRuntimePatchesConfigurationPath(instance));
+            if (generation != runtimePatchesConfigurationGeneration) return;
+            RuntimePatchesConfiguration configuration = await RuntimePatchesConfiguration.ReadAsync(path);
+            if (generation != runtimePatchesConfigurationGeneration) return;
             RuntimePatchesConfiguration normalized = RuntimePatchesPolicy.Normalize(
                 instance.BuildId,
                 GetSpeedrunSaveStatesMode(instance),
                 configuration);
-            if (normalized != configuration)
+            if (normalizeOnDisk && normalized != configuration)
             {
-                await runtimePatchesConfigurationSaveLock.WaitAsync();
-                try
-                {
-                    await RuntimePatchesConfiguration.WriteAsync(
-                        GetRuntimePatchesConfigurationPath(instance),
-                        normalized);
-                }
-                finally
-                {
-                    runtimePatchesConfigurationSaveLock.Release();
-                }
+                await RuntimePatchesConfiguration.WriteAsync(path, normalized);
+                if (generation != runtimePatchesConfigurationGeneration) return;
             }
             configuration = normalized;
             RuntimePatchesScreenShakeModifier = configuration.ScreenShakeModifier;
@@ -3891,6 +3958,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
         {
+            if (generation != runtimePatchesConfigurationGeneration) return;
             RuntimePatchesScreenShakeModifier = false;
             RuntimePatchesMiniSaveStates = false;
             RuntimePatchesFasterIntroSkip = false;
@@ -3903,16 +3971,33 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         }
         finally
         {
-            loadingRuntimePatchesConfiguration = false;
+            runtimePatchesConfigurationSaveLock.Release();
+            if (generation == runtimePatchesConfigurationGeneration)
+            {
+                loadingRuntimePatchesConfiguration = false;
+                OnPropertyChanged(nameof(IsRuntimePatchesConfigurationEditable));
+            }
         }
+    }
+
+    private RuntimePatchesConfiguration CurrentRuntimePatchesConfiguration() => new()
+    {
+        ScreenShakeModifier = RuntimePatchesScreenShakeModifier,
+        MiniSaveStates = RuntimePatchesMiniSaveStates,
+        FasterIntroSkip = RuntimePatchesFasterIntroSkip,
+        TextMasher = RuntimePatchesTextMasher
+    };
+
+    private async Task FlushRuntimePatchesConfigurationAsync()
+    {
+        // The controls autosave. Drain earlier writes before verifying the file or exiting.
+        await runtimePatchesConfigurationSaveLock.WaitAsync();
+        runtimePatchesConfigurationSaveLock.Release();
     }
 
     private async Task SaveRuntimePatchesConfigurationAsync()
     {
-        if (loadingRuntimePatchesConfiguration
-            || SelectedSpeedrunInstance is not { } selected
-            || !IsSelectedSpeedrunCurrent
-            || IsGameRunning)
+        if (!IsRuntimePatchesConfigurationEditable || SelectedSpeedrunInstance is not { } selected)
         {
             return;
         }
@@ -3923,15 +4008,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
         RuntimePatchesConfiguration configuration = RuntimePatchesPolicy.Normalize(
-            selected.Record.BuildId,
-            RuntimePatchesSaveStatesMode,
-            new RuntimePatchesConfiguration
-            {
-                ScreenShakeModifier = RuntimePatchesScreenShakeModifier,
-                MiniSaveStates = RuntimePatchesMiniSaveStates,
-                FasterIntroSkip = RuntimePatchesFasterIntroSkip,
-                TextMasher = RuntimePatchesTextMasher
-            });
+            selected.Record.BuildId, RuntimePatchesSaveStatesMode, CurrentRuntimePatchesConfiguration());
         string path = GetRuntimePatchesConfigurationPath(selected.Record);
         await runtimePatchesConfigurationSaveLock.WaitAsync();
         try
@@ -3952,14 +4029,19 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Path.Combine(
             new LocalLowIsolationService(
                 GetSharedLocalLowPath(),
-                paths.GetVersionDataRoot(VersionRoot, SelectedGameId))
+                paths.GetVersionDataRoot(VersionRoot, instance.GameId))
                 .GetInstanceLocalLowPath(instance.Id),
             RuntimePatchesConfiguration.FileName);
+
+    // Earlier builds have only the JSON toggle. A 1.5.78 mode inherited from a
+    // different instance would otherwise silently disable that toggle or every switch.
+    private static SpeedrunSaveStatesMode EffectiveSaveStatesMode(string buildId, SpeedrunSaveStatesMode mode) =>
+        buildId is "1.2.2.1" or "1.4.3.2" ? SpeedrunSaveStatesMode.Mini : mode;
 
     private static SpeedrunSaveStatesMode GetSpeedrunSaveStatesMode(InstanceRecord instance) =>
         RuntimePatchesPolicy.IsMultiSaveStatesTemplate(instance.SpeedrunTemplateId)
             ? SpeedrunSaveStatesMode.Multi
-            : instance.SpeedrunSaveStatesMode;
+            : EffectiveSaveStatesMode(instance.BuildId, instance.SpeedrunSaveStatesMode);
 
     partial void OnRuntimePatchesScreenShakeModifierChanged(bool value) => _ = SaveRuntimePatchesConfigurationAsync();
 
@@ -3977,7 +4059,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        _ = ReinstallSpeedrunEnvironmentAsync();
+        _ = ReinstallSpeedrunEnvironmentCommand.ExecuteAsync(null);
     }
 
     partial void OnCurrentManageTabChanged(string value)
@@ -4564,6 +4646,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         LaunchIssueCode.SteamSaveProfileUnavailable => "LaunchIssueSteamSaveProfileUnavailable",
         LaunchIssueCode.MissingDependency => "LaunchIssueMissingDependency",
         LaunchIssueCode.DisabledDependency => "LaunchIssueDisabledDependency",
+        LaunchIssueCode.OutdatedDependency => "LaunchIssueOutdatedDependency",
         LaunchIssueCode.ModCriticalFileMissing => "LaunchIssueModCriticalFileMissing",
         LaunchIssueCode.ModModifiedFile => "LaunchIssueModModifiedFile",
         LaunchIssueCode.ModExtraFile => "LaunchIssueModExtraFile",
@@ -4888,7 +4971,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     modHealthReports = reports;
                     stateLoaded = true;
                 }, cancellationToken);
-                var snapshotsTask = snapshotService.ListAsync(record.Id, cancellationToken);
+                var snapshotsTask = snapshotService.ListWithIssuesAsync(record.Id, cancellationToken);
                 var presetsTask = presetService.GetAllAsync(cancellationToken);
                 var hasPresetRestorePointTask = presetService.HasRestorePointAsync(cancellationToken);
                 var logsTask = Task.Run(() => InstanceLogService.Discover(record.RootPath,
@@ -4978,7 +5061,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             ModManagement.LoadInstalledMods(discovery.Mods, installed, modHealthReports, record, installDates);
             UpdateSelectedMarketInstallationState();
             var selectedSnapshotId = SelectedSnapshot?.Id ?? snapshotToRestore?.Id;
-            Snapshots.ReplaceAll(snapshots);
+            Snapshots.ReplaceAll(snapshots.Snapshots);
+            UnavailableSnapshotPaths = snapshots.UnavailablePaths.Count == 0
+                ? null : string.Join(Environment.NewLine, snapshots.UnavailablePaths);
             SelectedSnapshot = Snapshots.FirstOrDefault(snapshot => snapshot.Id == selectedSnapshotId);
             lock (presetCollectionGate)
             {
@@ -5475,12 +5560,18 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     private async Task VerifySpeedrunLaunchAsync(InstanceRecord instance)
     {
-        SpeedrunReportPath = null;
-        var template = catalog.SpeedrunTemplates.SingleOrDefault(candidate =>
-            string.Equals(
-                candidate.Id,
-                RuntimePatchesPolicy.GetTemplateId(instance.BuildId) ?? instance.SpeedrunTemplateId,
-                StringComparison.Ordinal))
+        // The main launcher can point at B while the speedrun page still displays A.
+        // Select only an exact matching card, without rewriting the file about to be verified.
+        if (SelectedInstance?.Record == instance && SelectedSpeedrunInstance?.Record != instance
+            && Instances.SpeedrunInstances.FirstOrDefault(item => item.Record == instance) is { } card)
+        {
+            selectingVerificationCard = true;
+            try { SelectedSpeedrunInstance = card; }
+            finally { selectingVerificationCard = false; }
+        }
+        if (SelectedSpeedrunInstance?.Record == instance) SpeedrunReportPath = null;
+        await FlushRuntimePatchesConfigurationAsync();
+        var template = ResolveSpeedrunTemplate(instance)
             ?? throw new InvalidOperationException(Loc["SpeedrunTemplateMissing"]);
         var build = catalog.Builds.SingleOrDefault(candidate =>
             string.Equals(candidate.Id, instance.BuildId, StringComparison.Ordinal))
@@ -5527,11 +5618,11 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         var result = await new SpeedrunEnvironmentVerifier().VerifyAndWriteReportAsync(
             new SpeedrunVerificationRequest
             {
-                Instance = instance with
-                {
-                    SpeedrunTemplateId = template.Id,
-                    SpeedrunSaveStatesMode = saveStatesMode
-                },
+                // Only the old 1.5.78 MultiSaveStates alias denotes the same current template.
+                // Keep other stored IDs so the verifier can detect expired or mismatched profiles.
+                Instance = instance is { BuildId: "1.5.78.11833", SpeedrunTemplateId: "runtime-patches-1578-multi" }
+                    ? instance with { SpeedrunTemplateId = template.Id, SpeedrunSaveStatesMode = saveStatesMode }
+                    : instance,
                 Template = template,
                 TemplateSource = SpeedrunTemplateSource.OfficialCatalog,
                 SaveStatesMode = saveStatesMode,
@@ -5554,9 +5645,12 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         // speedrun-page status; the banner is reserved for failures and the
         // unverified report so a successful check does not nag on every launch.
         var reminderVisible = verificationStatusKey is not ("SpeedrunVerified" or "SpeedrunVerifiedWithWarnings");
-        SetSpeedrunReminder(verificationStatusKey, visible: reminderVisible);
-        SpeedrunReportPath = result.ReportPath;
-        SpeedrunReminderIsError = !result.Report.IsOfficiallyVerified;
+        if (SelectedSpeedrunInstance?.Record == instance)
+        {
+            SetSpeedrunReminder(verificationStatusKey, visible: reminderVisible);
+            SpeedrunReportPath = result.ReportPath;
+            SpeedrunReminderIsError = !result.Report.IsOfficiallyVerified;
+        }
         if (template.IsOfficial && !result.Report.IsOfficiallyVerified)
         {
             throw new InvalidOperationException(Loc["SpeedrunVerificationFailed"]);
@@ -6122,7 +6216,11 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 await Task.WhenAll(
                     initializationTask ?? Task.CompletedTask,
                     LaunchGameCommand.ExecutionTask ?? Task.CompletedTask,
+                    LaunchSpeedrunGameCommand.ExecutionTask ?? Task.CompletedTask,
                     ForceLaunchGameCommand.ExecutionTask ?? Task.CompletedTask,
+                    CreateSpeedrunEnvironmentCommand.ExecutionTask ?? Task.CompletedTask,
+                    ReinstallSpeedrunEnvironmentCommand.ExecutionTask ?? Task.CompletedTask,
+                    FlushRuntimePatchesConfigurationAsync(),
                     SignInWithQrCommand.ExecutionTask ?? Task.CompletedTask,
                     SignInWithPasswordCommand.ExecutionTask ?? Task.CompletedTask,
                     DownloadBuildCommand.ExecutionTask ?? Task.CompletedTask,

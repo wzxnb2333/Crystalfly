@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Networking;
 using Crystalfly.Core.Serialization;
@@ -20,6 +21,141 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed class SpeedrunWorkspaceLayoutTests
 {
+    [AvaloniaTheory]
+    [InlineData("language")]
+    [InlineData("unbind")]
+    [InlineData("rebind")]
+    public async Task Speedrun_card_refresh_preserves_the_launcher_and_uses_the_saved_splits(string change)
+    {
+        using var directory = ViewModels.TempDirectory.Create();
+        var library = Path.Combine(directory.DirectoryPath, "versions");
+        var oldPath = Path.Combine(directory.DirectoryPath, "before.lss");
+        var newPath = Path.Combine(directory.DirectoryPath, "after.lss");
+        await File.WriteAllTextAsync(oldPath, "<Run/>");
+        await File.WriteAllTextAsync(newPath, "<Run/>");
+        foreach (var id in new[] { "A", "B" })
+        {
+            var path = Directory.CreateDirectory(Path.Combine(library, id)).FullName;
+            var data = Directory.CreateDirectory(Path.Combine(path, "hollow_knight_Data")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(path, "hollow_knight.exe"), "game");
+            await File.WriteAllTextAsync(Path.Combine(data, "globalgamemanagers"), "data");
+            await InstanceSidecar.SaveAsync(new InstanceRecord
+            {
+                Id = id, Name = id, RootPath = path, BuildId = "unknown",
+                SpeedrunLiveSplitPath = id == "A" ? oldPath : null,
+                Purpose = id == "A" ? InstancePurpose.OfficialSpeedrun : InstancePurpose.General
+            });
+        }
+        var opened = new List<string>();
+        var launched = false;
+        await using var model = new MainViewModel(Path.Combine(directory.DirectoryPath, "app"),
+            launchOverride: () => { launched = true; return Task.CompletedTask; },
+            sharedLocalLowPathOverride: Path.Combine(directory.DirectoryPath, "shared"),
+            openLiveSplitOverride: opened.Add) { VersionRoot = library };
+        await model.RefreshCommand.ExecuteAsync(null);
+        var card = model.Instances.Instances.Single(item => item.Id == "A");
+        var other = model.Instances.Instances.Single(item => item.Id == "B");
+        var window = new MainWindow { Width = 1100, Height = 720 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            model.SelectPageCommand.Execute("Speedrun");
+            model.SelectedSpeedrunInstance = card;
+            await UiInteraction.UntilAsync(() => !model.IsLoadingInstanceDetails);
+            model.Instances.SelectInstanceForLaunchCommand.Execute(other);
+            await UiInteraction.UntilAsync(() => !model.IsLoadingInstanceDetails);
+            model.SelectPageCommand.Execute("Speedrun");
+            UiInteraction.Layout(window);
+            Assert.Equal("A", model.SelectedSpeedrunInstance?.Id);
+            Assert.Equal("B", model.SelectedInstance?.Id);
+            if (change == "language")
+            {
+                model.SelectPageCommand.Execute("Settings");
+                model.SelectedLanguage = new(UiLanguage.English, "English");
+                model.SelectPageCommand.Execute("Speedrun");
+            }
+            else if (change == "unbind") await model.UnbindSpeedrunLiveSplitCommand.ExecuteAsync(null);
+            else await model.BindSpeedrunLiveSplitAsync(card.Record, newPath);
+
+            UiInteraction.Layout(window);
+            var expected = change switch { "unbind" => null, "rebind" => newPath, _ => oldPath };
+            Assert.Null(model.ErrorMessage);
+            Assert.Equal("A", model.SelectedSpeedrunInstance?.Id);
+            Assert.Equal("B", model.SelectedInstance?.Id);
+            Assert.Equal(expected, (await InstanceSidecar.LoadAsync(card.RootPath))?.SpeedrunLiveSplitPath);
+            Assert.Equal(expected, model.SpeedrunLiveSplitPath);
+            await model.LaunchSpeedrunGameCommand.ExecuteAsync(model.SelectedSpeedrunInstance);
+            Assert.True(launched, model.ErrorMessage);
+            if (expected is null) Assert.Empty(opened);
+            else Assert.Equal(expected, Assert.Single(opened));
+        }
+        finally { CloseImmediately(window); }
+    }
+
+    [AvaloniaFact]
+    public async Task Speedrun_card_actions_bind_the_displayed_environment_not_the_global_launcher_selection()
+    {
+        using var directory = ViewModels.TempDirectory.Create();
+        await using var model = new MainViewModel(directory.DirectoryPath)
+        {
+            VersionRoot = Path.Combine(directory.DirectoryPath, "versions"),
+            CurrentPage = "Speedrun"
+        };
+        var card = new InstanceItemViewModel(new InstanceRecord
+        {
+            Id = "a", Name = "Speedrun A", RootPath = Path.Combine(model.VersionRoot, "A"),
+            BuildId = "1.5.78.11833", Purpose = InstancePurpose.OfficialSpeedrun,
+            SpeedrunTemplateId = "runtime-patches-1578"
+        }, "A", "Vanilla", 0);
+        var other = new InstanceItemViewModel(new InstanceRecord
+        {
+            Id = "b", Name = "General B", RootPath = Path.Combine(model.VersionRoot, "B"), BuildId = "unknown"
+        }, "B", "Vanilla", 0);
+        model.Instances.Instances.Add(card);
+        model.Instances.Instances.Add(other);
+        model.Instances.SpeedrunInstances.Add(card);
+        model.SelectedSpeedrunInstance = card;
+        var window = new MainWindow { Width = 1100, Height = 720 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            UiInteraction.Layout(window);
+            model.SelectPageCommand.Execute("Versions");
+            model.Instances.SelectInstanceForLaunchCommand.Execute(other);
+            model.SelectPageCommand.Execute("Speedrun");
+            UiInteraction.Layout(window);
+            Assert.Equal(other.Record, model.SelectedInstance?.Record);
+            var launch = window.FindControl<Button>("SpeedrunLaunchButton")!;
+            var open = window.FindControl<Button>("SpeedrunOpenFolderButton")!;
+            var remove = window.FindControl<Button>("SpeedrunDeleteButton")!;
+            Assert.Same(model.LaunchSpeedrunGameCommand, launch.Command);
+            foreach (var action in new[] { launch, open, remove })
+            {
+                Assert.True(action.IsEffectivelyVisible);
+                var target = Assert.IsType<InstanceItemViewModel>(action.CommandParameter);
+                Assert.Same(card, target);
+                Assert.Same(card, model.ResolveSpeedrunActionTarget(target));
+            }
+            model.IsGameRunning = true;
+            UiInteraction.Layout(window);
+            Assert.False(remove.IsEnabled);
+            Assert.True(launch.IsEnabled); // A different game does not disable this card.
+            model.IsGameRunning = false;
+            model.SelectedSpeedrunInstance = null;
+            UiInteraction.Layout(window);
+            Assert.Null(model.ResolveSpeedrunActionTarget(card));
+            Assert.Null(launch.CommandParameter);
+            Assert.Null(open.CommandParameter);
+            Assert.Null(remove.CommandParameter);
+        }
+        finally
+        {
+            CloseImmediately(window);
+        }
+    }
+
     [AvaloniaFact]
     public async Task Activity_tab_renders_the_cached_viewport_and_keeps_its_refresh_when_reopened()
     {

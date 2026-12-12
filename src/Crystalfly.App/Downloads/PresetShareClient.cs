@@ -99,6 +99,8 @@ public sealed class PresetShareClient
     {
         var code = ParseShareCode(input);
         using var linked = LinkedCancellation(cancellationToken);
+        // ResponseHeadersRead stops HttpClient's timeout at the headers, not the end of the JSON.
+        linked.CancelAfter(httpClient.Timeout);
         using var response = await httpClient.GetAsync(
             new Uri(baseUri, $"api/presets/{code}"),
             HttpCompletionOption.ResponseHeadersRead,
@@ -167,6 +169,12 @@ public sealed class PresetShareClient
         catch (JsonException exception)
         {
             throw new InvalidDataException("Preset sharing service returned an invalid response.", exception);
+        }
+        catch (IOException exception)
+        {
+            // With ResponseHeadersRead the body can fail after HttpClient has returned successfully.
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new HttpRequestException("The preset sharing response was interrupted.", exception);
         }
     }
 

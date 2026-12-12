@@ -54,21 +54,47 @@ public static class GameDisplaySettingsStore
 
     public static async Task<GameDisplaySettings> LoadAsync(string path, GameId gameId, CancellationToken token = default)
     {
+        var backup = path + ".bak";
         InstanceDirectory.RejectReparseAncestors(path);
-        InstanceDirectory.RejectReparseAncestors(path + ".bak");
-        GameDisplaySettings settings;
+        InstanceDirectory.RejectReparseAncestors(backup);
+        if (!File.Exists(path) && !File.Exists(backup))
+        {
+            _ = GameDefinition.Get(gameId);
+            return new GameDisplaySettings();
+        }
+
         try
         {
-            settings = File.Exists(path) || File.Exists(path + ".bak")
-                ? await AtomicJsonStore.ReadAsync<GameDisplaySettings>(path, token).ConfigureAwait(false)
-                : new GameDisplaySettings();
+            return await ReadProfileAsync(path).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or InvalidDataException && File.Exists(backup))
+        {
+            // Read precisely the same instance's backup once. Never mask a lock or permission failure.
+            return await ReadProfileAsync(backup).ConfigureAwait(false);
+        }
+
+        async Task<GameDisplaySettings> ReadProfileAsync(string file)
+        {
+            await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            using var reader = new StreamReader(stream);
+            return DeserializeValidated(await reader.ReadToEndAsync(token).ConfigureAwait(false), gameId);
+        }
+    }
+
+    // Both the launcher and editor must validate the candidate before deciding whether to try .bak.
+    internal static GameDisplaySettings DeserializeValidated(string json, GameId gameId)
+    {
+        try
+        {
+            var settings = CrystalflyJson.Deserialize<GameDisplaySettings>(json);
+            settings.Validate(gameId);
+            return settings;
         }
         catch (JsonException exception)
         {
             throw new InvalidDataException("Invalid instance display settings file.", exception);
         }
-        settings.Validate(gameId);
-        return settings;
     }
 
     public static Task SaveAsync(string path, GameDisplaySettings settings, GameId gameId, CancellationToken token = default)

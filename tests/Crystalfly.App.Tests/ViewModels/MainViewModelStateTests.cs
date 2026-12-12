@@ -24,8 +24,11 @@ namespace Crystalfly.App.Tests.ViewModels;
 
 public sealed class MainViewModelStateTests : IDisposable
 {
-    [Fact]
-    public async Task Speedrun_verification_keeps_report_path_out_of_global_status()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Speedrun_verification_keeps_report_path_out_of_global_status(bool expired, bool invalidSettings)
     {
         using var test = new TestDirectory();
         string versionRoot = test.CreateDirectory("versions");
@@ -101,8 +104,11 @@ public sealed class MainViewModelStateTests : IDisposable
             RuntimePatchesConfiguration.FileName);
         await RuntimePatchesConfiguration.WriteAsync(
             configurationPath,
-            new RuntimePatchesConfiguration { MiniSaveStates = true });
-        await using var viewModel = new MainViewModel(test.CreateDirectory("app-data"))
+            new RuntimePatchesConfiguration { MiniSaveStates = true, ScreenShakeModifier = invalidSettings });
+        var attemptedStart = false;
+        await using var viewModel = new MainViewModel(test.CreateDirectory("app-data"),
+            sharedLocalLowPathOverride: test.CreateDirectory("shared"),
+            startGameProcessOverride: _ => { attemptedStart = true; return null; })
         {
             VersionRoot = versionRoot,
             StatusMessage = "ready"
@@ -113,13 +119,38 @@ public sealed class MainViewModelStateTests : IDisposable
             SpeedrunTemplates = [template],
             SpeedrunFileManifests = [fileManifest]
         });
-        var method = typeof(MainViewModel).GetMethod(
-            "VerifySpeedrunLaunchAsync",
-            BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
+        var first = new InstanceItemViewModel(instance with
+        {
+            Id = "other", Name = "Other", RootPath = test.CreateDirectory("versions", "other")
+        }, buildId, "Vanilla", 0);
+        if (expired) instance = instance with { SpeedrunTemplateId = "race-1578" };
+        var target = new InstanceItemViewModel(instance, buildId, "Vanilla", 0);
+        foreach (var item in new[] { first, target })
+        {
+            viewModel.Instances.Instances.Add(item);
+            viewModel.Instances.SpeedrunInstances.Add(item);
+        }
+        viewModel.SelectedSpeedrunInstance = first;
+        viewModel.Instances.SelectInstanceForLaunchCommand.Execute(target);
+        Assert.Same(first, viewModel.SelectedSpeedrunInstance);
 
-        await Assert.IsAssignableFrom<Task>(method.Invoke(viewModel, [instance]));
+        await viewModel.LaunchGameCommand.ExecuteAsync(null);
+        viewModel.SelectPageCommand.Execute("Speedrun");
 
+        var report = await AtomicJsonStore.ReadAsync<SpeedrunVerificationReport>(viewModel.SpeedrunReportPath!);
+        Assert.Equal(instance.Id, report.InstanceId);
+        Assert.Equal(report.InstanceId, viewModel.SelectedSpeedrunInstance?.Id);
+        Assert.Equal(invalidSettings, (await RuntimePatchesConfiguration.ReadCurrentAsync(configurationPath, default)).ScreenShakeModifier);
+        Assert.Equal(!expired && !invalidSettings, attemptedStart);
+        Assert.Equal(expired || invalidSettings, viewModel.SpeedrunReminderIsError);
+        if (expired || invalidSettings)
+        {
+            var expected = expired ? SpeedrunIssueCode.TemplateMismatch : SpeedrunIssueCode.InvalidRuntimePatchesConfiguration;
+            Assert.Contains(report.Issues, issue => issue.Code == expected);
+            Assert.False(report.IsOfficiallyVerified);
+            Assert.Equal("ready", viewModel.StatusMessage);
+            return;
+        }
         Assert.Equal(viewModel.Loc["SpeedrunVerifiedWithWarnings"], viewModel.SpeedrunStatus);
         // A passing verification updates the page status but no longer shows a
         // top-level banner, even when the report carries rule warnings.

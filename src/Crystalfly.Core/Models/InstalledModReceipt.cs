@@ -37,5 +37,15 @@ public sealed record InstalledModReceipt
 
     public IReadOnlyList<string> Dependencies { get; init; } = [];
 
+    // Thunderstore's version constraints are projected in memory, not part of the Hollow Knight receipt schema.
+    internal IReadOnlyDictionary<string, Version>? MinimumDependencyVersions { get; init; }
+
+    public Version? UnmetMinimumFor(InstalledModReceipt dependency)
+    {
+        if (MinimumDependencyVersions is null || !MinimumDependencyVersions.TryGetValue(dependency.Id, out var minimum))
+            return null;
+        return System.Version.TryParse(dependency.Version, out var actual) && actual >= minimum ? null : minimum;
+    }
+
     public IReadOnlyList<InstalledFileReceipt> Files { get; init; } = [];
 }

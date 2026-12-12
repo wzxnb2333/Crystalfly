@@ -118,7 +118,8 @@ public static class LaunchPreflightEvaluator
                 ? issue with { IsAcknowledged = true }
                 : issue).ToArray();
         bool dependenciesReady = !issues.Any(issue => issue.Code is
-            LaunchIssueCode.MissingDependency or LaunchIssueCode.DisabledDependency or LaunchIssueCode.ModLoaderMismatch);
+            LaunchIssueCode.MissingDependency or LaunchIssueCode.DisabledDependency
+            or LaunchIssueCode.OutdatedDependency or LaunchIssueCode.ModLoaderMismatch);
         bool loaderReady = loaderState is not LoaderState.Conflict and not LoaderState.Drifted
             && (isKnownBuild || loaderState is LoaderState.Vanilla or LoaderState.BepInEx)
             && !issues.Any(issue => issue.Code == LaunchIssueCode.UnsupportedBuildLoaderCombination);
@@ -266,6 +267,14 @@ public static class LaunchPreflightEvaluator
                         LaunchIssueSeverity.Forceable,
                         mod.Id,
                         arguments: [mod.Id, dependency]));
+                }
+                else if (mod.UnmetMinimumFor(installed) is { } minimum)
+                {
+                    issues.Add(ModIssue(
+                        LaunchIssueCode.OutdatedDependency,
+                        LaunchIssueSeverity.Forceable,
+                        mod.Id,
+                        arguments: [mod.Id, dependency, $"{installed.Version} < {minimum}"]));
                 }
             }
         }

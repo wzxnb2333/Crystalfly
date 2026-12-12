@@ -6,6 +6,7 @@ using Crystalfly.Core.Packages;
 using Crystalfly.Core.Serialization;
 using Crystalfly.App.Services;
 using Crystalfly.Core.Diagnostics;
+using Crystalfly.Steam.Downloads;
 
 namespace Crystalfly.App.Downloads;
 
@@ -22,7 +23,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
     private readonly AsyncWakeSignal gameExitSignal = new();
     private readonly INetworkPolicy? networkPolicy;
     private readonly InstanceOperationCoordinator? operationCoordinator;
-    private readonly Channel<DownloadQueueGroup> channel = Channel.CreateUnbounded<DownloadQueueGroup>(
+    private readonly Channel<QueueAttempt> channel = Channel.CreateUnbounded<QueueAttempt>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
     private readonly SemaphoreSlim networkGate = new(3, 3);
     private readonly SemaphoreSlim persistenceGate = new(1, 1);
@@ -256,7 +257,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 {
                     groupCancellations[group.Id] = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 }
-                channel.Writer.TryWrite(group);
+                Schedule(group);
             }
             if (isOffline != (networkPolicy?.IsOffline == true))
             {
@@ -302,12 +303,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 {
                     throw new ArgumentException($"Download group ID '{group.Id}' already exists.", nameof(group));
                 }
-                var duplicate = groups.FirstOrDefault(candidate =>
-                    candidate.State is DownloadQueueGroupState.Pending
-                        or DownloadQueueGroupState.Running
-                        or DownloadQueueGroupState.WaitingForNetwork
-                    && string.Equals(candidate.DeduplicationKey, group.DeduplicationKey,
-                        StringComparison.OrdinalIgnoreCase));
+                var duplicate = FindActiveDuplicate(group);
                 if (duplicate is not null)
                 {
                     result = new(false, CloneGroup(duplicate));
@@ -343,10 +339,9 @@ public sealed class DownloadQueueService : IAsyncDisposable
             try
             {
                 await PersistAsync(cancellationToken);
-                if (queued.State != DownloadQueueGroupState.WaitingForNetwork
-                    && !channel.Writer.TryWrite(queued))
+                if (queued.State != DownloadQueueGroupState.WaitingForNetwork)
                 {
-                    throw new InvalidOperationException("Download queue is closed.");
+                    Schedule(queued);
                 }
             }
             catch
@@ -381,6 +376,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
     public async Task CancelAsync(string groupId, CancellationToken cancellationToken = default)
     {
         CancellationTokenSource? source = null;
+        DownloadQueueGroup? inactive = null;
         var notify = false;
         await mutationGate.WaitAsync(cancellationToken);
         try
@@ -398,8 +394,13 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 {
                     userCanceledGroups.Add(group.Id);
                 }
+                else
+                {
+                    inactive = group;
+                }
                 CancelGroup(group);
                 networkWaitingGroups.Remove(group.Id);
+                steamLoginWaitingGroups.Remove(group.Id);
                 notify = true;
             }
         }
@@ -410,7 +411,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
         Exception? cancellationFailure = null;
         try
         {
-            source?.Cancel();
+            CancelAttempt(source);
         }
         catch (Exception exception)
         {
@@ -441,6 +442,45 @@ public sealed class DownloadQueueService : IAsyncDisposable
         {
             ExceptionDispatchInfo.Capture(persistenceFailure).Throw();
         }
+        if (inactive is not null)
+        {
+            await DiscardCanceledSteamCacheAsync(inactive);
+        }
+    }
+
+    private async Task DiscardCanceledSteamCacheAsync(DownloadQueueGroup group)
+    {
+        lock (sync)
+        {
+            if (group.State != DownloadQueueGroupState.Canceled
+                || group.Kind is not (DownloadQueueGroupKind.AssetInstall or DownloadQueueGroupKind.InstanceRepair)
+                || groups.Any(other => !ReferenceEquals(other, group)
+                    && string.Equals(other.Id, group.Id, StringComparison.OrdinalIgnoreCase)))
+                return;
+        }
+        try
+        {
+            if (SteamDownloadQueueGroupFactory.GetOwnedChunkCacheDirectory(group) is { } path)
+                await new SteamChunkCache(path).DiscardVerifiedChunksAsync();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or InvalidDataException or ArgumentException or NotSupportedException
+            or System.Security.Cryptography.CryptographicException)
+        {
+            // Cleanup is optional. Never turn a canceled download into a failed one.
+        }
+    }
+
+    private static void CancelAttempt(CancellationTokenSource? source)
+    {
+        try
+        {
+            source?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // A worker can finish after we release sync but before we invoke callbacks.
+        }
     }
 
     public async Task PauseSteamDownloadsAsync(CancellationToken cancellationToken = default)
@@ -458,37 +498,27 @@ public sealed class DownloadQueueService : IAsyncDisposable
                              && group.Items.Any(SteamDownloadQueueGroupFactory.IsSteamItem)))
                 {
                     steamLoginWaitingGroups.Add(group.Id);
-                    if (groupCancellations.TryGetValue(group.Id, out var source))
-                    {
-                        cancellations.Add(source);
-                    }
                     if (activeGroupTasks.TryGetValue(group.Id, out var active))
                     {
                         activeTasks.Add(active);
+                        cancellations.Add(groupCancellations[group.Id]);
+                    }
+                    else if (groupCancellations.Remove(group.Id, out var queued))
+                    {
+                        // Invalidate the queued attempt before resume can schedule another one.
+                        queued.Dispose();
+                        PauseForSteamLogin(group);
+                        CompletePendingGroup();
                     }
                 }
             }
             foreach (var source in cancellations)
             {
-                source.Cancel();
+                CancelAttempt(source);
             }
             if (activeTasks.Count != 0)
             {
                 await Task.WhenAll(activeTasks).WaitAsync(cancellationToken);
-                // Keep the state transition and active-task cleanup atomic with
-                // respect to ResumeSteamDownloadsAsync.
-                lock (sync)
-                {
-                    foreach (var task in activeTasks)
-                    {
-                        foreach (var pair in activeGroupTasks
-                            .Where(pair => ReferenceEquals(pair.Value, task))
-                            .ToArray())
-                        {
-                            activeGroupTasks.Remove(pair.Key);
-                        }
-                    }
-                }
             }
             await PersistAsync(cancellationToken);
         }
@@ -534,10 +564,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
             }
             foreach (var group in resume)
             {
-                if (!channel.Writer.TryWrite(group))
-                {
-                    throw new InvalidOperationException("Download queue is closed.");
-                }
+                Schedule(group);
             }
             if (resume.Count != 0)
             {
@@ -585,6 +612,10 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 if (group.State != DownloadQueueGroupState.Failed)
                 {
                     throw new InvalidOperationException("Only failed download groups can be retried.");
+                }
+                if (FindActiveDuplicate(group) is not null)
+                {
+                    throw new DuplicateDownloadException();
                 }
                 snapshot = CloneGroup(group);
                 if (group.Kind == DownloadQueueGroupKind.ModDependencyRepair)
@@ -635,10 +666,9 @@ public sealed class DownloadQueueService : IAsyncDisposable
             try
             {
                 await PersistAsync(cancellationToken);
-                if (group.State != DownloadQueueGroupState.WaitingForNetwork
-                    && !channel.Writer.TryWrite(group))
+                if (group.State != DownloadQueueGroupState.WaitingForNetwork)
                 {
-                    throw new InvalidOperationException("Download queue is closed.");
+                    Schedule(group);
                 }
             }
             catch
@@ -829,16 +859,34 @@ public sealed class DownloadQueueService : IAsyncDisposable
         }
     }
 
+    private readonly record struct QueueAttempt(DownloadQueueGroup Group, CancellationTokenSource Source);
+
+    private void Schedule(DownloadQueueGroup group)
+    {
+        lock (sync)
+        {
+            if (!channel.Writer.TryWrite(new QueueAttempt(group, groupCancellations[group.Id])))
+            {
+                throw new InvalidOperationException("Download queue is closed.");
+            }
+        }
+    }
+
     private async Task DispatchAsync(CancellationToken cancellationToken)
     {
         try
         {
-            await foreach (var group in channel.Reader.ReadAllAsync(cancellationToken))
+            await foreach (var (group, source) in channel.Reader.ReadAllAsync(cancellationToken))
             {
                 var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                var task = RunGroupAfterRegistrationAsync(group, registered.Task, cancellationToken);
+                Task task;
                 lock (sync)
                 {
+                    if (!ReferenceEquals(groupCancellations.GetValueOrDefault(group.Id), source))
+                    {
+                        continue;
+                    }
+                    task = RunGroupAfterRegistrationAsync(group, registered.Task, cancellationToken);
                     groupTasks.Add(task);
                     activeGroupTasks[group.Id] = task;
                 }
@@ -849,11 +897,6 @@ public sealed class DownloadQueueService : IAsyncDisposable
                         lock (sync)
                         {
                             groupTasks.Remove(completed);
-                            if (activeGroupTasks.TryGetValue(group.Id, out var active)
-                                && ReferenceEquals(active, completed))
-                            {
-                                activeGroupTasks.Remove(group.Id);
-                            }
                         }
                     },
                     CancellationToken.None,
@@ -916,6 +959,10 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 {
                     CancelGroup(group);
                 }
+                else if (steamLoginWaitingGroups.Contains(group.Id))
+                {
+                    PauseForSteamLogin(group);
+                }
                 else
                 {
                     PauseForNetwork(group);
@@ -970,21 +1017,33 @@ public sealed class DownloadQueueService : IAsyncDisposable
             finally
             {
                 CancellationTokenSource? completedCancellation;
+                bool discardCache;
                 lock (sync)
                 {
                     if (groupCancellations.TryGetValue(group.Id, out var current)
                         && ReferenceEquals(current, groupCancellation))
                     {
+                        // Retire the task and its cancellation source together before a new
+                        // retry or resume can be mistaken for the previous attempt.
                         groupCancellations.Remove(group.Id);
+                        activeGroupTasks.Remove(group.Id);
                         completedCancellation = current;
                     }
                     else
                     {
                         completedCancellation = null;
                     }
-                    userCanceledGroups.Remove(group.Id);
-                    CompletePendingGroup(persistenceFailure);
-                    if (pausedForNetwork)
+                    // Steam drains its in-flight chunk writes even after cancellation.
+                    // Only the retiring worker can safely discard an active task's cache.
+                    discardCache = userCanceledGroups.Remove(group.Id)
+                        && completedCancellation is not null && persistenceFailure is null;
+                    if (group.State != DownloadQueueGroupState.Pending)
+                    {
+                        steamLoginWaitingGroups.Remove(group.Id);
+                    }
+                    if (!discardCache)
+                        CompletePendingGroup(persistenceFailure);
+                    if (pausedForNetwork && group.State == DownloadQueueGroupState.WaitingForNetwork)
                     {
                         networkWaitingGroups.Add(group.Id);
                     }
@@ -993,6 +1052,18 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 if (presetInstanceGateHeld)
                 {
                     presetInstanceGate!.Release();
+                }
+                if (discardCache)
+                {
+                    try
+                    {
+                        await DiscardCanceledSteamCacheAsync(group);
+                    }
+                    finally
+                    {
+                        lock (sync)
+                            CompletePendingGroup();
+                    }
                 }
             }
         }
@@ -1004,6 +1075,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
 
     private async Task ProcessGroupAsync(DownloadQueueGroup group, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         _ = networkPolicy?.GetOnlineCancellationToken();
         Update(group, null, () =>
         {
@@ -1508,7 +1580,8 @@ public sealed class DownloadQueueService : IAsyncDisposable
                     if (networkPolicy.IsOffline)
                     {
                         foreach (var group in groups.Where(group =>
-                                     group.State == DownloadQueueGroupState.Pending))
+                                     group.State == DownloadQueueGroupState.Pending
+                                     && !steamLoginWaitingGroups.Contains(group.Id)))
                         {
                             PauseForNetwork(group);
                             notify = true;
@@ -1543,10 +1616,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 {
                     foreach (var group in resume)
                     {
-                        if (!channel.Writer.TryWrite(group))
-                        {
-                            throw new InvalidOperationException("Download queue is closed.");
-                        }
+                        Schedule(group);
                     }
                     await PersistAsync(CancellationToken.None);
                 }
@@ -1699,6 +1769,14 @@ public sealed class DownloadQueueService : IAsyncDisposable
         groups.FirstOrDefault(group => string.Equals(group.Id, groupId, StringComparison.Ordinal))
         ?? throw new KeyNotFoundException($"Download group '{groupId}' was not found.");
 
+    private DownloadQueueGroup? FindActiveDuplicate(DownloadQueueGroup group) =>
+        groups.FirstOrDefault(candidate =>
+            candidate.State is DownloadQueueGroupState.Pending
+                or DownloadQueueGroupState.Running
+                or DownloadQueueGroupState.WaitingForNetwork
+            && string.Equals(candidate.DeduplicationKey, group.DeduplicationKey,
+                StringComparison.OrdinalIgnoreCase));
+
     private void NotifyChanged()
     {
         if (QueueChanged is null)
@@ -1761,6 +1839,8 @@ public sealed class DownloadQueueService : IAsyncDisposable
         public void Report(T value) => report(value);
     }
 }
+
+internal sealed class DuplicateDownloadException() : InvalidOperationException("This task is already in the download queue.");
 
 internal readonly record struct DownloadQueueSummary(
     int ActiveCount,

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using Avalonia.Headless.XUnit;
 using Crystalfly.App.Downloads;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Networking;
@@ -430,6 +431,79 @@ public sealed class DownloadQueueServiceTests : IDisposable
         Assert.Equal("duplicate", duplicate.Group.Id);
         Assert.Equal(2, queue.Groups.Count);
         await queue.WaitForIdleAsync();
+    }
+
+    [Fact]
+    public async Task Retry_does_not_bypass_deduplication_when_a_new_plan_is_already_waiting()
+    {
+        using var policy = new NetworkPolicy();
+        var executor = new ControlledExecutor(
+            transferFailure: attempt => attempt == 1 ? new InvalidDataException("bad package") : null);
+        await using var queue = CreateQueue(executor, networkPolicy: policy);
+        await queue.InitializeAsync();
+        await queue.EnqueueAsync(Group("failed", "feature"));
+        await queue.WaitForIdleAsync();
+        policy.SetOffline(true);
+        await queue.EnqueueAsync(Group("replacement", "FEATURE"));
+
+        await Assert.ThrowsAsync<DuplicateDownloadException>(() => queue.RetryAsync("failed"));
+        Assert.Equal(DownloadQueueGroupState.Failed, queue.Groups.Single(group => group.Id == "failed").State);
+        policy.SetOffline(false);
+        await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, executor.StartedInstalls);
+        Assert.Equal(DownloadQueueGroupState.Completed, queue.Groups.Single(group => group.Id == "replacement").State);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public async Task Offline_during_Steam_login_wait_never_consumes_a_transfer_retry(int priorRetries)
+    {
+        using var policy = new NetworkPolicy();
+        var executor = new SteamDownloadQueueExecutor(
+            new ControlledExecutor(),
+            (_, _, _) => throw new InvalidOperationException("Download started before login."),
+            _ => null,
+            isLoggedOn: static () => false,
+            networkPolicy: policy);
+        await using var queue = CreateQueue(executor, networkPolicy: policy);
+        await queue.InitializeAsync();
+        var group = SteamDownloadQueueGroupFactory.Create("public", "Public", null, root, "login");
+        group.Items[0].RetryCount = priorRetries;
+        await queue.EnqueueAsync(group);
+        await WaitUntilAsync(() => queue.Groups.Single().Stage == "Waiting for Steam login");
+
+        policy.SetOffline(true);
+        await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var waiting = Assert.Single(queue.Groups);
+        Assert.Equal(DownloadQueueGroupState.WaitingForNetwork, waiting.State);
+        Assert.Equal(priorRetries, Assert.Single(waiting.Items).RetryCount);
+        policy.SetOffline(false);
+        await WaitUntilAsync(() => queue.Groups.Single().Stage == "Waiting for Steam login");
+        await queue.CancelAsync(group.Id);
+        await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(DownloadQueueGroupState.Canceled, Assert.Single(queue.Groups).State);
+    }
+
+    [AvaloniaFact]
+    public async Task Steam_pause_and_resume_before_first_dispatch_run_the_download_only_once()
+    {
+        var executor = new ControlledExecutor(blockTransfers: true);
+        await using var queue = CreateQueue(executor, persistOverride: static (_, _) => Task.CompletedTask);
+        await queue.InitializeAsync();
+        // Synchronous persistence keeps the first dispatch on the UI queue until these commands return.
+        await queue.EnqueueAsync(SteamDownloadQueueGroupFactory.Create("public", "Public", null, root, "rapid"));
+        await queue.PauseSteamDownloadsAsync();
+        var paused = Assert.Single(queue.Groups);
+        await queue.ResumeSteamDownloadsAsync();
+        await executor.WaitForStartedAsync(1);
+        executor.ReleaseTransfers();
+        await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal("Waiting for Steam login", paused.Stage);
+        Assert.Equal(1, executor.StartedTransfers);
+        Assert.Equal(1, executor.StartedInstalls);
+        Assert.Equal(DownloadQueueGroupState.Completed, Assert.Single(queue.Groups).State);
     }
 
     [Fact]

@@ -7,27 +7,41 @@ namespace Crystalfly.Core.Instances;
 
 public sealed record InstanceStorageUsage(long AllocatedBytes, long SharedSavingsBytes, int UnreadableEntries)
 {
+    public int SkippedReparsePoints { get; init; }
+    public bool IsPartial => UnreadableEntries > 0 || SkippedReparsePoints > 0;
+
     public static InstanceStorageUsage Measure(IEnumerable<string> instanceRoots,
         IEnumerable<string> auxiliaryRoots, CancellationToken token = default)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var identities = new HashSet<(uint Volume, ulong File)>();
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // A directory can be reached via overlapping roots or different spellings.
+        // Enumerate it once, but keep all names inside it, including A.assets and a.assets.
+        var directories = new HashSet<(uint Volume, ulong File)>();
         var clusters = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         long allocated = 0, savings = 0;
         var unreadable = 0;
+        var skipped = 0;
         foreach (var root in instanceRoots) Scan(root, primary: true);
         foreach (var root in auxiliaryRoots) Scan(root, primary: false);
-        return new(allocated, savings, unreadable);
+        return new(allocated, savings, unreadable) { SkippedReparsePoints = skipped };
 
         void Scan(string root, bool primary)
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                root = Path.GetFullPath(root);
-                InstanceDirectory.RejectReparseAncestors(root);
-                if (!Directory.Exists(root) && !primary) return;
+                root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+                if (Path.GetDirectoryName(root) is { } parent) InstanceDirectory.RejectReparseAncestors(parent);
+                try
+                {
+                    if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) { skipped++; return; }
+                }
+                catch (Exception error) when (!primary && error is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // Optional saves and content pools need not have been created yet.
+                    return;
+                }
                 var volume = Path.GetPathRoot(root)!;
                 if (!clusters.TryGetValue(volume, out var cluster))
                 {
@@ -48,8 +62,12 @@ public sealed record InstanceStorageUsage(long AllocatedBytes, long SharedSaving
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
-                        { unreadable++; continue; }
+                        const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
+                        using var folder = CreateFileW(directory, 0, 7, 0, 3, backupSemantics | openReparsePoint, 0);
+                        if (folder.IsInvalid || !GetFileInformationByHandle(folder, out var folderInfo))
+                            throw new IOException("Cannot query directory identity.", new Win32Exception());
+                        if ((folderInfo.Attributes & (uint)FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
+                        if (!directories.Add(folderInfo.Identity)) continue;
                         var entries = new FileSystemEnumerable<(string FullPath, FileAttributes Attributes)>(
                             directory,
                             static (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.Attributes),
@@ -59,18 +77,17 @@ public sealed record InstanceStorageUsage(long AllocatedBytes, long SharedSaving
                             token.ThrowIfCancellationRequested();
                             try
                             {
-                                if ((attributes & FileAttributes.ReparsePoint) != 0) { unreadable++; continue; }
+                                if ((attributes & FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
                                 if ((attributes & FileAttributes.Directory) != 0) { pending.Push(path); continue; }
-                                if (!paths.Add(path)) continue;
                                 // Metadata-only access also works for files held open by the running game.
-                                using var handle = CreateFileW(path, 0, 7, 0, 3, 0x00200000, 0);
+                                using var handle = CreateFileW(path, 0, 7, 0, 3, openReparsePoint, 0);
                                 if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)
                                     || !GetFileInformationByHandleEx(handle, 1, out var standard, (uint)Marshal.SizeOf<StandardInfo>()))
                                     throw new IOException("Cannot query file allocation.", new Win32Exception());
-                                if ((info.Attributes & (uint)FileAttributes.ReparsePoint) != 0) { unreadable++; continue; }
+                                if ((info.Attributes & (uint)FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
                                 // Resident data belongs to MFT metadata, outside the file-data total.
                                 var size = standard.AllocationSize < cluster ? 0 : standard.AllocationSize;
-                                if (identities.Add((info.Volume, ((ulong)info.IndexHigh << 32) | info.IndexLow))) allocated += size;
+                                if (identities.Add(info.Identity)) allocated += size;
                                 else if (primary) savings += size;
                             }
                             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { unreadable++; }
@@ -89,6 +106,7 @@ public sealed record InstanceStorageUsage(long AllocatedBytes, long SharedSaving
         public uint Attributes;
         public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
         public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        public readonly (uint Volume, ulong File) Identity => (Volume, ((ulong)IndexHigh << 32) | IndexLow);
     }
 
     [StructLayout(LayoutKind.Sequential)]

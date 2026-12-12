@@ -7,6 +7,7 @@ using Crystalfly.App.Downloads;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Networking;
 using Crystalfly.Core.Packages;
 
 namespace Crystalfly.App.Tests.ViewModels;
@@ -327,6 +328,33 @@ public sealed class DownloadCenterViewModelTests : IDisposable
         center.ApplyPendingDownloadQueueProjection();
 
         Assert.Single(toasts);
+    }
+
+    [Fact]
+    public async Task Paused_Steam_download_remains_resumable_after_offline_and_back_online()
+    {
+        using var policy = new NetworkPolicy();
+        var executor = new FakeQueueExecutor();
+        executor.Block("paused");
+        await using var queue = new DownloadQueueService(
+            Path.Combine(root, "download-queue.json"), executor, static () => false,
+            TimeSpan.FromMilliseconds(10), persistOverride: static (_, _) => Task.CompletedTask,
+            networkPolicy: policy);
+        var center = CreateCenter(queue);
+        await queue.InitializeAsync();
+        await center.EnqueueAsync(SteamGroup("paused"));
+        await WaitUntilAsync(() => queue.Groups.Single().State == DownloadQueueGroupState.Running);
+        await center.PauseAllCommand.ExecuteAsync(null);
+        executor.Unblock("paused");
+
+        policy.SetOffline(true);
+        policy.SetOffline(false);
+
+        Assert.True(center.ResumeAllCommand.CanExecute(null));
+        Assert.Equal("Waiting for Steam login", Assert.Single(queue.Groups).Stage);
+        await center.ResumeAllCommand.ExecuteAsync(null);
+        await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(DownloadQueueGroupState.Completed, Assert.Single(queue.Groups).State);
     }
 
     [Fact]

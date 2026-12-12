@@ -54,6 +54,8 @@ public static class SaveGameEditor
             ?? throw new InvalidDataException("Save data is not valid JSON.");
         for (var i = 0; i < entries.Count; i++)
         {
+            if (entries[i].Kind == SaveEntry.KindNull && !string.IsNullOrEmpty(entries[i].Value))
+                throw new FormatException("A null save field cannot accept text.");
             SetByPath(node, entries[i]);
         }
 

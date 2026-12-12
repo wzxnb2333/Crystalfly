@@ -13,8 +13,9 @@ public sealed class PortableUpdateInstallerTests : IDisposable
     public async Task ApplyAsync_replaces_program_files_and_preserves_Data()
     {
         string target = CreateTarget();
-        File.WriteAllText(Path.Combine(target, "Crystalfly.App.exe"), "old");
-        File.WriteAllText(Path.Combine(target, "obsolete.dll"), "obsolete");
+        // Establish ownership rather than treating any random DLL as a previous release.
+        await InstallHealthyAsync(target, ("Crystalfly.App.exe", "old"), ("portable.flag", ""),
+            ("obsolete.dll", "obsolete"));
         Directory.CreateDirectory(Path.Combine(target, "Data"));
         File.WriteAllText(Path.Combine(target, "Data", "settings.json"), "user-settings");
         string asset = CreateZip(
@@ -102,11 +103,18 @@ public sealed class PortableUpdateInstallerTests : IDisposable
         string lockedPath = Path.Combine(target, "z-locked.dll");
         File.WriteAllText(movablePath, "movable-old");
         File.WriteAllText(lockedPath, "locked-old");
-        string asset = CreateZip(("Crystalfly.App.exe", "new"), ("portable.flag", string.Empty));
+        string asset = CreateZip(("Crystalfly.App.exe", "new"), ("portable.flag", string.Empty),
+            ("a-movable.dll", "movable-new"), ("z-locked.dll", "locked-new"));
         using FileStream lockStream = new(lockedPath, FileMode.Open, FileAccess.Read, FileShare.Read);
 
         await Assert.ThrowsAsync<IOException>(() =>
-            PortableUpdateInstaller.ApplyAsync(asset, target, CancellationToken.None));
+            PortableUpdateInstaller.ApplyAsync(asset, target, CancellationToken.None, (source, destination) =>
+            {
+                // Linux does not enforce FileShare.Read on rename; simulate the same failure there.
+                if (!OperatingSystem.IsWindows() && source == lockedPath)
+                    throw new IOException("Simulated sharing violation.");
+                File.Move(source, destination);
+            }));
 
         Assert.Equal("movable-old", File.ReadAllText(movablePath));
         Assert.Equal("locked-old", File.ReadAllText(lockedPath));
@@ -344,6 +352,184 @@ public sealed class PortableUpdateInstallerTests : IDisposable
             if (Directory.Exists(operation.BackupDirectory))
                 Directory.Delete(operation.BackupDirectory);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Portable_update_never_takes_ownership_of_personal_files_or_nested_libraries(bool healthy)
+    {
+        string target = CreateTarget();
+        string[] personal =
+        [
+            "Games/.crystalfly/instances/alpha/local-low/user1.dat",
+            "Games/HollowKnight/hollow_knight.exe",
+            "splits/practice.lss",
+            "my-record.lss",
+            "extra.dll",
+            "lib/notes.txt",
+            "Data/settings.json"
+        ];
+        foreach (var entry in personal)
+        {
+            var path = Path.Combine(target, entry);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, entry);
+        }
+        await InstallHealthyAsync(target, ("Crystalfly.App.exe", "old"), ("portable.flag", ""),
+            ("lib/runtime.dll", "old-runtime"));
+        var asset = CreateZip(("Crystalfly.App.exe", "new"), ("portable.flag", string.Empty),
+            ("lib/runtime.dll", "new-runtime"), ("lib/sub/new.dll", "new"));
+        var operation = await PortableUpdateInstaller.ApplyAsync(asset, target, CancellationToken.None);
+
+        Assert.All(personal, name => Assert.Equal(name, File.ReadAllText(Path.Combine(target, name))));
+        File.WriteAllText(Path.Combine(target, "lib/sub/later.lss"), "created-after-apply");
+        if (healthy)
+        {
+            File.WriteAllText(operation.HealthFilePath, "healthy");
+            await PortableUpdateInstaller.CompleteAsync(operation, CancellationToken.None);
+        }
+        else
+        {
+            await PortableUpdateInstaller.RecoverAsync(target, CancellationToken.None);
+        }
+
+        Assert.All(personal, name => Assert.Equal(name, File.ReadAllText(Path.Combine(target, name))));
+        Assert.Equal("created-after-apply", File.ReadAllText(Path.Combine(target, "lib/sub/later.lss")));
+        Assert.Equal(healthy ? "new" : "old", File.ReadAllText(Path.Combine(target, "Crystalfly.App.exe")));
+        Assert.Equal(healthy ? "new-runtime" : "old-runtime", File.ReadAllText(Path.Combine(target, "lib/runtime.dll")));
+        Assert.Equal(healthy, File.Exists(Path.Combine(target, "lib/sub/new.dll")));
+        AssertNoRecoveryDirectories();
+    }
+
+    [Fact]
+    public async Task Recovery_keeps_changed_replacement_and_original_backup_for_manual_resolution()
+    {
+        var target = CreateTarget();
+        var exe = Path.Combine(target, "Crystalfly.App.exe");
+        File.WriteAllText(exe, "old");
+        var operation = await PortableUpdateInstaller.ApplyAsync(
+            CreateZip(("Crystalfly.App.exe", "new"), ("portable.flag", string.Empty)), target, CancellationToken.None);
+        File.WriteAllText(exe, "manual-repair");
+
+        await Assert.ThrowsAnyAsync<IOException>(() => PortableUpdateInstaller.RecoverAsync(target, CancellationToken.None));
+        Assert.Equal("manual-repair", File.ReadAllText(exe));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(operation.BackupDirectory, "Crystalfly.App.exe")));
+        Assert.True(File.Exists(operation.OperationLogPath));
+    }
+
+    [Fact]
+    public async Task Update_does_not_overwrite_a_modified_or_unowned_file_on_a_later_release()
+    {
+        var target = CreateTarget();
+        await InstallHealthyAsync(target, ("Crystalfly.App.exe", "v1"), ("portable.flag", ""),
+            ("unchanged.dll", "managed"), ("retired.dll", "original"));
+        File.WriteAllText(Path.Combine(target, "retired.dll"), "personal version");
+        File.WriteAllText(Path.Combine(target, "personal.txt"), "personal");
+        var newRelease = CreateZip(("Crystalfly.App.exe", "v2"), ("portable.flag", ""),
+            ("personal.txt", "release"));
+
+        await Assert.ThrowsAnyAsync<IOException>(() =>
+            PortableUpdateInstaller.ApplyAsync(newRelease, target, CancellationToken.None));
+        Assert.Equal("v1", File.ReadAllText(Path.Combine(target, "Crystalfly.App.exe")));
+        Assert.Equal("personal", File.ReadAllText(Path.Combine(target, "personal.txt")));
+        await InstallHealthyAsync(target, ("Crystalfly.App.exe", "v2"), ("portable.flag", ""));
+        Assert.Equal("personal version", File.ReadAllText(Path.Combine(target, "retired.dll")));
+        Assert.False(File.Exists(Path.Combine(target, "unchanged.dll")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Legacy_recovery_preserves_user_data_already_moved_to_a_backup(bool healthy)
+    {
+        var target = CreateTarget();
+        var operation = CreateInterruptedOperation(target);
+        string relative = "Games/.crystalfly/instances/1/local-low/user1.dat";
+        var save = Path.Combine(operation.BackupDirectory, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(save)!);
+        File.WriteAllText(save, "old-save");
+        Directory.CreateDirectory(Path.Combine(target, "Games"));
+        File.WriteAllText(Path.Combine(target, "Games/recent.lss"), "recent");
+        File.WriteAllText(Path.Combine(target, "after-restart.lss"), "custom");
+        if (healthy) File.WriteAllText(operation.HealthFilePath, "healthy");
+
+        await PortableUpdateInstaller.RecoverAsync(target, CancellationToken.None);
+
+        Assert.Equal("old-save", File.ReadAllText(Path.Combine(target, relative)));
+        Assert.Equal("recent", File.ReadAllText(Path.Combine(target, "Games/recent.lss")));
+        Assert.Equal("custom", File.ReadAllText(Path.Combine(target, "after-restart.lss")));
+    }
+
+    [Fact]
+    public async Task Recovery_restores_prior_release_inventory_and_retires_only_owned_files()
+    {
+        var target = CreateTarget();
+        await InstallHealthyAsync(target, ("Crystalfly.App.exe", "one"), ("portable.flag", ""),
+            ("lib/obsolete.dll", "retired"));
+        File.WriteAllText(Path.Combine(target, "lib/extra.dll"), "unowned");
+        var pending = CreateZip(("Crystalfly.App.exe", "two"), ("portable.flag", ""),
+            ("lib/fresh.dll", "fresh"));
+        await PortableUpdateInstaller.ApplyAsync(pending, target, CancellationToken.None);
+        await PortableUpdateInstaller.RecoverAsync(target, CancellationToken.None);
+        Assert.Equal("one", File.ReadAllText(Path.Combine(target, "Crystalfly.App.exe")));
+        Assert.Equal("retired", File.ReadAllText(Path.Combine(target, "lib/obsolete.dll")));
+        Assert.False(File.Exists(Path.Combine(target, "lib/fresh.dll")));
+
+        await InstallHealthyAsync(target, ("Crystalfly.App.exe", "three"), ("portable.flag", ""));
+        Assert.False(File.Exists(Path.Combine(target, "lib/obsolete.dll")));
+        Assert.Equal("unowned", File.ReadAllText(Path.Combine(target, "lib/extra.dll")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task First_update_fails_before_publication_if_archive_overlaps_a_user_directory(bool registered)
+    {
+        var target = CreateTarget();
+        Directory.CreateDirectory(Path.Combine(target, registered ? "Games/.crystalfly" : "Games"));
+        File.WriteAllText(Path.Combine(target, "Games/runtime.dll"), "game");
+        File.WriteAllText(Path.Combine(target, "Crystalfly.App.exe"), "old");
+        var asset = CreateZip(("Crystalfly.App.exe", "new"), ("portable.flag", ""),
+            ("Games/runtime.dll", "release"));
+
+        await Assert.ThrowsAnyAsync<IOException>(() =>
+            PortableUpdateInstaller.ApplyAsync(asset, target, CancellationToken.None));
+
+        Assert.Equal("game", File.ReadAllText(Path.Combine(target, "Games/runtime.dll")));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(target, "Crystalfly.App.exe")));
+        AssertNoRecoveryDirectories();
+    }
+
+    [Fact]
+    public async Task A_concurrent_change_during_backup_keeps_the_actual_original_file()
+    {
+        var target = CreateTarget();
+        string exe = Path.Combine(target, "Crystalfly.App.exe");
+        File.WriteAllText(exe, "old");
+        var asset = CreateZip(("Crystalfly.App.exe", "new"), ("portable.flag", ""));
+
+        await Assert.ThrowsAnyAsync<IOException>(() => PortableUpdateInstaller.ApplyAsync(
+            asset, target, CancellationToken.None, (source, destination) =>
+            {
+                if (source == exe) File.WriteAllText(source, "concurrent-repair");
+                File.Move(source, destination);
+            }));
+
+        Assert.Equal("concurrent-repair", File.ReadAllText(exe));
+        AssertNoRecoveryDirectories();
+    }
+
+    private static Task MarkHealthyAsync(PortableUpdateOperation operation)
+    {
+        File.WriteAllText(operation.HealthFilePath, "healthy");
+        return PortableUpdateInstaller.CompleteAsync(operation, CancellationToken.None);
+    }
+
+    private async Task InstallHealthyAsync(string target, params (string Name, string Content)[] entries)
+    {
+        var operation = await PortableUpdateInstaller.ApplyAsync(CreateZip(entries), target, CancellationToken.None);
+        await MarkHealthyAsync(operation);
     }
 
     public void Dispose()

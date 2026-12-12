@@ -227,6 +227,41 @@ public sealed class CatalogProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task Load_uses_valid_backup_when_offline_and_cache_primary_is_missing()
+    {
+        var cachePath = Path.Combine(directory, "catalog.json");
+        await AtomicJsonStore.WriteAsync(cachePath + ".bak", new GameCatalog
+        {
+            Channels = [new GameChannel { Name = "offline-backup", BuildId = "1.2.2.1" }]
+        });
+        using var client = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+
+        var result = await CatalogProvider.LoadAsync(new Uri("https://example.invalid/catalog.json"), cachePath, client);
+
+        Assert.Contains(result.Channels, channel => channel.Name == "offline-backup");
+        Assert.False(File.Exists(cachePath));
+    }
+
+    [Fact]
+    public async Task Load_uses_validated_remote_when_cache_directory_cannot_be_created()
+    {
+        Directory.CreateDirectory(directory);
+        var cacheDirectory = Path.Combine(directory, "unavailable");
+        await File.WriteAllTextAsync(cacheDirectory, "not a directory");
+        using var client = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(CrystalflyJson.Serialize(CreateCatalog("1.5.12620.0", "1004")),
+                Encoding.UTF8, "application/json")
+        }));
+
+        var result = await CatalogProvider.LoadAsync(new Uri("https://example.invalid/catalog.json"),
+            Path.Combine(cacheDirectory, "catalog.json"), client);
+
+        Assert.Contains(result.Builds, build => build.Id == "1.5.12620.0" && build.ManifestId == "1004");
+        Assert.Equal("not a directory", await File.ReadAllTextAsync(cacheDirectory));
+    }
+
+    [Fact]
     public async Task Load_does_not_merge_stale_cache_entries_when_remote_succeeds()
     {
         var cachePath = Path.Combine(directory, "catalog.json");

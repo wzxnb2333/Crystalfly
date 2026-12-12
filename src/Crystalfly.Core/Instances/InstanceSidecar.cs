@@ -12,23 +12,27 @@ public static class InstanceSidecar
         public required string InstanceId { get; init; }
     }
 
-    public static async Task SaveAsync(
+    public static Task SaveAsync(
         InstanceRecord record,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SaveAtAsync(record, record.RootPath, GetMetadataPath(record.RootPath, record.Id), cancellationToken);
+
+    // A staged clone carries its final root in metadata before its game directory is made visible.
+    internal static async Task SaveAtAsync(
+        InstanceRecord record, string gameRoot, string metadataPath, CancellationToken cancellationToken)
     {
-        var metadataPath = GetMetadataPath(record.RootPath, record.Id);
         ValidatePath(metadataPath);
-        ValidatePath(GetMarkerPath(record.RootPath));
+        ValidatePath(GetMarkerPath(gameRoot));
         await AtomicJsonStore.WriteAsync(metadataPath, record, cancellationToken);
         var marker = new InstanceMarker { InstanceId = record.Id };
         await AtomicJsonStore.WriteAsync(
-            GetMarkerPath(record.RootPath),
+            GetMarkerPath(gameRoot),
             marker,
             cancellationToken);
         // A marker backup must identify this instance, not the original instance
         // whose marker may have been copied into this game directory.
         await AtomicJsonStore.WriteAsync(
-            GetMarkerPath(record.RootPath),
+            GetMarkerPath(gameRoot),
             marker,
             cancellationToken);
     }

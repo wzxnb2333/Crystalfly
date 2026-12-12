@@ -63,6 +63,37 @@ public sealed class PresetShareClientTests
     }
 
     [Fact]
+    public async Task Shared_preset_timeout_includes_reading_the_response_body()
+    {
+        using var body = new StalledPresetStream();
+        using var http = new HttpClient(new Handler(_ => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) })))
+        {
+            Timeout = TimeSpan.FromSeconds(1)
+        };
+        using var policy = new NetworkPolicy();
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var client = new PresetShareClient(http, policy, new("https://share.example.test/"));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.GetSilksongAsync("A1B2C3D4E5F6", guard.Token));
+        Assert.True(body.ReadStarted);
+        Assert.False(guard.IsCancellationRequested);
+    }
+
+    private sealed class StalledPresetStream : MemoryStream
+    {
+        public bool ReadStarted { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadStarted = true;
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
+
+    [Fact]
     public async Task Create_fetch_and_delete_use_the_versioned_portable_preset_contract()
     {
         var requests = new List<HttpRequestMessage>();

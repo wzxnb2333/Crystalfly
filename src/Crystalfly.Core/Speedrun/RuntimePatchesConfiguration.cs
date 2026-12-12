@@ -40,15 +40,16 @@ public sealed record RuntimePatchesConfiguration
     {
         try
         {
-            return await ReadFileAsync(path, cancellationToken);
+            return await ReadCurrentAsync(path, cancellationToken);
         }
         catch (InvalidDataException) when (File.Exists(path + ".bak"))
         {
-            return await ReadFileAsync(path + ".bak", cancellationToken);
+            return await ReadCurrentAsync(path + ".bak", cancellationToken);
         }
     }
 
-    private static async Task<RuntimePatchesConfiguration> ReadFileAsync(
+    // The editor may recover settings from a backup; the game reads only the live file.
+    internal static async Task<RuntimePatchesConfiguration> ReadCurrentAsync(
         string path,
         CancellationToken cancellationToken)
     {

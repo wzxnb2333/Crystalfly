@@ -1,6 +1,8 @@
 using System.Net;
 using System.Security.Cryptography;
 using Crystalfly.App.Updates;
+using Crystalfly.App.ViewModels;
+using Crystalfly.App.ViewModels.Dialogs;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Networking;
 using Crystalfly.Core.Updates;
@@ -326,6 +328,78 @@ public sealed class ApplicationUpdateServiceTests : IDisposable
             service.DownloadAssetAsync(asset, tempDirectory, cancellation.Token));
 
         Assert.Empty(Directory.EnumerateFiles(tempDirectory));
+    }
+
+    [Fact]
+    public async Task Stalled_manifest_body_times_out_and_releases_the_next_check()
+    {
+        var first = true;
+        using var client = new HttpClient(new StubHandler(_ =>
+        {
+            if (!first) return JsonResponse("retry");
+            first = false;
+            return BinaryResponse(new StalledBody());
+        })) { Timeout = TimeSpan.FromMilliseconds(500) };
+        using var policy = new NetworkPolicy();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var service = CreateService(client, policy, CreateManifest("0.6.1"));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            service.CheckAsync(new CrystalflySettings(), cancellationToken: limit.Token));
+        var result = await service.CheckAsync(new CrystalflySettings(), cancellationToken: limit.Token);
+
+        Assert.Equal(ApplicationUpdateCheckStatus.UpdateAvailable, result.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stalled_asset_returns_dialog_to_retry_and_removes_partial_file(bool stallHeaders)
+    {
+        byte[] content = [1, 2, 3];
+        using var client = new HttpClient(new StalledFirstRequest(stallHeaders, content))
+            { Timeout = TimeSpan.FromMilliseconds(500) };
+        using var policy = new NetworkPolicy();
+        var asset = CreateAsset(content);
+        var service = CreateService(client, policy, CreateManifest("0.6.1", asset));
+        var dialog = new ApplicationUpdateDialogViewModel(new LocalizationViewModel(), "0.6.1", "notes",
+            async (progress, token) =>
+            {
+                await service.DownloadAssetAsync(asset, tempDirectory, progress, token);
+                return true;
+            });
+
+        await dialog.UpdateCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(ApplicationUpdateDialogState.Failed, dialog.State);
+        Assert.True(dialog.CanStartUpdate);
+        Assert.False(dialog.CanCancel);
+        Assert.Empty(Directory.EnumerateFiles(tempDirectory));
+        await dialog.UpdateCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(ApplicationUpdateDialogState.StartingUpdater, dialog.State);
+        Assert.Equal(content, await File.ReadAllBytesAsync(Assert.Single(Directory.EnumerateFiles(tempDirectory))));
+    }
+
+    private sealed class StalledFirstRequest(bool stallHeaders, byte[] content) : HttpMessageHandler
+    {
+        private bool first = true;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (!first) return BinaryResponse(content);
+            first = false;
+            if (stallHeaders) await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return BinaryResponse(new StalledBody());
+        }
+    }
+
+    private sealed class StalledBody() : MemoryStream(new byte[3])
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
     }
 
     public void Dispose()

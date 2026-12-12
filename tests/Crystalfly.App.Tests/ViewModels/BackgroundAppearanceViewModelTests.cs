@@ -208,6 +208,69 @@ public sealed class BackgroundAppearanceViewModelTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Debounced_opacity_survives_switch_to_a_game_without_a_library_and_shutdown()
+    {
+        var appData = Directory.CreateDirectory(Path.Combine(root, "app-data")).FullName;
+        var versionRoot = Directory.CreateDirectory(Path.Combine(root, "versions")).FullName;
+        var first = Instance("first", versionRoot);
+        await CreateInstanceBackgroundAsync(versionRoot, first.Id, "first.bmp", 30);
+        await CrystalflySettingsStore.SaveAsync(Path.Combine(appData, "settings.json"), new CrystalflySettings
+        {
+            OfflineMode = true, GameDirectoryDiscoveryCompleted = true,
+            VersionRoot = versionRoot, CurrentInstanceId = first.Id
+        });
+        await using var model = CreateViewModel(appData);
+        SetInstanceDiscovery(model, first);
+        await InitializeAsync(model);
+        model.SelectedBackgroundScope = model.BackgroundScopeOptions.Single(option =>
+            option.Value == BackgroundEditScope.CurrentInstance);
+        await model.RefreshBackgroundAppearanceAsync();
+        Assert.Equal(30, model.BackgroundOpacityPercent);
+        model.BackgroundOpacityPercent = 55;
+        await model.SelectGameCommand.ExecuteAsync("Silksong");
+        Assert.Equal(GameId.Silksong, model.SelectedGameId);
+        Assert.True(string.IsNullOrEmpty(model.VersionRoot));
+        await model.DisposeAsync();
+        var saved = await InstanceAppearanceSettingsStore.LoadAsync(InstanceAppearancePath(versionRoot, first.Id));
+        Assert.Equal(55, saved.BackgroundImage?.OpacityPercent);
+    }
+
+    [AvaloniaFact]
+    public async Task Instance_and_global_sliders_do_not_cancel_each_other_or_restore_deleted_images()
+    {
+        var appData = Directory.CreateDirectory(Path.Combine(root, "app-data")).FullName;
+        var versionRoot = Directory.CreateDirectory(Path.Combine(root, "versions")).FullName;
+        var first = Instance("first", versionRoot);
+        await CreateInstanceBackgroundAsync(versionRoot, first.Id, "first.bmp", 30);
+        CreateBmp(Path.Combine(appData, "appearance", "global.bmp"), 2, 2);
+        var settingsPath = Path.Combine(appData, "settings.json");
+        await CrystalflySettingsStore.SaveAsync(settingsPath, new CrystalflySettings
+        {
+            OfflineMode = true, VersionRoot = versionRoot, CurrentInstanceId = first.Id,
+            BackgroundImage = new BackgroundImageSettings { FileName = "global.bmp", OpacityPercent = 20 }
+        });
+        await using var model = CreateViewModel(appData);
+        SetInstanceDiscovery(model, first);
+        await InitializeAsync(model);
+        model.SelectedBackgroundScope = model.BackgroundScopeOptions.Single(option =>
+            option.Value == BackgroundEditScope.CurrentInstance);
+        await model.RefreshBackgroundAppearanceAsync();
+        model.BackgroundOpacityPercent = 65;
+        model.SelectedBackgroundScope = model.BackgroundScopeOptions.Single(option =>
+            option.Value == BackgroundEditScope.Global);
+        await model.RefreshBackgroundAppearanceAsync();
+        model.BackgroundOpacityPercent = 47;
+        await model.SetBackgroundImageAsync(Path.Combine(root, "unsupported.txt"));
+        Assert.Equal(47, (await CrystalflySettingsStore.LoadAsync(settingsPath)).BackgroundImage?.OpacityPercent);
+        model.BackgroundOpacityPercent = 51;
+        await model.RemoveBackgroundImageAsync();
+        await model.DisposeAsync();
+        var saved = await InstanceAppearanceSettingsStore.LoadAsync(InstanceAppearancePath(versionRoot, first.Id));
+        Assert.Equal(65, saved.BackgroundImage?.OpacityPercent);
+        Assert.Null((await CrystalflySettingsStore.LoadAsync(settingsPath)).BackgroundImage);
+    }
+
+    [AvaloniaFact]
     public async Task Global_opacity_save_failure_restores_last_persisted_value()
     {
         var appData = Directory.CreateDirectory(Path.Combine(root, "app-data-failure")).FullName;

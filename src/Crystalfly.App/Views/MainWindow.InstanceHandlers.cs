@@ -299,10 +299,24 @@ public partial class MainWindow
         }
     }
 
-    private async Task ConfirmDeleteInstanceAsync(MainViewModel viewModel, InstanceItemViewModel instance)
+    private async void ConfirmDeleteSpeedrunInstance(object? sender, RoutedEventArgs eventArgs)
+    {
+        if (DataContext is not MainViewModel { CanNavigate: true, IsGameRunning: false } viewModel
+            || sender is not Button { CommandParameter: InstanceItemViewModel target }
+            || viewModel.ResolveSpeedrunActionTarget(target) is not { } instance) return;
+        var directory = viewModel.Instances.SelectedGameDirectory?.Registration;
+        await ConfirmDeleteInstanceAsync(viewModel, instance, () =>
+            ReferenceEquals(DataContext, viewModel) && viewModel.CanNavigate && !viewModel.IsGameRunning
+            && viewModel.Instances.SelectedGameDirectory?.Registration == directory
+            && ReferenceEquals(viewModel.ResolveSpeedrunActionTarget(target), instance));
+    }
+
+    private async Task ConfirmDeleteInstanceAsync(MainViewModel viewModel, InstanceItemViewModel instance,
+        Func<bool>? targetStillCurrent = null)
     {
         if (viewModel.Instances.SelectedGameDirectory?.IsSteam == true)
         {
+            var directory = viewModel.Instances.SelectedGameDirectory.Registration;
             var dialog = new ThreeChoiceDialogViewModel(
                 viewModel.Loc["DeleteSteamInstanceTitle"],
                 viewModel.Loc["DeleteSteamInstanceHint"],
@@ -313,6 +327,7 @@ public partial class MainWindow
                 primaryDangerous: true);
             var result = await OverlayDialog.ShowCustomAsync<SteamInstanceDeletionDialogView,
                 ThreeChoiceDialogViewModel, ThreeChoiceDialogResult>(dialog, OverlayHostId, CreateOverlayOptions());
+            if (targetStillCurrent?.Invoke() == false) return;
             if (result == ThreeChoiceDialogResult.Secondary)
             {
                 await viewModel.Instances.UnregisterCurrentSteamDirectoryAsync();
@@ -320,7 +335,7 @@ public partial class MainWindow
             else if (result == ThreeChoiceDialogResult.Primary)
             {
                 await viewModel.Instances.DeleteInstanceCommand.ExecuteAsync(instance);
-                if (!Directory.Exists(instance.RootPath))
+                if (!Directory.Exists(instance.RootPath) && viewModel.Instances.SelectedGameDirectory?.Registration == directory)
                 {
                     await viewModel.Instances.UnregisterCurrentSteamDirectoryAsync();
                 }
@@ -333,7 +348,7 @@ public partial class MainWindow
             instance.Name,
             viewModel,
             isDangerous: true);
-        if (confirmed)
+        if (confirmed && targetStillCurrent?.Invoke() != false)
         {
             await viewModel.Instances.DeleteInstanceCommand.ExecuteAsync(instance);
         }
@@ -348,13 +363,15 @@ public partial class MainWindow
         await ShowRenameInstanceDialogAsync(viewModel, instance);
     }
 
-    private async Task ShowRenameInstanceDialogAsync(MainViewModel viewModel, InstanceItemViewModel instance)
+    private async Task ShowRenameInstanceDialogAsync(MainViewModel viewModel, InstanceItemViewModel instance,
+        bool fromSpeedrunCard = false)
     {
         if (!viewModel.CanNavigate)
         {
             return;
         }
-        bool isSpeedrun = instance.Record.Purpose == InstancePurpose.OfficialSpeedrun;
+        bool isSpeedrun = instance.Record.Purpose is InstancePurpose.OfficialSpeedrun or InstancePurpose.CustomSpeedrun;
+        var directory = viewModel.Instances.SelectedGameDirectory?.Registration;
         var dialog = new TextInputDialogViewModel(
             viewModel.Loc[isSpeedrun ? "SpeedrunRename" : "RenameInstance"],
             viewModel.Loc[isSpeedrun ? "SpeedrunRenameHint" : "RenameInstanceHint"],
@@ -366,16 +383,37 @@ public partial class MainWindow
             TextInputDialogView,
             TextInputDialogViewModel,
             string?>(dialog, OverlayHostId, CreateOverlayOptions());
-        if (!string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(name) || !ReferenceEquals(DataContext, viewModel)
+            || !viewModel.CanNavigate || viewModel.IsGameRunning
+            || viewModel.Instances.SelectedGameDirectory?.Registration != directory
+            || (fromSpeedrunCard
+                ? viewModel.ResolveSpeedrunActionTarget(instance)?.Record != instance.Record
+                : viewModel.SelectedInstance?.Record != instance.Record)) return;
+        if (viewModel.SaveEditor?.IsDirty == true || viewModel.GameConfig?.IsDirty == true)
         {
-            viewModel.SelectedInstance = instance;
-            await viewModel.Instances.RenameInstanceCommand.ExecuteAsync(name);
+            viewModel.ErrorMessage = viewModel.Loc[viewModel.SaveEditor?.IsDirty == true
+                ? "SaveBeforeGameSwitch" : "ConfigSaveBeforeRename"];
+            return;
         }
+        // Selection can be rejected. Never run the selection-based command on the old instance.
+        if (fromSpeedrunCard) viewModel.SelectedInstance = instance;
+        if (viewModel.SelectedInstance?.Record != instance.Record) return;
+        await viewModel.Instances.RenameInstanceCommand.ExecuteAsync(name);
     }
 
     private void OpenSelectedInstanceFolder(object? sender, RoutedEventArgs eventArgs)
     {
         if (DataContext is MainViewModel { SelectedInstance: { } instance } viewModel)
+        {
+            OpenSafeAbsoluteFolder(instance.RootPath, instance.RootPath, create: false, viewModel);
+        }
+    }
+
+    private void OpenSpeedrunInstanceFolder(object? sender, RoutedEventArgs eventArgs)
+    {
+        if (DataContext is MainViewModel { CanNavigate: true } viewModel
+            && sender is Button { CommandParameter: InstanceItemViewModel target }
+            && viewModel.ResolveSpeedrunActionTarget(target) is { } instance)
         {
             OpenSafeAbsoluteFolder(instance.RootPath, instance.RootPath, create: false, viewModel);
         }

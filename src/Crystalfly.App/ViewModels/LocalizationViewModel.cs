@@ -1,5 +1,6 @@
 using System.Globalization;
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Runtime;
 
 namespace Crystalfly.App.ViewModels;
 
@@ -30,14 +31,17 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["SaveLocalProfile"] = "Local profile",
         ["SaveDefaultProfile"] = "Default profile",
         ["SaveSnapshotMenu"] = "Snapshots",
+        ["SaveSnapshotsUnavailable"] = "Some snapshots could not be listed. No files were changed. Hover for folder paths.",
         ["SaveAccount"] = "Save profile",
         ["SaveCommonFields"] = "Common",
         ["SaveAllFields"] = "All fields",
+        ["SaveResetDraft"] = "Discard edits and reload save",
         ["SaveEditHeading"] = "Edit save",
         ["SaveImport"] = "Import save",
         ["SaveImportSlot"] = "Import target slot",
         ["SaveExport"] = "Export save",
         ["SaveImportConfirm"] = "The selected slot will be replaced after an automatic backup. Target:",
+        ["SaveImportChanged"] = "The import file or destination slot changed. Check the current files and confirm the import again.",
         ["SaveNewerVersionWarning"] = "This save is newer than the target game, or its version is unknown. It may fail to load. No format conversion is performed.",
         ["SaveReadOnlyFormat"] = "This save cannot round-trip without losing data. Editing is disabled.",
         ["TsAllCategories"] = "All categories",
@@ -115,6 +119,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["TsInstallPreview"] = "Dependency and version preview",
         ["TsInstallFromCache"] = "Install from cache",
         ["TsConfirmInstall"] = "Add to download queue",
+        ["TsQueueConflict"] = "A task with the same package versions is already queued. This plan was not added. Wait for that task to finish or cancel it, then try again.",
         ["TsEnabled"] = "Enabled",
         ["TsPinned"] = "Locked",
         ["TsVerifyFiles"] = "Check mod files",
@@ -177,6 +182,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["LaunchIssueLoaderDrifted"] = "Loader files have drifted",
         ["LaunchIssueMissingDependency"] = "A required Mod dependency is missing",
         ["LaunchIssueDisabledDependency"] = "A required Mod dependency is disabled",
+        ["LaunchIssueOutdatedDependency"] = "A required Mod dependency is out of date",
         ["LaunchIssueTransactionNeedsAttention"] = "A file transaction needs attention",
         ["LaunchIssueLocalLowNotReady"] = "The isolated save directory is not ready",
         ["LaunchIssueSteamSaveProfileUnavailable"] = "Steam is not running. Silksong may use default saves instead of your Steam saves. Start Steam and retry.",
@@ -212,7 +218,11 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["StorageCalculating"] = "Measuring storage…",
         ["StorageActual"] = "On disk  {0}",
         ["StoragePartial"] = "Measured  ≥ {0}",
-        ["StoragePartialHint"] = "Some files could not be read",
+        ["StoragePartialHint"] = "Unreadable items",
+        ["StorageLinksSkipped"] = "Links skipped",
+        ["StorageMixedSkipped"] = "Links & unreadable items skipped",
+        ["StoragePartialSavings"] = "Shared savings ≥ {0}",
+        ["StorageSavingsUnknown"] = "Shared savings unknown",
         ["StorageSavings"] = "Shared savings  {0}",
         ["StorageUnavailable"] = "Storage unavailable",
         ["RefreshStorageUsage"] = "Refresh storage usage",
@@ -251,6 +261,9 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["SaveConfig"] = "Save",
         ["ResetConfig"] = "Reset",
         ["ConfigSaved"] = "Configuration saved",
+        ["ConfigSaveBeforeLaunch"] = "Save or reset your configuration changes before launching the game.",
+        ["ConfigSaveBeforeRename"] = "Save or reset your configuration changes before renaming.",
+        ["ConfigChangedOnDisk"] = "The configuration or its backup changed on disk. Your edits are still here. Check them before using Reset to reload.",
         ["ConfigSection"] = "Section",
         ["ConfigKey"] = "Key",
         ["ConfigValue"] = "Value",
@@ -310,7 +323,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["SpeedrunLiveSplitOpenFailed"] = "The game started, but LiveSplit could not open: {0}",
         ["SpeedrunEnvironmentName"] = "Environment name",
         ["SpeedrunRename"] = "Rename environment",
-        ["SpeedrunRenameHint"] = "Renaming also changes the environment folder name. The game version, runtime patches, and saves are preserved.",
+        ["SpeedrunRenameHint"] = "Renaming also changes the environment folder name. The game version, settings, and saves are preserved.",
         ["SpeedrunSelectVanillaSource"] = "Select a clean Vanilla source instance",
         ["SpeedrunVerifyAndLaunch"] = "Verify and launch",
         ["SpeedrunReinstall"] = "Reinstall RuntimePatches",
@@ -584,9 +597,15 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["StatusChecking"] = "Checking instances...",
         ["StatusReady"] = "Ready",
         ["ErrorDirectoryNotFound"] = "A directory was not found",
+        ["ErrorInstanceOwnershipConflict"] = "Several folders use the same instance marker. The affected instances were hidden to protect saves. Back up the saves and check which folder is the original.",
         ["ErrorFileNotFound"] = "A file was not found",
         ["ErrorFileLocked"] = "A file is being used by another process",
         ["ErrorAccessDenied"] = "Access was denied",
+        ["ErrorSaveMappingBlocked"] = "Windows blocked an untrusted mount point for isolated saves ({0}, Win32 448). Launch stopped. Keep the saves intact and report this message with your Windows version.",
+        ["MappingInspect"] = "inspecting the mapping",
+        ["MappingCreate"] = "creating the mapping",
+        ["MappingVerifyNew"] = "checking the new mapping",
+        ["MappingVerifyExisting"] = "checking the existing mapping",
         ["ErrorNetworkRequestFailed"] = "The network request failed",
         ["ErrorNetworkTimeout"] = "The network request timed out",
         ["ErrorDataInvalid"] = "The data is invalid or malformed",
@@ -1125,14 +1144,17 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["SaveLocalProfile"] = "本地档案",
         ["SaveDefaultProfile"] = "默认档案",
         ["SaveSnapshotMenu"] = "快照",
+        ["SaveSnapshotsUnavailable"] = "部分快照无法读取，原文件未改动。悬停查看目录。",
         ["SaveAccount"] = "存档档案",
         ["SaveCommonFields"] = "常用项目",
         ["SaveAllFields"] = "全部字段",
+        ["SaveResetDraft"] = "放弃编辑并重新读取存档",
         ["SaveEditHeading"] = "编辑存档",
         ["SaveImport"] = "导入存档",
         ["SaveImportSlot"] = "导入目标槽位",
         ["SaveExport"] = "导出存档",
         ["SaveImportConfirm"] = "将先自动备份，再覆盖所选槽位。目标：",
+        ["SaveImportChanged"] = "导入文件或目标槽位已变更，请核对最新存档后重新确认导入。",
         ["SaveNewerVersionWarning"] = "存档版本高于目标游戏，或版本无法确认，导入后可能无法读取。不会自动转换存档格式。",
         ["SaveReadOnlyFormat"] = "此存档无法完整往返验证，为避免丢失数据，已禁止写入。",
         ["TsAllCategories"] = "全部分类",
@@ -1210,6 +1232,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["TsInstallPreview"] = "依赖与版本变更预览",
         ["TsInstallFromCache"] = "从缓存安装",
         ["TsConfirmInstall"] = "加入下载队列",
+        ["TsQueueConflict"] = "相同版本的模组已在排队，本次计划未加入。请先完成或取消已有任务，再重试。",
         ["TsEnabled"] = "已启用",
         ["TsPinned"] = "已锁定",
         ["TsVerifyFiles"] = "检查模组文件",
@@ -1272,6 +1295,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["LaunchIssueLoaderDrifted"] = "模组加载器文件已经漂移",
         ["LaunchIssueMissingDependency"] = "缺少必要的模组前置",
         ["LaunchIssueDisabledDependency"] = "必要的模组前置已停用",
+        ["LaunchIssueOutdatedDependency"] = "必要的模组前置版本过低",
         ["LaunchIssueTransactionNeedsAttention"] = "文件事务需要处理",
         ["LaunchIssueLocalLowNotReady"] = "实例隔离存档尚未就绪",
         ["LaunchIssueSteamSaveProfileUnavailable"] = "Steam 未运行，丝之歌可能改用 default 存档而非账号存档；请先启动 Steam 后重试",
@@ -1307,7 +1331,11 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["StorageCalculating"] = "正在统计空间…",
         ["StorageActual"] = "实际占用  {0}",
         ["StoragePartial"] = "已统计  ≥ {0}",
-        ["StoragePartialHint"] = "部分文件无法读取",
+        ["StoragePartialHint"] = "部分项目无法读取",
+        ["StorageLinksSkipped"] = "已跳过重解析点",
+        ["StorageMixedSkipped"] = "已跳过重解析点和不可读项",
+        ["StoragePartialSavings"] = "共享节省 ≥ {0}",
+        ["StorageSavingsUnknown"] = "共享节省未知",
         ["StorageSavings"] = "共享节省  {0}",
         ["StorageUnavailable"] = "空间统计暂不可用",
         ["RefreshStorageUsage"] = "刷新空间占用",
@@ -1346,6 +1374,9 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["SaveConfig"] = "保存",
         ["ResetConfig"] = "重置",
         ["ConfigSaved"] = "配置已保存",
+        ["ConfigSaveBeforeLaunch"] = "游戏配置尚未保存。请先保存或重置更改，再启动游戏。",
+        ["ConfigSaveBeforeRename"] = "游戏配置尚未保存。请先保存或重置更改，再重命名。",
+        ["ConfigChangedOnDisk"] = "配置或备份已在磁盘上更改，当前编辑已保留。请核对后点击“重置”重新加载。",
         ["ConfigSection"] = "段",
         ["ConfigKey"] = "键",
         ["ConfigValue"] = "值",
@@ -1405,7 +1436,7 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["SpeedrunLiveSplitOpenFailed"] = "游戏已启动，但 LiveSplit 未能打开：{0}",
         ["SpeedrunEnvironmentName"] = "环境名称",
         ["SpeedrunRename"] = "重命名环境",
-        ["SpeedrunRenameHint"] = "修改环境名称时会同时重命名文件夹；游戏版本、运行补丁和存档保持不变。",
+        ["SpeedrunRenameHint"] = "修改环境名称时会同时重命名文件夹；游戏版本、配置和存档保持不变。",
         ["SpeedrunSelectVanillaSource"] = "选择干净的原版源实例",
         ["SpeedrunVerifyAndLaunch"] = "校验并启动",
         ["SpeedrunReinstall"] = "重新安装运行补丁",
@@ -1679,9 +1710,15 @@ public sealed class LocalizationViewModel : ViewModelBase
         ["StatusChecking"] = "正在检查实例...",
         ["StatusReady"] = "就绪",
         ["ErrorDirectoryNotFound"] = "目录不存在",
+        ["ErrorInstanceOwnershipConflict"] = "多个目录使用同一实例标记，无法确认存档归属。相关实例已暂时隐藏，请先备份存档并核对原目录。",
         ["ErrorFileNotFound"] = "文件不存在",
         ["ErrorFileLocked"] = "文件正被其他进程占用",
         ["ErrorAccessDenied"] = "拒绝访问",
+        ["ErrorSaveMappingBlocked"] = "Windows 不信任隔离存档的装入点（{0}，Win32 448），已停止启动。请保留存档，反馈此提示及 Windows 版本。",
+        ["MappingInspect"] = "读取映射",
+        ["MappingCreate"] = "创建映射",
+        ["MappingVerifyNew"] = "验证新映射",
+        ["MappingVerifyExisting"] = "验证已有映射",
         ["ErrorNetworkRequestFailed"] = "网络请求失败",
         ["ErrorNetworkTimeout"] = "网络请求超时",
         ["ErrorDataInvalid"] = "数据无效或格式损坏",
@@ -2230,6 +2267,8 @@ public sealed class LocalizationViewModel : ViewModelBase
     /// </summary>
     public string ErrorMessageFor(Exception exception)
     {
+        if (exception is SaveMappingBlockedException blocked)
+            return string.Format(Culture, values["ErrorSaveMappingBlocked"], values["Mapping" + blocked.Stage]);
         var key = LocalizedErrorKey(exception);
         return key is not null && values.TryGetValue(key, out var localized)
             ? localized
@@ -2238,6 +2277,8 @@ public sealed class LocalizationViewModel : ViewModelBase
 
     private static string? LocalizedErrorKey(Exception exception)
     {
+        if (exception is Crystalfly.Core.Instances.InstanceOwnershipConflictException) return "ErrorInstanceOwnershipConflict";
+        if (exception is GameConfigurationChangedException) return "ConfigChangedOnDisk";
         if (exception is Crystalfly.Core.Saves.SaveChangedException) return "SaveChangedOnDisk";
         if (exception is DirectoryNotFoundException)
         {

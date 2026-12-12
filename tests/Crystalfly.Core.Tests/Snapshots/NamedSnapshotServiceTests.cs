@@ -1,4 +1,5 @@
 using Crystalfly.Core.LocalLow;
+using Crystalfly.Core.Saves;
 using Crystalfly.Core.Runtime;
 using Crystalfly.Core.Serialization;
 using Crystalfly.Core.Snapshots;
@@ -7,6 +8,64 @@ namespace Crystalfly.Core.Tests.Snapshots;
 
 public sealed class NamedSnapshotServiceTests
 {
+    [Fact]
+    public async Task Listing_keeps_readable_snapshots_and_reports_bad_entries_without_modifying_them()
+    {
+        using var test = new TestDirectory();
+        var service = CreateService(test.CreateDirectory("storage"));
+        var instance = test.CreateDirectory("storage", "instances", "practice", "local-low");
+        var live = Path.Combine(instance, "user1.dat");
+        await SaveFileCodec.EncryptAsync(live, """{"geo":10}""");
+        var valid = await service.CreateAsync("practice", "Good");
+        var damaged = await service.CreateAsync("practice", "Invalid hash");
+        var directory = Path.GetDirectoryName(damaged.SnapshotPath)!;
+        var root = Path.GetDirectoryName(directory)!;
+        Directory.CreateDirectory(Path.Combine(root, ".in-progress.staging"));
+        var missing = Directory.CreateDirectory(Path.Combine(root, "missing")).FullName;
+        var truncated = Directory.CreateDirectory(Path.Combine(root, "truncated")).FullName;
+        await test.WriteAsync(truncated, "snapshot.json", "{");
+        var metadata = Path.Combine(directory, "snapshot.json");
+        var incomplete = CrystalflyJson.Serialize(damaged with { Sha256 = null! });
+        await File.WriteAllTextAsync(metadata, incomplete);
+        await SaveFileCodec.EncryptAsync(live, """{"geo":20}""");
+
+        var listing = await service.ListWithIssuesAsync("practice");
+        Assert.Equal(valid, Assert.Single(listing.Snapshots));
+        Assert.Equal(valid, Assert.Single(await service.ListAsync("practice")));
+        Assert.Equal(new[] { missing, truncated, directory }.Order(StringComparer.OrdinalIgnoreCase), listing.UnavailablePaths);
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.RestoreAsync("practice", damaged.Id));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            service.UpdateSaveAsync("practice", damaged.Id, "user1.dat", """{"geo":30}"""));
+        Assert.Equal("""{"geo":20}""", await SaveFileCodec.DecryptAsync(live));
+        Assert.Equal("""{"geo":10}""", await service.DecryptSaveAsync("practice", damaged.Id, "user1.dat"));
+        Assert.Equal(incomplete, await File.ReadAllTextAsync(metadata));
+
+        await service.RestoreAsync("practice", valid.Id);
+        Assert.Equal("""{"geo":10}""", await SaveFileCodec.DecryptAsync(live));
+    }
+
+    [Fact]
+    public async Task Listing_supports_metadata_backup_and_reports_missing_data_without_swallowing_cancellation()
+    {
+        using var test = new TestDirectory();
+        var service = CreateService(test.CreateDirectory("storage"));
+        test.CreateDirectory("storage", "instances", "practice", "local-low");
+        var snapshot = await service.CreateAsync("practice", "Backed up");
+        var directory = Path.GetDirectoryName(snapshot.SnapshotPath)!;
+        var metadata = Path.Combine(directory, "snapshot.json");
+        File.Copy(metadata, metadata + ".bak");
+        await File.WriteAllTextAsync(metadata, "{");
+        var listing = await service.ListWithIssuesAsync("practice");
+        Assert.Equal(snapshot, Assert.Single(listing.Snapshots));
+        Assert.Empty(listing.UnavailablePaths);
+        Directory.Move(snapshot.SnapshotPath, snapshot.SnapshotPath + ".offline");
+        listing = await service.ListWithIssuesAsync("practice");
+        Assert.Empty(listing.Snapshots);
+        Assert.Equal(directory, Assert.Single(listing.UnavailablePaths));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ListWithIssuesAsync("practice", new CancellationToken(canceled: true)));
+    }
+
     [Fact]
     public async Task Create_and_restore_only_save_files_without_changing_other_instance_data()
     {

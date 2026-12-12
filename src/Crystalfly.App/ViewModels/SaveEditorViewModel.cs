@@ -34,6 +34,7 @@ public sealed partial class SaveEntryViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(KindDisplayName))]
     [NotifyPropertyChangedFor(nameof(IsBoolean))]
+    [NotifyPropertyChangedFor(nameof(IsNull))]
     public partial string Kind { get; set; }
 
     partial void OnPathChanged(string value)
@@ -83,6 +84,7 @@ public sealed partial class SaveEntryViewModel : ObservableObject
         _ => "✧"
     };
     public bool IsBoolean => Kind == SaveEntry.KindBoolean;
+    public bool IsNull => Kind == SaveEntry.KindNull;
     public bool BooleanValue
     {
         get => string.Equals(Value, "true", StringComparison.OrdinalIgnoreCase);
@@ -129,7 +131,7 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
     private readonly NamedSnapshotService snapshotService;
     private readonly string instanceId;
     private readonly GameId gameId;
-    private readonly string? targetVersion;
+    private string? targetVersion;
     private readonly string? snapshotId;
     private string originalJson = string.Empty;
     private string originalSha256 = string.Empty;
@@ -193,11 +195,21 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         : ["user1.dat", "user2.dat", "user3.dat", "user4.dat"];
     [ObservableProperty] public partial string ImportSlot { get; set; } = "user1.dat";
     public bool CanImport => IsLoaded && snapshotId is null && !IsDirty;
-    public Task<bool> ImportNeedsWarningAsync(string path) => snapshotService.ImportNeedsVersionWarningAsync(path, targetVersion);
-    public Task ImportFileAsync(string path, string slot) => RunCommandAsync(async () =>
+    internal void UpdateTargetVersion(string? version) => targetVersion = version;
+    public Task<SaveImportPreview> PreviewImportAsync(string path, string slot) =>
+        snapshotService.PreviewImportAsync(instanceId, slot, path, targetVersion);
+    public Task ImportFileAsync(string path, string slot, SaveImportPreview preview) => RunCommandAsync(async () =>
     {
         if (!CanImport) throw new InvalidOperationException(localization["SaveBeforeGameSwitch"]);
-        await snapshotService.ImportSaveAsync(instanceId, slot, path, targetVersion, acceptVersionRisk: true);
+        try
+        {
+            await snapshotService.ImportSaveAsync(instanceId, slot, path, targetVersion,
+                acceptVersionRisk: preview.NeedsVersionWarning, preview: preview);
+        }
+        catch (SaveChangedException changed)
+        {
+            throw new InvalidOperationException(localization["SaveImportChanged"], changed);
+        }
         await InitializeAsync(targetSlot: slot);
     }, default);
     public Task ExportFileAsync(string path) => RunCommandAsync(async () =>

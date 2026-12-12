@@ -54,6 +54,52 @@ public sealed class GameDisplaySettingsTests
         Assert.Throws<InvalidDataException>(() => (settings with { Width = 0 }).Validate(GameId.HollowKnight));
     }
 
+    [Theory]
+    [InlineData(GameId.HollowKnight, 144)]
+    [InlineData(GameId.Silksong, 120)]
+    public async Task Choose_the_first_profile_valid_for_the_selected_game_without_rewriting_it(GameId game, int expectedRate)
+    {
+        var root = Directory.CreateTempSubdirectory("Crystalfly-display-").FullName;
+        try
+        {
+            var path = GameDisplaySettingsStore.GetPath(root);
+            var primary = new GameDisplaySettings { Enabled = true, FrameRateMode = GameFrameRateMode.Limited, FrameRateLimit = 144 };
+            await GameDisplaySettingsStore.SaveAsync(path, primary with { FrameRateLimit = 120 }, game);
+            await GameDisplaySettingsStore.SaveAsync(path, primary, GameId.HollowKnight);
+            var before = await File.ReadAllBytesAsync(path);
+            var backup = await File.ReadAllBytesAsync(path + ".bak");
+            var launch = await GameDisplaySettingsStore.LoadAsync(path, game);
+            var editor = await GameConfigurationEdit.LoadAsync(Path.Combine(root, "local-low", AppConfigService.FileName), path, game);
+            Assert.Equal(expectedRate, launch.FrameRateLimit);
+            Assert.Equal(launch, editor.Display);
+            Assert.Equal(before, await File.ReadAllBytesAsync(path));
+            Assert.Equal(backup, await File.ReadAllBytesAsync(path + ".bak"));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Invalid_display_without_a_usable_backup_still_fails_in_both_paths(bool hasInvalidBackup)
+    {
+        var root = Directory.CreateTempSubdirectory("Crystalfly-display-").FullName;
+        try
+        {
+            var path = GameDisplaySettingsStore.GetPath(root);
+            const string invalid = "{\"enabled\":true,\"width\":0}";
+            await File.WriteAllTextAsync(path, invalid);
+            if (hasInvalidBackup) await File.WriteAllTextAsync(path + ".bak", invalid);
+            await File.WriteAllTextAsync(path + ".bak.bak", "{}");
+            await Assert.ThrowsAsync<InvalidDataException>(() => GameDisplaySettingsStore.LoadAsync(path, GameId.HollowKnight));
+            await Assert.ThrowsAsync<InvalidDataException>(() => GameConfigurationEdit.LoadAsync(
+                Path.Combine(root, "local-low", AppConfigService.FileName), path, GameId.HollowKnight));
+            Assert.Equal(invalid, await File.ReadAllTextAsync(path));
+            Assert.Equal(hasInvalidBackup, File.Exists(path + ".bak"));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Fact]
     public void Disabled_settings_preserve_existing_launch_arguments()
     {

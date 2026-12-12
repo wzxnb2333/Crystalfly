@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -41,6 +42,7 @@ public sealed partial class DocumentationScreenshotTests
     [InlineData(UiLanguage.SimplifiedChinese, false, "other", "close")]
     [InlineData(UiLanguage.SimplifiedChinese, true, "other", "close")]
     [InlineData(UiLanguage.SimplifiedChinese, true, "same", "pending-close")]
+    [InlineData(UiLanguage.SimplifiedChinese, true, "other", "interrupted")]
     public async Task Preset_input_dialog_keeps_opening_instance_and_later_edits(
         UiLanguage language, bool shared, string selection, string action)
     {
@@ -68,7 +70,7 @@ public sealed partial class DocumentationScreenshotTests
         var currentFile = PresetPath(currentPresetsRoot, currentPreset.Id);
         var currentDocument = CrystalflyJson.Serialize(currentPreset);
         await File.WriteAllTextAsync(currentFile, currentDocument);
-        using var handler = new InputDialogShareHandler(source, action == "pending-close");
+        using var handler = new InputDialogShareHandler(source, action);
         using var client = new HttpClient(handler);
         using var policy = new NetworkPolicy();
         SetPrivateField(viewModel, "presetShareClient", new PresetShareClient(
@@ -121,12 +123,26 @@ public sealed partial class DocumentationScreenshotTests
         viewModel.PresetName = "Later edit";
         viewModel.SelectedPresetModeOption = viewModel.PresetModeOptions.Single(option => option.Value == ModPresetApplyMode.Append);
         viewModel.PresetShareCode = "Z9Y8X7W6V5U4";
+        Assert.False(viewModel.IsBusy);
+        // The overlay closes before the mutation acquires the instance gate and writes the file.
+        // Observe completion before clicking so even a synchronous response cannot be missed.
+        var submissionFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void ObserveSubmission(object? sender, PropertyChangedEventArgs args)
+        {
+            if ((args.PropertyName == nameof(MainViewModel.IsBusy) && !viewModel.IsBusy)
+                || (args.PropertyName == nameof(MainViewModel.ErrorMessage) && viewModel.ErrorMessage is not null))
+            {
+                submissionFinished.TrySetResult();
+            }
+        }
         Exception? callbackException = null;
         void CaptureException(object? sender, DispatcherUnhandledExceptionEventArgs args)
         {
             callbackException = args.Exception;
             args.Handled = true;
+            submissionFinished.TrySetResult();
         }
+        viewModel.PropertyChanged += ObserveSubmission;
         Dispatcher.UIThread.UnhandledException += CaptureException;
         try
         {
@@ -145,26 +161,23 @@ public sealed partial class DocumentationScreenshotTests
                     fixture.Window.Close();
                 }
             }
-            for (var attempt = 0; attempt < 200; attempt++)
+            if (action is "confirm" or "interrupted")
             {
-                await Task.Delay(10);
-                Dispatcher.UIThread.RunJobs();
-                if (action is "close" or "pending-close" ? !fixture.Window.IsVisible
-                    : !fixture.Window.GetVisualDescendants().Contains(dialog) && !viewModel.IsBusy
-                        && (action == "cancel" || callbackException is not null || viewModel.ErrorMessage is not null
-                            || Directory.GetFiles(presetsRoot, "*.json").Length == originals.Count + 1))
-                {
-                    break;
-                }
+                await submissionFinished.Task.WaitAsync(TimeSpan.FromSeconds(10));
             }
+            await UiInteraction.UntilAsync(() => callbackException is not null
+                || (action is "close" or "pending-close" ? !fixture.Window.IsVisible
+                    : !fixture.Window.GetVisualDescendants().Contains(dialog) && !viewModel.IsBusy));
         }
         finally
         {
+            viewModel.PropertyChanged -= ObserveSubmission;
             Dispatcher.UIThread.UnhandledException -= CaptureException;
         }
         Assert.Null(callbackException);
         Assert.False(viewModel.IsBusy);
-        Assert.Null(viewModel.ErrorMessage);
+        Assert.Equal(action == "interrupted" ? viewModel.Loc["ErrorNetworkRequestFailed"] : null,
+            viewModel.ErrorMessage);
         if (action is "close" or "pending-close")
         {
             Assert.False(fixture.Window.IsVisible);
@@ -198,7 +211,7 @@ public sealed partial class DocumentationScreenshotTests
         else
         {
             Assert.Empty(added);
-            if (action == "pending-close")
+            if (action is "pending-close" or "interrupted")
             {
                 Assert.EndsWith("/A1B2C3D4E5F6", Assert.Single(handler.Requests));
             }
@@ -249,7 +262,13 @@ public sealed partial class DocumentationScreenshotTests
         }
     }
 
-    private sealed class InputDialogShareHandler(ModPreset preset, bool waitForClose) : HttpMessageHandler
+    private sealed class InterruptedPresetStream : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new HttpIOException(HttpRequestError.ResponseEnded));
+    }
+
+    private sealed class InputDialogShareHandler(ModPreset preset, string action) : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -259,14 +278,16 @@ public sealed partial class DocumentationScreenshotTests
             cancellationToken.ThrowIfCancellationRequested();
             Requests.Add(request.RequestUri!.AbsolutePath);
             Started.TrySetResult();
-            if (waitForClose)
+            if (action == "pending-close")
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             }
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(CrystalflyJson.Serialize(new { Code = "A1B2C3D4E5F6", Preset = preset }),
-                    Encoding.UTF8, "application/json")
+                Content = action == "interrupted"
+                    ? new StreamContent(new InterruptedPresetStream())
+                    : new StringContent(CrystalflyJson.Serialize(new { Code = "A1B2C3D4E5F6", Preset = preset }),
+                        Encoding.UTF8, "application/json")
             };
         }
     }

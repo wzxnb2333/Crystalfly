@@ -161,6 +161,7 @@ public static class InstanceDirectory
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name, paramName);
         if (name is "." or ".." ||
+            name.Contains('\\') || name.Contains('/') ||
             Path.IsPathFullyQualified(name) ||
             !string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal) ||
             name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||

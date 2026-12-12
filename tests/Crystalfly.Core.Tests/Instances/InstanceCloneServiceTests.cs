@@ -1,5 +1,6 @@
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Serialization;
 
 namespace Crystalfly.Core.Tests.Instances;
 
@@ -41,6 +42,71 @@ public sealed class InstanceCloneServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Clone_does_not_read_the_source_backup_and_recovers_its_own_identity()
+    {
+        var source = Directory.CreateDirectory(Path.Combine(root, "source")).FullName;
+        var record = new InstanceRecord
+        {
+            Id = "source", Name = "Source", RootPath = source, BuildId = "test",
+            SpeedrunLiveSplitPath = Path.Combine(source, "splits", "run.lss")
+        };
+        await InstanceSidecar.SaveAsync(record);
+        using var locked = new FileStream(InstanceSidecar.GetMarkerPath(source) + ".bak", FileMode.Open, FileAccess.Read, FileShare.None);
+        var clone = await InstanceCloneService.CloneAsync(source, "copy", "clone", shareContent: false);
+        Assert.Equal(Path.Combine(clone.RootPath, "splits", "run.lss"), clone.SpeedrunLiveSplitPath);
+        File.Delete(InstanceSidecar.GetMarkerPath(clone.RootPath));
+        Assert.Equal(clone, await InstanceSidecar.LoadStoredAsync(clone.RootPath));
+        Assert.Equal(record, await InstanceSidecar.LoadStoredAsync(source));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Clone_never_claims_existing_metadata_or_orphan_saves(bool metadata)
+    {
+        var source = Directory.CreateDirectory(Path.Combine(root, "source")).FullName;
+        var record = new InstanceRecord
+        {
+            Id = "source", Name = "Source", RootPath = source, BuildId = "test", GameId = GameId.Silksong
+        };
+        await InstanceSidecar.SaveAsync(record);
+        var existing = metadata ? Path.GetDirectoryName(InstanceSidecar.GetMetadataPath(source, "clone"))!
+            : Path.Combine(root, ".crystalfly", "games", "silksong", "instances", "clone", "local-low");
+        Directory.CreateDirectory(existing);
+        var file = Path.Combine(existing, metadata ? "instance.json" : "user1.dat");
+        await File.WriteAllTextAsync(file, "keep");
+        await Assert.ThrowsAsync<IOException>(() => InstanceCloneService.CloneAsync(source, "copy", "clone", shareContent: false));
+        Assert.Equal("keep", await File.ReadAllTextAsync(file));
+        Assert.False(Directory.Exists(Path.Combine(root, "copy")));
+        Assert.Equal(record, await InstanceSidecar.LoadStoredAsync(source));
+    }
+
+    [Fact]
+    public async Task Silksong_clone_rejects_a_copied_marker_or_an_unfinished_save_takeover()
+    {
+        var source = Directory.CreateDirectory(Path.Combine(root, "source")).FullName;
+        var duplicate = Directory.CreateDirectory(Path.Combine(root, "duplicate")).FullName;
+        var record = new InstanceRecord
+        {
+            Id = "source", Name = "Source", RootPath = source, BuildId = "test", GameId = GameId.Silksong
+        };
+        await InstanceSidecar.SaveAsync(record);
+        File.Copy(InstanceSidecar.GetMarkerPath(source), InstanceSidecar.GetMarkerPath(duplicate));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            InstanceCloneService.CloneAsync(duplicate, "copy", "clone", shareContent: false));
+        var storage = Path.Combine(root, ".crystalfly", "games", "silksong");
+        await AtomicJsonStore.WriteAsync(Path.Combine(storage, "local-low", "takeover.json"), new LocalLowTakeoverRecord
+        {
+            State = TransactionState.Applying, SharedPath = Path.Combine(root, "shared"), BackupPath = Path.Combine(root, "backup"),
+            StagingPath = Path.Combine(root, "staging"), SharedSha256 = new string('0', 64)
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            InstanceCloneService.CloneAsync(source, "copy", "clone", shareContent: false));
+        Assert.False(Directory.Exists(Path.Combine(root, "copy")));
+        Assert.Equal(record, await InstanceSidecar.LoadStoredAsync(source));
+    }
+
+    [Fact]
     public async Task Concurrent_clones_to_the_same_name_keep_the_winning_destination()
     {
         var source = Directory.CreateDirectory(Path.Combine(root, "source")).FullName;
@@ -75,7 +141,10 @@ public sealed class InstanceCloneServiceTests : IDisposable
         Assert.IsType<IOException>(clones.Single(task => task.IsFaulted).Exception!.GetBaseException());
         Assert.True(Directory.Exists(destination));
         Assert.True(File.Exists(Path.Combine(destination, "hollow_knight.exe")));
-        Assert.Contains((await InstanceSidecar.LoadAsync(destination))!.Id, new[] { "first", "second" });
+        var winner = (await InstanceSidecar.LoadAsync(destination))!.Id;
+        Assert.Contains(winner, new[] { "first", "second" });
+        var loser = winner == "first" ? "second" : "first";
+        Assert.False(Directory.Exists(Path.GetDirectoryName(InstanceSidecar.GetMetadataPath(destination, loser))!));
     }
 
     [Theory]

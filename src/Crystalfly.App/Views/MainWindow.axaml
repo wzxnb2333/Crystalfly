@@ -1878,10 +1878,13 @@
                                         <TextBlock Classes="cfp-status cfp-state-motion"
                                                    Text="{Binding SelectedSpeedrunTechnicalStatus}" TextWrapping="Wrap" />
                                     </StackPanel>
-                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
-                                        <Button Classes="cfp-primary" HorizontalAlignment="Stretch" Command="{Binding LaunchGameCommand}" Content="{Binding SpeedrunLaunchLabel}" />
-                                        <Button Grid.Column="1" Classes="cfp-icon"
-                                                Click="RenameSelectedSpeedrunEnvironment"
+                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6" IsEnabled="{Binding CanNavigate}">
+                                        <Button x:Name="SpeedrunLaunchButton" Classes="cfp-primary" HorizontalAlignment="Stretch"
+                                                Command="{Binding LaunchSpeedrunGameCommand}" CommandParameter="{Binding SelectedSpeedrunInstance}"
+                                                IsEnabled="{Binding IsSelectedSpeedrunInstanceRunning, Converter={x:Static converters:BoolConverters.Not}}"
+                                                Content="{Binding SpeedrunLaunchLabel}" />
+                                        <Button x:Name="SpeedrunRenameButton" Grid.Column="1" Classes="cfp-icon"
+                                                Click="RenameSelectedSpeedrunEnvironment" CommandParameter="{Binding SelectedSpeedrunInstance}"
                                                 ToolTip.Tip="{Binding Loc[SpeedrunRename]}"
                                                 AutomationProperties.Name="{Binding Loc[SpeedrunRename]}"
                                                 Content="{LucideIconContent Pencil, 16}">
@@ -1895,12 +1898,17 @@
                                         <Button Grid.Column="2" Classes="cfp-icon"
                                                 IsVisible="{Binding IsHollowKnight}"
                                                 Command="{Binding ReinstallSpeedrunEnvironmentCommand}"
-                                                IsEnabled="{Binding IsSelectedSpeedrunCurrent}"
+                                                IsEnabled="{Binding IsRuntimePatchesConfigurationEditable}"
                                                 ToolTip.Tip="{Binding Loc[SpeedrunReinstall]}"
                                                 AutomationProperties.Name="{Binding Loc[SpeedrunReinstall]}"
                                                 Content="{LucideIconContent RefreshCw, 16}" />
-                                        <Button Grid.Column="3" Classes="cfp-icon" Click="OpenSelectedInstanceFolder" ToolTip.Tip="{Binding Loc[OpenFolder]}" AutomationProperties.Name="{Binding Loc[OpenFolder]}" Content="{LucideIconContent FolderOpen, 16}" />
-                                        <Button Grid.Column="4" Classes="cfp-icon danger" Click="ConfirmDeleteSelectedInstance" ToolTip.Tip="{Binding Loc[DeleteInstance]}" AutomationProperties.Name="{Binding Loc[DeleteInstance]}" Content="{LucideIconContent Trash2, 16}" />
+                                        <Button x:Name="SpeedrunOpenFolderButton" Grid.Column="3" Classes="cfp-icon"
+                                                Click="OpenSpeedrunInstanceFolder" CommandParameter="{Binding SelectedSpeedrunInstance}"
+                                                ToolTip.Tip="{Binding Loc[OpenFolder]}" AutomationProperties.Name="{Binding Loc[OpenFolder]}" Content="{LucideIconContent FolderOpen, 16}" />
+                                        <Button x:Name="SpeedrunDeleteButton" Grid.Column="4" Classes="cfp-icon danger"
+                                                Click="ConfirmDeleteSpeedrunInstance" CommandParameter="{Binding SelectedSpeedrunInstance}"
+                                                IsEnabled="{Binding IsGameRunning, Converter={x:Static converters:BoolConverters.Not}}"
+                                                ToolTip.Tip="{Binding Loc[DeleteInstance]}" AutomationProperties.Name="{Binding Loc[DeleteInstance]}" Content="{LucideIconContent Trash2, 16}" />
                                     </Grid>
                                     <Grid x:Name="SpeedrunLiveSplitBinding" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" IsEnabled="{Binding CanNavigate}">
                                         <TextBlock Text="LiveSplit" Classes="cfp-meta" VerticalAlignment="Center" />

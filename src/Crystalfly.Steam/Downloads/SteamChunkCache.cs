@@ -108,6 +108,44 @@ public sealed class SteamChunkCache
         }, cancellationToken);
     }
 
+    // Unlike a successful transfer, a canceled queue entry may have been restored
+    // from disk without opening its cache. Never recursively delete that directory.
+    public Task DiscardVerifiedChunksAsync() => Task.Run(() =>
+    {
+        EnsureRootIsSafe();
+        if (!Directory.Exists(root))
+            return;
+
+        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (string bucket in Directory.EnumerateDirectories(root, "*", options))
+        {
+            string prefix = Path.GetFileName(bucket);
+            if (prefix.Length != 2 || !prefix.All(char.IsAsciiHexDigitUpper))
+                continue;
+
+            foreach (string path in Directory.EnumerateFiles(bucket, "*.chunk", options))
+            {
+                string id = Path.GetFileNameWithoutExtension(path);
+                if (id.Length != 40 || !id.StartsWith(prefix, StringComparison.Ordinal)
+                    || !id.All(char.IsAsciiHexDigitUpper) || Path.GetFileName(path) != $"{id}.chunk")
+                    continue;
+                try
+                {
+                    using (var stream = File.OpenRead(path))
+                    {
+                        if (Convert.ToHexString(SHA1.HashData(stream)) != id)
+                            continue;
+                    }
+                    File.Delete(path);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // Busy, unreadable or unverified entries belong to no proven cleanup set.
+                }
+            }
+        }
+    });
+
     internal Task<SteamChunkCacheResult> GetOrDownloadAsync(
         SteamDepotChunk chunk,
         Func<CancellationToken, Task<ReadOnlyMemory<byte>>> download,

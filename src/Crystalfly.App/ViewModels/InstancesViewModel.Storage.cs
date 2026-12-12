@@ -33,9 +33,7 @@ public sealed partial class InstancesViewModel
             var usage = await Task.Run(() => InstanceStorageUsage.Measure(records.Select(record => record.RootPath), auxiliary,
                 cancellation.Token), cancellation.Token);
             if (cancellation.IsCancellationRequested) return;
-            StorageUsageText = string.Format(dependencies.Loc()[usage.UnreadableEntries > 0 ? "StoragePartial" : "StorageActual"], FormatBytes(usage.AllocatedBytes));
-            StorageSavingsText = usage.UnreadableEntries > 0 ? dependencies.Loc()["StoragePartialHint"]
-                : string.Format(dependencies.Loc()["StorageSavings"], FormatBytes(usage.SharedSavingsBytes));
+            (StorageUsageText, StorageSavingsText) = FormatStorageUsage(usage, dependencies.Loc());
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -48,8 +46,32 @@ public sealed partial class InstancesViewModel
         }
     }
 
-    private static string FormatBytes(long bytes) => bytes >= 1024L * 1024 * 1024
-        ? $"{bytes / (1024d * 1024 * 1024):0.00} GiB" : $"{bytes / (1024d * 1024):0.00} MiB";
+    internal static (string Usage, string Savings) FormatStorageUsage(InstanceStorageUsage usage, LocalizationViewModel loc)
+    {
+        string FormatBytes(long bytes)
+        {
+            const long mib = 1024 * 1024, gib = 1024 * mib;
+            var (unit, suffix) = bytes switch
+            {
+                >= gib => (gib, " GiB"),
+                > 0 and < mib => (1024L, " KiB"),
+                _ => (mib, " MiB")
+            };
+            var amount = (decimal)bytes / unit;
+            // Rounding a lower bound up would claim more space than we measured.
+            if (usage.IsPartial) amount = decimal.Floor(amount * 100) / 100;
+            return amount.ToString("0.00", loc.Culture) + suffix;
+        }
+
+        var disk = string.Format(loc[usage.IsPartial ? "StoragePartial" : "StorageActual"], FormatBytes(usage.AllocatedBytes));
+        if (!usage.IsPartial) return (disk, string.Format(loc["StorageSavings"], FormatBytes(usage.SharedSavingsBytes)));
+
+        var reason = usage.UnreadableEntries == 0 ? "StorageLinksSkipped"
+            : usage.SkippedReparsePoints == 0 ? "StoragePartialHint" : "StorageMixedSkipped";
+        var savings = usage.SharedSavingsBytes == 0 ? loc["StorageSavingsUnknown"]
+            : string.Format(loc["StoragePartialSavings"], FormatBytes(usage.SharedSavingsBytes));
+        return (disk, $"{savings} · {loc[reason]}");
+    }
 
     internal static IReadOnlyList<InstanceItemViewModel> BuildHierarchy(
         IEnumerable<InstanceItemViewModel> instances, string search, LocalizationViewModel loc)

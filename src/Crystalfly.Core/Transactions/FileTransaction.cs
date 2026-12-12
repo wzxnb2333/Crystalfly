@@ -30,11 +30,20 @@ public static class FileTransaction
     internal static Task<TransactionJournal> ApplySaveEditAsync(
         string stagingRoot, string targetRoot, string journalRoot, string slot, string expectedSha256, CancellationToken token) =>
         ReplaceDirectoryCoreAsync(stagingRoot, targetRoot, journalRoot, "edit-save", [],
-            new KeyValuePair<string, string>(NormalizeRelativePath(slot), expectedSha256), token);
+            new ExpectedSave(NormalizeRelativePath(slot), expectedSha256), token);
+
+    internal static Task<TransactionJournal> ApplySaveImportAsync(
+        string stagingRoot, string targetRoot, string journalRoot, string slot,
+        string? originalSha256, string importedSha256, CancellationToken token) =>
+        ReplaceDirectoryCoreAsync(stagingRoot, targetRoot, journalRoot, "import-save", [],
+            new ExpectedSave(NormalizeRelativePath(slot), originalSha256, importedSha256), token);
+
+    // A null original hash on a checked import means the slot must still be empty.
+    private sealed record ExpectedSave(string Slot, string? OriginalSha256, string? ImportedSha256 = null);
 
     private static async Task<TransactionJournal> ReplaceDirectoryCoreAsync(
         string stagingRoot, string targetRoot, string journalRoot, string operation, IEnumerable<string> removeRelativePaths,
-        KeyValuePair<string, string>? expectedOriginal, CancellationToken cancellationToken)
+        ExpectedSave? expectedSave, CancellationToken cancellationToken)
     {
         var staging = ExistingDirectory(stagingRoot, nameof(stagingRoot));
         var target = Path.GetFullPath(targetRoot);
@@ -56,8 +65,10 @@ public static class FileTransaction
             .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var stagedPaths = files.Select(file => file.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (expectedOriginal is { } expected && !stagedPaths.Contains(expected.Key))
+        if (expectedSave is not null && !stagedPaths.Contains(expectedSave.Slot))
             throw new InvalidDataException("The expected save slot is missing from staging.");
+        if (expectedSave is not null && Directory.Exists(ResolveUnderRoot(target, expectedSave.Slot)))
+            throw new SaveChangedException();
         var removals = removeRelativePaths
             .Select(NormalizeRelativePath)
             .Where(path => !stagedPaths.Contains(path))
@@ -115,9 +126,8 @@ public static class FileTransaction
             foreach (var file in files)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var expectedHash = expectedOriginal is { } original && StringComparer.OrdinalIgnoreCase.Equals(original.Key, file.RelativePath)
-                    ? original.Value : null;
-                journal = await ApplyFileAsync(file, target, journal, journalPath, expectedHash, cancellationToken);
+                var expected = StringComparer.OrdinalIgnoreCase.Equals(expectedSave?.Slot, file.RelativePath) ? expectedSave : null;
+                journal = await ApplyFileAsync(file, target, journal, journalPath, expected, cancellationToken);
             }
 
             journal = journal with { State = TransactionState.Committed };
@@ -220,11 +230,16 @@ public static class FileTransaction
         string targetRoot,
         TransactionJournal journal,
         string journalPath,
-        string? expectedHash,
+        ExpectedSave? expectedSave,
         CancellationToken cancellationToken)
     {
         var targetPath = ResolveUnderRoot(targetRoot, file.RelativePath);
         var appliedHash = await HashFileAsync(file.SourcePath, cancellationToken);
+        if (expectedSave?.ImportedSha256 is { } imported && !StringComparer.OrdinalIgnoreCase.Equals(appliedHash, imported))
+            throw new InvalidDataException("The staged save differs from the verified import.");
+        var expectedHash = expectedSave?.OriginalSha256;
+        if (expectedSave is { OriginalSha256: null } && File.Exists(targetPath))
+            throw new SaveChangedException();
         var createdPaths = journal.CreatedPaths.ToList();
         var createdDirectories = journal.CreatedDirectories.ToList();
         var backupPaths = new Dictionary<string, string>(journal.BackupPaths, StringComparer.OrdinalIgnoreCase);
@@ -239,7 +254,7 @@ public static class FileTransaction
 
         string? backupRelativePath = null;
         string? originalHash = null;
-        if (expectedHash is not null || File.Exists(targetPath))
+        if (expectedHash is not null || (expectedSave is null && File.Exists(targetPath)))
         {
             originalHash = expectedHash ?? await HashFileAsync(targetPath, cancellationToken);
             backupRelativePath = NormalizeRelativePath(Path.Combine("backup", file.RelativePath));
@@ -289,6 +304,12 @@ public static class FileTransaction
             var displacedHash = Convert.ToHexString(await SHA256.HashDataAsync(original, cancellationToken));
             if (!StringComparer.OrdinalIgnoreCase.Equals(displacedHash, expectedHash))
                 throw new SaveChangedException();
+            try { File.Move(file.SourcePath, targetPath, overwrite: false); }
+            catch (IOException) when (File.Exists(targetPath)) { throw new SaveChangedException(); }
+        }
+        else if (expectedSave is not null)
+        {
+            // A newly synced slot must not be removed to make room for the import.
             try { File.Move(file.SourcePath, targetPath, overwrite: false); }
             catch (IOException) when (File.Exists(targetPath)) { throw new SaveChangedException(); }
         }

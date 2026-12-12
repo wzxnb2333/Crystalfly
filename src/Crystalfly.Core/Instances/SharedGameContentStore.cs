@@ -81,19 +81,32 @@ public sealed class SharedGameContentStore
         instance = await ReadRegisteredInstanceAsync(instance, token);
         try
         {
-            foreach (var path in EnumerateSafeFiles(instance.RootPath))
+            // Eligibility and ACLs describe new shares, not ownership. A mod can rename a
+            // shared resource or move it anywhere inside this instance, even between games.
+            var links = ManagedLinks(instance.RootPath, token).ToArray();
+            if (links.Length != 0 && !instance.UsesSharedContent)
+            {
+                // Recover an old false-negative sidecar before a potentially partial detach.
+                instance = instance with { UsesSharedContent = true };
+                await InstanceSidecar.SaveAsync(instance, token);
+            }
+            foreach (var (path, identity) in links)
             {
                 token.ThrowIfCancellationRequested();
-                if (!IsShareable(Path.GetRelativePath(instance.RootPath, path), instance.GameId) || !HasWriteProtection(path)) continue;
                 var temporary = TemporaryPath();
                 try
                 {
-                    await CopyVerifiedAsync(path, temporary, token);
+                    await CopyVerifiedAsync(path, temporary, identity, token);
                     InstanceDirectory.RejectReparseAncestors(path);
+                    if (Identity(path) != identity) throw new IOException("The shared resource changed during detachment.");
+                    token.ThrowIfCancellationRequested();
                     File.Move(temporary, path, overwrite: true);
                 }
                 finally { File.Delete(temporary); }
             }
+            if (HasManagedLinks(instance.RootPath, token))
+                throw new IOException("The instance still contains shared resources. Retry detachment.");
+            token.ThrowIfCancellationRequested();
             instance = instance with { UsesSharedContent = false };
             await InstanceSidecar.SaveAsync(instance, token);
         }
@@ -101,13 +114,61 @@ public sealed class SharedGameContentStore
         return instance;
     }
 
-    internal static bool TryCloneFile(string source, string destination, string relativePath, GameId game)
+    internal bool HasManagedLinks(string instanceRoot, CancellationToken token) =>
+        OperatingSystem.IsWindows() && ManagedLinks(instanceRoot, token).Any();
+
+    [SupportedOSPlatform("windows")]
+    private IEnumerable<(string Path, (uint Volume, ulong File) Identity)> ManagedLinks(string instanceRoot, CancellationToken token)
+    {
+        var pool = ReadPoolIdentities(token);
+        if (pool.Count == 0) yield break;
+        foreach (var path in EnumerateSafeFiles(instanceRoot))
+        {
+            token.ThrowIfCancellationRequested();
+            var identity = Identity(path);
+            if (pool.Contains(identity)) yield return (path, identity);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal HashSet<(uint Volume, ulong File)> ReadPoolIdentities(CancellationToken token, GameId? game = null)
+    {
+        var identities = new HashSet<(uint Volume, ulong File)>();
+        foreach (var path in EnumeratePoolFiles(game, token)) identities.Add(Identity(path));
+        return identities;
+    }
+
+    internal IEnumerable<string> EnumeratePoolFiles(GameId? game, CancellationToken token)
+    {
+        foreach (var definition in GameDefinition.All)
+        {
+            token.ThrowIfCancellationRequested();
+            if (game.HasValue && game != definition.Id) continue;
+            var directory = Path.Combine(root, definition.Id.ToString());
+            InstanceDirectory.RejectReparseAncestors(directory);
+            // Directory.Exists also returns false for access errors. Only absence is safe to ignore.
+            try { _ = File.GetAttributes(directory); }
+            catch (Exception error) when (error is DirectoryNotFoundException or FileNotFoundException) { continue; }
+            foreach (var path in Directory.EnumerateFiles(directory))
+            {
+                token.ThrowIfCancellationRequested();
+                var name = Path.GetFileNameWithoutExtension(path);
+                if (name.Length != 64 || !name.All(Uri.IsHexDigit)
+                    || !Path.GetExtension(path).Equals(".bin", StringComparison.OrdinalIgnoreCase)) continue;
+                InstanceDirectory.RejectReparseAncestors(path);
+                yield return path;
+            }
+        }
+    }
+
+    internal static bool TryCloneFile(string source, string destination, string relativePath, GameId game,
+        IReadOnlySet<(uint Volume, ulong File)> pool)
     {
         if (!OperatingSystem.IsWindows() || !IsShareable(relativePath, game)) return false;
         InstanceDirectory.RejectReparseAncestors(source);
         InstanceDirectory.RejectReparseAncestors(destination);
         using var held = File.OpenHandle(source, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (!IsProtectedLink(source)) return false;
+        if (!pool.Contains(Identity(held)) || !IsProtectedLink(source)) return false;
         CreateLink(destination, source);
         return true;
     }
@@ -203,10 +264,13 @@ public sealed class SharedGameContentStore
         finally { File.Delete(link); File.Delete(temporary); }
     }
 
-    private static async Task CopyVerifiedAsync(string source, string destination, CancellationToken token)
+    [SupportedOSPlatform("windows")]
+    private static async Task CopyVerifiedAsync(string source, string destination, (uint Volume, ulong File) identity,
+        CancellationToken token)
     {
         InstanceDirectory.RejectReparseAncestors(source);
         await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, true);
+        if (Identity(input.SafeFileHandle) != identity) throw new IOException("The shared resource changed before detachment.");
         await using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024, true))
         {
             await input.CopyToAsync(output, token);
@@ -223,10 +287,8 @@ public sealed class SharedGameContentStore
     private void CollectUnusedCore()
     {
         if (!OperatingSystem.IsWindows()) return;
-        foreach (var path in EnumerateSafeFiles(root).Where(path => Path.GetExtension(path) == ".bin"))
+        foreach (var path in EnumeratePoolFiles(null, CancellationToken.None))
         {
-            var name = Path.GetFileNameWithoutExtension(path);
-            if (name.Length != 64 || !name.All(Uri.IsHexDigit)) continue;
             try { if (LinkCount(path) == 1) File.Delete(path); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
@@ -276,7 +338,9 @@ public sealed class SharedGameContentStore
     [SupportedOSPlatform("windows")]
     internal static (uint Volume, ulong File) Identity(string path)
     {
-        using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        // Metadata only: unrelated private files may be locked for data access.
+        using var file = CreateFileW(path, 0, 7, 0, 3, 0x00200000, 0); // OPEN_REPARSE_POINT
+        if (file.IsInvalid) throw new IOException("Cannot inspect shared content.", new Win32Exception());
         return Identity(file);
     }
 
@@ -284,6 +348,8 @@ public sealed class SharedGameContentStore
     private static (uint Volume, ulong File) Identity(SafeFileHandle file)
     {
         if (!GetFileInformationByHandle(file, out var info)) throw new IOException("Cannot inspect shared content.", new Win32Exception());
+        if ((info.FileAttributes & (uint)FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Cannot inspect shared content through a reparse point.");
         return (info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow);
     }
 

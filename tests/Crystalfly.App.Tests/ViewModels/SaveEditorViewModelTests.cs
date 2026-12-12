@@ -12,6 +12,38 @@ public sealed class SaveEditorViewModelTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "Crystalfly.SaveEditor.Tests", Guid.NewGuid().ToString("N"));
 
+    [Fact]
+    public async Task Null_field_text_cannot_be_reported_as_saved_or_exported()
+    {
+        var live = Directory.CreateDirectory(Path.Combine(root, "instances", "instance", "local-low")).FullName;
+        var file = Path.Combine(live, "user1.dat");
+        const string original = """{"playerData":{"area":null,"label":""}}""";
+        await SaveFileCodec.EncryptAsync(file, original);
+        var service = new NamedSnapshotService(root, $"Crystalfly.NullEntry.{Guid.NewGuid():N}", new IdleProcessProbe());
+        var editor = new SaveEditorViewModel(service, "instance", null, "Practice");
+        Exception? failure = null;
+        editor.OperationErrorChanged += error => failure = error;
+        await editor.InitializeAsync();
+        var unset = Assert.Single(editor.Entries, entry => entry.IsNull);
+        unset.Value = "Dirtmouth";
+        await editor.SaveCommand.ExecuteAsync(null);
+        Assert.IsType<FormatException>(failure);
+        Assert.True(editor.IsDirty);
+        Assert.Equal(original, await SaveFileCodec.DecryptAsync(file));
+        var draft = Path.Combine(root, "draft.dat");
+        await editor.ExportFileAsync(draft);
+        Assert.IsType<FormatException>(failure);
+        Assert.False(File.Exists(draft));
+        Assert.True(editor.IsDirty);
+
+        unset.Value = "";
+        editor.Entries.Single(entry => entry.Kind == SaveEntry.KindString).Value = "Dirtmouth";
+        await editor.SaveCommand.ExecuteAsync(null);
+        Assert.Null(failure);
+        Assert.False(editor.IsDirty);
+        Assert.Equal("""{"playerData":{"area":null,"label":"Dirtmouth"}}""", await SaveFileCodec.DecryptAsync(file));
+    }
+
     [Theory]
     [InlineData("modData.health")]
     [InlineData("playerData.gotCharm_41")]
@@ -145,7 +177,8 @@ public sealed class SaveEditorViewModelTests : IDisposable
         Assert.DoesNotContain("user1.dat", editor.ImportSlots);
         var source = Path.Combine(root, "input.dat");
         await SaveFileCodec.EncryptAsync(source, json.Replace("50", "70", StringComparison.Ordinal));
-        await editor.ImportFileAsync(source, "default/user1.dat");
+        var preview = await editor.PreviewImportAsync(source, "default/user1.dat");
+        await editor.ImportFileAsync(source, "default/user1.dat", preview);
         Assert.Equal("default/user1.dat", editor.SelectedSlot);
         Assert.Equal("70", editor.Entries.Single(item => item.Path == "playerData.geo").Value);
         Assert.Equal(json, await service.DecryptSaveAsync("instance", null, "123456789/user2.dat"));

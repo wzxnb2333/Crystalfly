@@ -475,6 +475,12 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanResumeAll));
         OnPropertyChanged(nameof(CanCancelAll));
         OnPropertyChanged(nameof(CanClearCompleted));
+        // Avalonia also caches ICommand.CanExecute independently of the IsEnabled binding.
+        RetryAllCommand.NotifyCanExecuteChanged();
+        PauseAllCommand.NotifyCanExecuteChanged();
+        ResumeAllCommand.NotifyCanExecuteChanged();
+        CancelAllCommand.NotifyCanExecuteChanged();
+        ClearCompletedCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(TotalSpeedText));
         OnPropertyChanged(nameof(OverallEtaText));
         OnPropertyChanged(nameof(ActiveCountText));
@@ -508,7 +514,9 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
             {
                 if (failures++ == 0)
                 {
-                    firstFailure = loc.ErrorMessageFor(exception);
+                    firstFailure = exception is DuplicateDownloadException
+                        ? loc["QueueTaskAlreadyExists"]
+                        : loc.ErrorMessageFor(exception);
                 }
             }
         }
@@ -616,6 +624,10 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
         try
         {
             await downloadQueue.RetryAsync(groupId, lifetimeCancellation);
+        }
+        catch (DuplicateDownloadException)
+        {
+            toastRequested?.Invoke(loc["QueueTaskAlreadyExists"]);
         }
         catch (Exception exception) when (exception is IOException
             or InvalidOperationException

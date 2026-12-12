@@ -330,6 +330,8 @@ public sealed partial class DocumentationScreenshotTests
     [Trait("Category", "VisualScan")]
     [InlineData(1100, 720, UiLanguage.SimplifiedChinese)]
     [InlineData(900, 600, UiLanguage.English)]
+    [InlineData(880, 580, UiLanguage.SimplifiedChinese)]
+    [InlineData(880, 580, UiLanguage.English)]
     public async Task Workspace_pages_render_for_ui_scan(int width, int height, UiLanguage language)
     {
         foreach (var state in new[]
@@ -343,6 +345,7 @@ public sealed partial class DocumentationScreenshotTests
             await using var fixture = CreateFixture();
             await fixture.PrepareAsync(state);
             fixture.ViewModel.Loc.Apply(language);
+            InvokeRebuildSettingOptions(fixture.ViewModel);
             fixture.Window.Width = width;
             fixture.Window.Height = height;
             fixture.Window.Show();
@@ -387,6 +390,7 @@ public sealed partial class DocumentationScreenshotTests
                 if (Environment.GetEnvironmentVariable("CRYSTALFLY_UI_SCAN_DIR") is { Length: > 0 } output)
                 {
                     if (width == 900) output = Path.Combine(output, "900x600-English");
+                    if (width == 880) output = Path.Combine(output, $"880x580-{language}");
                     Directory.CreateDirectory(output);
                     frame.Save(Path.Combine(output, name + ".png"), new PngBitmapEncoderOptions());
                 }

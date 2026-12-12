@@ -47,12 +47,15 @@ public sealed class GameDirectoryMigrationService
     {
         var source = Normalize(sourceRoot, nameof(sourceRoot));
         var destination = Normalize(destinationRoot, nameof(destinationRoot));
+        var sourceLibrary = Path.GetDirectoryName(source) ?? throw new ArgumentException("Source must have a parent directory.", nameof(source));
+        var library = Path.GetDirectoryName(destination) ?? throw new ArgumentException("Destination must have a parent directory.", nameof(destination));
+        var sameLibrary = PathEquals(sourceLibrary, library);
+        var key = operationIdFactory?.Invoke() ?? Convert.ToHexString(SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(destination.ToUpperInvariant())));
+        if (sameLibrary && !Directory.Exists(source) && Directory.Exists(destination))
+            return await FinishInterruptedRenameAsync(source, destination, key, cancellationToken);
         ValidatePaths(source, destination);
         cancellationToken.ThrowIfCancellationRequested();
-
-        var sourceLibrary = Path.GetDirectoryName(source)!;
-        var library = Path.GetDirectoryName(destination)!;
-        var sameLibrary = PathEquals(sourceLibrary, library);
         var record = await InstanceSidecar.LoadStoredAsync(source, cancellationToken);
         var id = record?.Id ?? await InstanceSidecar.ReadMarkerInstanceIdAsync(source, cancellationToken);
         var game = GameDefinition.Detect(source) ?? throw new InvalidDataException("Unknown game installation.");
@@ -64,7 +67,9 @@ public sealed class GameDirectoryMigrationService
             paths.GetVersionDataRoot(sourceLibrary, game.Id), id, cancellationToken))
             throw new InvalidOperationException("An unfinished save operation needs to be resolved in the original library before migration.");
 
-        var copyGame = !isSameVolume(source, destination) || (!sameLibrary && record?.UsesSharedContent == true);
+        var oldStore = new SharedGameContentStore(sourceLibrary);
+        var copyGame = !isSameVolume(source, destination) || (!sameLibrary &&
+            (record?.UsesSharedContent == true || oldStore.HasManagedLinks(source, cancellationToken)));
         var targetRecord = record is null ? null : record with
         {
             RootPath = destination,
@@ -84,8 +89,6 @@ public sealed class GameDirectoryMigrationService
         var staging = Path.Combine(library, ".crystalfly", "staging");
         InstanceDirectory.RejectReparseAncestors(staging);
         Directory.CreateDirectory(staging);
-        var key = operationIdFactory?.Invoke() ?? Convert.ToHexString(SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(destination.ToUpperInvariant())));
         var operation = InstanceDirectory.ResolveUnderRoot(staging, $"migration-{key}");
         var lockPath = operation + ".lock";
         InstanceDirectory.RejectReparseAncestors(operation);
@@ -151,6 +154,7 @@ public sealed class GameDirectoryMigrationService
                 }
                 checkpoint.StateHashes[state.Name] = preparedHash;
             }
+            if (sameLibrary && !copyGame) checkpoint = checkpoint with { PendingRename = record };
             await AtomicJsonStore.WriteAsync(checkpointPath, checkpoint, cancellationToken);
             foreach (var state in states)
             {
@@ -199,6 +203,15 @@ public sealed class GameDirectoryMigrationService
 
         var cleanupError = await CleanupVerifiedSourcesAsync(copiedSources, sourceLibrary, key);
         TryDeleteStaging(operation);
+        if (!sameLibrary && copyGame && cleanupError is null)
+        {
+            // Only collect after verifying both sides and removing the old links. A busy
+            // pool must not invalidate an already committed migration.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { await oldStore.CollectUnusedAsync(timeout.Token); }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
         return new GameDirectoryMigrationResult(source, destination, cleanupError is null, cleanupError);
 
         void AddState(string name, string sourceData, string targetData)
@@ -216,6 +229,46 @@ public sealed class GameDirectoryMigrationService
             if (record is null) throw new InvalidDataException($"Instance state exists without readable metadata: '{from}'.");
             states.Add(new(name, from, to));
         }
+    }
+
+    private static async Task<GameDirectoryMigrationResult> FinishInterruptedRenameAsync(
+        string source, string destination, string key, CancellationToken token)
+    {
+        // A process can stop after Directory.Move but before the shared sidecar is updated.
+        // Validate the existing game and absent old path; never move or delete either on retry.
+        ValidatePaths(destination, source);
+        var staging = Path.Combine(Path.GetDirectoryName(destination)!, ".crystalfly", "staging");
+        var operation = InstanceDirectory.ResolveUnderRoot(staging, $"migration-{key}");
+        var path = Path.Combine(operation, "migration.json");
+        InstanceDirectory.RejectReparseAncestors(path);
+        InstanceDirectory.RejectReparseAncestors(path + ".bak");
+        InstanceDirectory.RejectReparseAncestors(operation + ".lock");
+        if (!File.Exists(path)) throw new DirectoryNotFoundException($"Source game directory '{source}' was not found.");
+        using var lease = new FileStream(operation + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite,
+            FileShare.None, 1, FileOptions.DeleteOnClose);
+        var checkpoint = await AtomicJsonStore.ReadAsync<MigrationCheckpoint>(path, token);
+        if (checkpoint.PendingRename is not { } original || checkpoint.InstanceId != original.Id
+            || !PathEquals(checkpoint.Source, source) || !PathEquals(checkpoint.Destination, destination)
+            || !PathEquals(original.RootPath, source) || GameDefinition.Detect(destination)?.Id != original.GameId)
+            throw new IOException($"No matching interrupted rename at '{destination}'.");
+        var expected = original with
+        {
+            RootPath = destination,
+            SpeedrunLiveSplitPath = RelocateBoundFile(original.SpeedrunLiveSplitPath, source, destination)
+        };
+        var current = await InstanceSidecar.LoadStoredAsync(destination, token);
+        if ((current != original && current != expected) || Directory.Exists(source) || File.Exists(source))
+            throw new IOException("The renamed instance has changed. It was kept intact.");
+        if (current == original)
+            await AtomicJsonStore.WriteAsync(InstanceSidecar.GetMetadataPath(destination, original.Id), expected, token);
+        try
+        {
+            File.Delete(path + ".bak");
+            File.Delete(path);
+            Directory.Delete(operation, recursive: false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return new GameDirectoryMigrationResult(source, destination, true, null);
     }
 
     private async Task<string?> CleanupVerifiedSourcesAsync(List<CopiedDirectory> sources, string sourceLibrary, string key)
@@ -282,13 +335,14 @@ public sealed class GameDirectoryMigrationService
         }
     }
 
-    private static string? RelocateBoundFile(string? path, string source, string destination) =>
+    internal static string? RelocateBoundFile(string? path, string source, string destination) =>
         path is not null && Path.IsPathFullyQualified(path) && IsSameOrDescendant(Path.GetFullPath(path), source)
             ? Path.Combine(destination, Path.GetRelativePath(source, path)) : path;
 
     private sealed record StateDirectory(string Name, string Source, string Destination);
     private sealed record CopiedDirectory(string Name, string Source, string Destination, string OriginalHash, string PublishedHash);
-    private sealed record MigrationCheckpoint(string Source, string Destination, string? InstanceId, Dictionary<string, string> StateHashes);
+    private sealed record MigrationCheckpoint(string Source, string Destination, string? InstanceId, Dictionary<string, string> StateHashes,
+        InstanceRecord? PendingRename = null);
 
     private static async Task RelocateStateMetadataAsync(
         string staging, string sourceState, string destinationState,

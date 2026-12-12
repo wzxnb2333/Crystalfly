@@ -23,7 +23,6 @@ public sealed partial class ThunderstoreViewModel
             if (roots.Count == 0) return;
             var requests = roots.Select(root => (root.Id, (string?)root.Version)).ToArray();
             var plan = new ThunderstoreDependencyResolver(catalog!).Resolve(target.GameId, target.BuildId, requests, state.Packages);
-            PresentPlan(target, plan, repair: false, launchDependencyRepair: true);
-            installRequests = requests;
+            PresentPlan(target, plan, requests, repair: false, launchDependencyRepair: true);
         });
 }

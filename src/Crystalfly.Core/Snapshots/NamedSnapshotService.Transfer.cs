@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Runtime;
@@ -7,8 +8,35 @@ using Crystalfly.Core.Transactions;
 
 namespace Crystalfly.Core.Snapshots;
 
+public sealed record SaveImportPreview(string InstanceId, string Slot, string SourceSha256, string? TargetSha256,
+    bool NeedsVersionWarning);
+
 public sealed partial class NamedSnapshotService
 {
+    public async Task<SaveImportPreview> PreviewImportAsync(string instanceId, string slot, string source,
+        string? targetVersion, CancellationToken token = default)
+    {
+        ValidateSegment(instanceId, nameof(instanceId));
+        ValidateEditableSaveSlot(slot);
+        var target = ResolveUnderBase(GetInstanceLocalLowPath(instanceId), slot);
+        var (bytes, json) = await ReadImportAsync(source, token);
+        return new(instanceId, slot, Convert.ToHexString(SHA256.HashData(bytes)),
+            await ExistingSaveHashAsync(target, token), NeedsVersionWarning(json, targetVersion));
+    }
+
+    private static async Task<string?> ExistingSaveHashAsync(string path, CancellationToken token)
+    {
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            return Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
     public async Task<bool> ImportNeedsVersionWarningAsync(string source, string? targetVersion, CancellationToken token = default)
     {
         var (_, json) = await ReadImportAsync(source, token);
@@ -18,7 +46,7 @@ public sealed partial class NamedSnapshotService
     private static bool NeedsVersionWarning(string json, string? targetVersion)
     {
         var player = JsonNode.Parse(json)?["playerData"];
-        var sourceVersion = player?["version"]?.GetValue<string>();
+        var sourceVersion = player?["version"] is JsonValue value && value.TryGetValue<string>(out var version) ? version : null;
         var target = targetVersion?.Replace("silksong-", "", StringComparison.Ordinal);
         return !Version.TryParse(sourceVersion, out var from) || !Version.TryParse(target, out var to) || from > to;
     }
@@ -40,25 +68,30 @@ public sealed partial class NamedSnapshotService
     }
 
     public async Task ImportSaveAsync(string instanceId, string slot, string source, string? targetVersion,
-        bool acceptVersionRisk = false, CancellationToken token = default)
+        bool acceptVersionRisk = false, CancellationToken token = default, SaveImportPreview? preview = null)
     {
         ValidateSegment(instanceId, nameof(instanceId));
         ValidateEditableSaveSlot(slot);
         using var guard = HollowKnightProcessGuard.Acquire(mutexName, processProbe);
+        var transactions = await RecoverTransactionsAsync(token);
         var (bytes, json) = await ReadImportAsync(source, token);
-        if (!acceptVersionRisk && NeedsVersionWarning(json, targetVersion))
-            throw new InvalidOperationException("Acknowledge importing a newer or unknown save version first.");
         var destination = GetInstanceLocalLowPath(instanceId);
         var target = ResolveUnderBase(destination, slot);
-        var backupRoot = ResolveUnderBase(storagePath, $"instances/{instanceId}/save-edit-backups");
-        if (File.Exists(target))
+        var sourceHash = Convert.ToHexString(SHA256.HashData(bytes));
+        var targetHash = await ExistingSaveHashAsync(target, token);
+        var warning = NeedsVersionWarning(json, targetVersion);
+        if (preview is not null && preview != new SaveImportPreview(instanceId, slot, sourceHash, targetHash, warning))
+            throw new SaveChangedException();
+        if (!acceptVersionRisk && warning)
+            throw new InvalidOperationException("Acknowledge importing a newer or unknown save version first.");
+        if (targetHash is not null)
         {
+            var backupRoot = ResolveUnderBase(storagePath, $"instances/{instanceId}/save-edit-backups");
             Directory.CreateDirectory(backupRoot);
-            File.Copy(target, Path.Combine(backupRoot, $"{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}-{Path.GetFileName(target)}"));
+            var backup = Path.Combine(backupRoot, $"{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}-{Path.GetFileName(target)}");
+            File.Copy(target, backup);
+            if (await ExistingSaveHashAsync(backup, token) != targetHash) throw new SaveChangedException();
         }
-        var transactions = ResolveUnderBase(storagePath, "transactions");
-        if ((await FileTransaction.RecoverPendingAsync(transactions, token)).Any(item => item.State == TransactionState.NeedsAttention))
-            throw new InvalidOperationException("A save transaction needs recovery.");
         var staging = ResolveUnderBase(transactions, $".save-import-{Guid.NewGuid():N}");
         try
         {
@@ -67,12 +100,8 @@ public sealed partial class NamedSnapshotService
             await File.WriteAllBytesAsync(stagedSave, bytes, token);
             if (await SaveFileCodec.DecryptAsync(stagedSave, token) != json)
                 throw new InvalidDataException("Save verification failed.");
-            var journal = await FileTransaction.ApplyDirectoryAsync(staging, destination, transactions, "import-save", token);
-            if (await SaveFileCodec.DecryptAsync(target, CancellationToken.None) != json)
-            {
-                await FileTransaction.RollBackLatestAsync(Path.Combine(journal.RestorePointPath, "journal.json"), CancellationToken.None);
-                throw new InvalidDataException("Save import was rolled back.");
-            }
+            // Verify the approved bytes inside the transaction, before its rollback journal is retired.
+            await FileTransaction.ApplySaveImportAsync(staging, destination, transactions, slot, targetHash, sourceHash, token);
         }
         finally { LocalLowDirectory.DeleteIfExists(staging); }
     }

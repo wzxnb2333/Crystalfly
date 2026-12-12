@@ -9,7 +9,8 @@ internal sealed record PortableUpdateOperation(
     string OperationLogPath,
     string HealthFilePath,
     IReadOnlyList<string>? OriginalEntryNames = null,
-    bool Committed = false)
+    bool Committed = false,
+    IReadOnlyList<PortableFileChange>? Changes = null)
 {
     public string Serialize() => JsonSerializer.Serialize(this);
 }

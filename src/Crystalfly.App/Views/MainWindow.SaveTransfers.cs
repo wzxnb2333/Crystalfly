@@ -17,14 +17,14 @@ public partial class MainWindow
             bool SameTarget() => DataContext == model && !closeRequested && !model.IsGameRunning
                 && ReferenceEquals(model.SaveEditor, editor) && editor.ImportSlot == slot && editor.CanImport;
             if (!SameTarget()) return;
-            var warning = await editor.ImportNeedsWarningAsync(path);
+            var preview = await editor.PreviewImportAsync(path, slot);
             if (!SameTarget()) return;
             var message = model.Loc["SaveImportConfirm"] + " " + slot
-                + (warning ? Environment.NewLine + model.Loc["SaveNewerVersionWarning"] : "");
+                + (preview.NeedsVersionWarning ? Environment.NewLine + model.Loc["SaveNewerVersionWarning"] : "");
             if (await ShowConfirmationAsync(model.Loc["SaveImport"], message, path, model, confirmText: model.Loc["SaveImport"])
                 && SameTarget())
             {
-                await editor.ImportFileAsync(path, slot);
+                await editor.ImportFileAsync(path, slot, preview);
                 if (ReferenceEquals(model.SaveEditor, editor) && model.ErrorMessage is null) model.RefreshSaveGallery(force: true);
             }
         }

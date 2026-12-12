@@ -40,6 +40,130 @@ public sealed class LoaderManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task Uninstall_uses_the_backup_receipt_when_the_primary_is_missing()
+    {
+        var manager = CreateManager();
+        var assembly = Path.Combine(InstanceRoot, "hollow_knight_Data", "Managed", "Assembly-CSharp.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(assembly)!);
+        await File.WriteAllTextAsync(assembly, "vanilla");
+        var package = CreateZip(("Assembly-CSharp.dll", "patched"), ("MMHOOK_Assembly-CSharp.dll", "api"));
+        var receipt = await manager.InstallFromFileAsync(Manifest("modding-api-77", package), package);
+        File.Delete(ReceiptPath);
+        Assert.Equal(LoaderState.ModdingApi, await manager.GetStateAsync());
+
+        await manager.UninstallAsync();
+
+        Assert.Equal("vanilla", await File.ReadAllTextAsync(assembly));
+        Assert.Equal(LoaderState.Vanilla, await manager.GetStateAsync());
+        Assert.False(File.Exists(ReceiptPath + ".bak"));
+        Assert.False(Directory.Exists(receipt.BackupRoot));
+    }
+
+    [Theory]
+    [InlineData("uninstall")]
+    [InlineData("repair")]
+    [InlineData("switch")]
+    public async Task Corrupt_rollback_copy_never_replaces_the_game_or_supersedes_the_receipt(string action)
+    {
+        var manager = CreateManager();
+        const string relative = "hollow_knight_Data/Managed/Assembly-CSharp.dll";
+        var assembly = Path.Combine(InstanceRoot, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(assembly)!);
+        await File.WriteAllTextAsync(assembly, "vanilla");
+        var package = CreateZip(("Assembly-CSharp.dll", "patched"), ("MMHOOK_Assembly-CSharp.dll", "api"));
+        var manifest = Manifest("modding-api-77", package);
+        var receipt = await manager.InstallFromFileAsync(manifest, package);
+        var originalReceipt = await File.ReadAllBytesAsync(ReceiptPath);
+        var backup = Path.Combine(receipt.BackupRoot, relative);
+        await File.WriteAllTextAsync(backup, "damaged");
+        var replacement = CreateZip(("BepInEx/core/BepInEx.dll", "new"));
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => action switch
+        {
+            "repair" => manager.RepairFromFileAsync(manifest, package),
+            "switch" => manager.SwitchFromFileAsync(Manifest("bepinex-5", replacement), replacement),
+            _ => manager.UninstallAsync()
+        });
+
+        Assert.Contains("Assembly-CSharp.dll", error.Message);
+        Assert.Equal(originalReceipt, await File.ReadAllBytesAsync(ReceiptPath));
+        Assert.Equal(originalReceipt, await File.ReadAllBytesAsync(ReceiptPath + ".bak"));
+        Assert.Equal("patched", await File.ReadAllTextAsync(assembly));
+        Assert.Equal("damaged", await File.ReadAllTextAsync(backup));
+        Assert.Equal(LoaderState.ModdingApi, await manager.GetStateAsync());
+        await File.WriteAllTextAsync(backup, "vanilla");
+        await manager.UninstallAsync();
+        Assert.Equal("vanilla", await File.ReadAllTextAsync(assembly));
+    }
+
+    [Fact]
+    public async Task Missing_backup_path_in_receipt_must_not_turn_a_restore_into_a_deletion()
+    {
+        var manager = CreateManager();
+        const string relative = "hollow_knight_Data/Managed/Assembly-CSharp.dll";
+        var assembly = Path.Combine(InstanceRoot, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(assembly)!);
+        await File.WriteAllTextAsync(assembly, "vanilla");
+        var package = CreateZip(("Assembly-CSharp.dll", "patched"));
+        var receipt = await manager.InstallFromFileAsync(Manifest("modding-api-77", package), package);
+        await AtomicJsonStore.WriteAsync(ReceiptPath, receipt with
+        {
+            Files = [Assert.Single(receipt.Files) with { BackupRelativePath = null }]
+        });
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => manager.UninstallAsync());
+
+        Assert.Equal("patched", await File.ReadAllTextAsync(assembly));
+        Assert.Equal("vanilla", await File.ReadAllTextAsync(Path.Combine(receipt.BackupRoot, relative)));
+        Assert.True(File.Exists(ReceiptPath));
+    }
+
+    [Theory]
+    [InlineData("modding-api-77", "MMHOOK_Assembly-CSharp.dll", "hollow_knight_Data/Managed/MMHOOK_TeamCherry.Extra.dll")]
+    [InlineData("bepinex-5", "BepInEx/core/BepInEx.dll", "BepInEx/core/extra.dll")]
+    [InlineData("bepinex-5", "BepInEx/core/BepInEx.dll", "winhttp.dll")]
+    public async Task Unmanaged_loader_markers_stop_uninstall_before_any_change(
+        string id, string packagedFile, string unmanagedFile)
+    {
+        var manager = CreateManager();
+        var package = CreateZip((packagedFile, "loader"));
+        var receipt = await manager.InstallFromFileAsync(Manifest(id, package), package);
+        var extra = Path.Combine(InstanceRoot, unmanagedFile);
+        await File.WriteAllTextAsync(extra, "manual");
+        var originalReceipt = await File.ReadAllBytesAsync(ReceiptPath);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.UninstallAsync());
+
+        Assert.True(File.Exists(ReceiptPath));
+        Assert.Equal(originalReceipt, await File.ReadAllBytesAsync(ReceiptPath));
+        Assert.Equal("manual", await File.ReadAllTextAsync(extra));
+        Assert.Equal(receipt.LoaderState, await manager.GetStateAsync());
+        File.Delete(extra);
+        await manager.UninstallAsync();
+        Assert.Equal(LoaderState.Vanilla, await manager.GetStateAsync());
+    }
+
+    [Fact]
+    public async Task Uninstall_allows_bundled_loader_files_but_keeps_unmanaged_files()
+    {
+        var manager = CreateManager();
+        var package = CreateZip(("BepInEx/core/BepInEx.dll", "bep"), ("BepInEx/patchers/helper.dll", "helper"));
+        await manager.InstallFromFileAsync(Manifest("bepinex-5", package), package);
+        var helper = Path.Combine(InstanceRoot, "BepInEx", "patchers", "helper.dll");
+        var extra = Path.Combine(InstanceRoot, "BepInEx", "patchers", "manual.dll");
+        await File.WriteAllTextAsync(extra, "manual");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.UninstallAsync());
+        Assert.Equal("helper", await File.ReadAllTextAsync(helper));
+        Assert.Equal("manual", await File.ReadAllTextAsync(extra));
+        File.Delete(extra);
+        await manager.UninstallAsync();
+
+        Assert.False(File.Exists(helper));
+        Assert.Equal(LoaderState.Vanilla, await manager.GetStateAsync());
+    }
+
+    [Fact]
     public async Task Install_prefixed_modding_api_package_uses_game_layout_and_preserves_empty_mods_directory()
     {
         var manager = CreateManager();

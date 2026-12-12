@@ -149,15 +149,34 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                 if (old?.Version != package.PreviousVersion && old?.Version != package.Version.VersionNumber)
                     throw new InvalidOperationException("Installed packages changed after preview. Create a new preview.");
                 var enabled = package.DesiredEnabled ?? (old?.Enabled != false || requiredEnabled.Contains(name));
-                if (!repair && old?.Version == package.Version.VersionNumber && old.Enabled == enabled)
+                // The resolver may choose a newer library than the manifest requires. Record the
+                // requirement, not that particular choice, so a compatible downgrade stays valid.
+                var dependencies = new string[package.Version.Dependencies.Count];
+                for (var i = 0; i < dependencies.Length; i++)
                 {
-                    result[name] = old with { Pinned = package.DesiredPinned ?? old.Pinned };
-                    continue;
+                    var raw = SilksongLoaderAdapter.CanonicalDependency(package.Version.Dependencies[i]);
+                    var (dependency, minimum) = ThunderstoreIdentity.Dependency(raw);
+                    if (!planByName.TryGetValue(dependency, out var resolved)
+                        || (package.Package.IsModpack ? resolved.Version.VersionNumber != minimum
+                            : ThunderstoreIdentity.Version(resolved.Version.VersionNumber) < ThunderstoreIdentity.Version(minimum)))
+                        throw new InvalidDataException($"Unsatisfied dependency: {name} → {raw}");
+                    dependencies[i] = resolved.Package.FullName + "-" + minimum;
                 }
                 var archiveInfo = archives[name];
-                if (await ThunderstorePackageStore.HashAsync(archiveInfo.Path, token) != archiveInfo.Sha256)
-                    throw new InvalidDataException("Package changed after validation.");
-                await ThunderstorePackageStore.ValidateAsync(archiveInfo.Path, package, token);
+                var unchanged = !repair && old?.Version == package.Version.VersionNumber && old.Enabled == enabled ? old : null;
+                if (unchanged is null || !unchanged.Dependencies.SequenceEqual(dependencies))
+                {
+                    // Refresh legacy dependency metadata only from the exact archive originally installed.
+                    if ((unchanged is not null && !string.Equals(unchanged.ArchiveSha256, archiveInfo.Sha256, StringComparison.OrdinalIgnoreCase))
+                        || await ThunderstorePackageStore.HashAsync(archiveInfo.Path, token) != archiveInfo.Sha256)
+                        throw new InvalidDataException("Package changed after validation.");
+                    await ThunderstorePackageStore.ValidateAsync(archiveInfo.Path, package, token);
+                }
+                if (unchanged is not null)
+                {
+                    result[name] = unchanged with { Pinned = package.DesiredPinned ?? unchanged.Pinned, Dependencies = dependencies };
+                    continue;
+                }
                 var loader = SilksongLoaderAdapter.IsLoader(name);
                 if (loader && (archiveInfo.Sha256 != SilksongLoaderAdapter.Sha256 || package.Version.VersionNumber != SilksongLoaderAdapter.PackageVersion))
                     throw new InvalidDataException("Unapproved loader package.");
@@ -258,22 +277,18 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                     IsLoader = loader, RuntimeVersion = loader ? SilksongLoaderAdapter.RuntimeVersion : null,
                     LocalPackage = package.IsLocal ? package.Package with { Versions = [package.Version] } : old?.LocalPackage,
                     IsLocal = package.IsLocal || localArchives?.ContainsKey(name) == true || old?.IsLocal == true,
-                    Dependencies = package.Version.Dependencies.Select(raw =>
-                    {
-                        var dependency = ThunderstoreIdentity.Dependency(SilksongLoaderAdapter.CanonicalDependency(raw));
-                        var resolved = planByName[dependency.Name];
-                        return dependency.Name + "-" + resolved.Version.VersionNumber;
-                    }).ToArray(), Files = files, LoaderBackups = loaderBackups
+                    Dependencies = dependencies, Files = files, LoaderBackups = loaderBackups
                 };
             }
             var after = before with { Packages = result.Values.OrderBy(item => item.FullName, StringComparer.Ordinal).ToArray() };
-            var enabledNames = new HashSet<string>(
-                after.Packages.Where(item => item.Enabled).Select(item => item.FullName),
-                StringComparer.Ordinal);
             foreach (var package in after.Packages.Where(item => item.Enabled))
                 foreach (var dependency in package.Dependencies.Select(ThunderstoreIdentity.Dependency))
-                    if (!enabledNames.Contains(dependency.Name))
+                {
+                    if (!result.TryGetValue(dependency.Name, out var installed) || !installed.Enabled)
                         throw new InvalidDataException($"Enabled package requires a disabled dependency: {package.FullName} → {dependency.Name}");
+                    if (ThunderstoreIdentity.Version(installed.Version) < ThunderstoreIdentity.Version(dependency.Version))
+                        throw new InvalidDataException($"Outdated dependency: {package.FullName} → {dependency.Name} {installed.Version} < {dependency.Version}");
+                }
             foreach (var backup in migrationBackups)
             {
                 var source = Resolve(backup.Path);

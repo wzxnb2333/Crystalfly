@@ -207,8 +207,7 @@ public sealed partial class ThunderstoreViewModel
             .Select(item => (item.FullName, (string?)InstalledCatalogPackage(item)!.Latest!.VersionNumber)).ToArray();
         if (requests.Length == 0) { Status = loc["NoUpdateAvailable"]; return; }
         var plan = new ThunderstoreDependencyResolver(catalog!).Resolve(target.GameId, target.BuildId, requests, state.Packages);
-        PresentPlan(target, plan, false);
-        installRequests = requests;
+        PresentPlan(target, plan, requests, false);
     });
 
     private void RebuildInstalledGraph()

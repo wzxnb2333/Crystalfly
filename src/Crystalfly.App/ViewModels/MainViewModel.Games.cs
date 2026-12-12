@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
 using Crystalfly.App.Services;
+using Crystalfly.App.Downloads;
 
 namespace Crystalfly.App.ViewModels;
 
@@ -19,7 +20,7 @@ public partial class MainViewModel
         new ThunderstoreCatalogSource(ThunderstoreHttpClient,
             Path.Combine(paths.ApplicationDataRoot, "thunderstore", "silksong", "catalog.json"), networkPolicy),
         GetThunderstorePackageStore(), () => SelectedInstance?.Record, () => IsOfflineMode,
-        async group => { await DownloadCenter.EnqueueAsync(group, lifetimeCancellation.Token); },
+        EnqueueThunderstoreAsync,
         async () => { await RefreshInstancesAsync(showBusy: false); },
         (target, plan, repair) => instanceOperationCoordinator.RunAsync(target.Id, token =>
             new ThunderstoreInstallService(target, GetThunderstorePackageStore()).InstallAsync(plan, offline: true,
@@ -33,6 +34,17 @@ public partial class MainViewModel
         reportError: message => { ErrorMessage = null; ErrorMessage = message; },
         getInstallTargets: () => Instances.Instances.Select(item => item.Record).ToArray(),
         getInstalledGraphLayoutPath: GetInstalledModGraphLayoutPath);
+
+    internal async Task EnqueueThunderstoreAsync(DownloadQueueGroup group)
+    {
+        var result = await DownloadCenter.EnqueueAsync(group, lifetimeCancellation.Token);
+        // Same package versions can still request different enablement and pinning.
+        // Keep the preview open instead of claiming that this plan was added.
+        if (!result.Added)
+        {
+            throw new InvalidOperationException(Loc["TsQueueConflict"]);
+        }
+    }
 
     [RelayCommand]
     private void ClearMarketFilters()

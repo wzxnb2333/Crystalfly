@@ -4,6 +4,10 @@ using Crystalfly.Core.Models;
 
 namespace Crystalfly.Core.Instances;
 
+public sealed class InstanceOwnershipConflictException() : InvalidOperationException(
+    "Several folders use the same instance marker. The affected instances were hidden to protect saves. "
+    + "Back up the saves and check which folder is the original.");
+
 public static class InstanceImportService
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> discoveryGates = new(StringComparer.OrdinalIgnoreCase);
@@ -55,7 +59,13 @@ public static class InstanceImportService
 
         var instances = new List<InstanceRecord>(scannedPaths.Length);
         var issues = new List<InstanceDiscoveryIssue>();
-        var identities = new HashSet<string>(StringComparer.Ordinal);
+        // Decide ownership from the entire scan before registering anything. The first folder
+        // alphabetically need not be the original, and orphan markers have no sidecar to check.
+        var duplicateOwners = inspected.Where(item => item.MarkerId is not null)
+            .GroupBy(item => item.MarkerId!, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Skip(1).Any())
+            .ToDictionary(group => group.Key, ResolveOwner, StringComparer.OrdinalIgnoreCase);
+        var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < inspected.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -73,12 +83,22 @@ public static class InstanceImportService
             try
             {
                 var existing = item.Sidecar;
+                var isCopy = false;
+                if (item.MarkerId is { } id && duplicateOwners.TryGetValue(id, out var owner))
+                {
+                    if (owner is null || existing is null)
+                    {
+                        issues.Add(new InstanceDiscoveryIssue(item.Path, new InstanceOwnershipConflictException()));
+                        continue;
+                    }
+                    isCopy = !string.Equals(owner, item.Path, StringComparison.Ordinal);
+                }
                 if (existing is null)
                 {
-                    existing = await RecreateFromMarkerAsync(
-                        item.Path, catalog, item.Fingerprint, item.DeclaredVersion, cancellationToken);
+                    existing = await RegisterAsync(
+                        item.Path, item.MarkerId, catalog, item.Fingerprint, item.DeclaredVersion, cancellationToken);
                 }
-                else if (identities.Contains(existing.Id)
+                else if (isCopy
                     || await HasDifferentOwnerAsync(existing, item.Path, cancellationToken))
                 {
                     existing = await RegisterAsync(
@@ -87,15 +107,17 @@ public static class InstanceImportService
                 else
                 {
                     existing = await RefreshBuildIdentityAsync(
-                        existing with { RootPath = item.Path },
+                        existing, item.Path,
                         catalog,
                         item.DetectedGameId,
                         item.Fingerprint,
                         item.DeclaredVersion,
                         cancellationToken);
                 }
-                instances.Add(existing);
-                identities.Add(existing.Id);
+                if (identities.Add(existing.Id))
+                    instances.Add(existing);
+                else
+                    issues.Add(new InstanceDiscoveryIssue(item.Path, new InstanceOwnershipConflictException()));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                 or InvalidDataException or ArgumentException or JsonException)
@@ -106,23 +128,38 @@ public static class InstanceImportService
         return new InstanceDiscoveryResult(instances, issues);
     }
 
+    private static string? ResolveOwner(IEnumerable<ScannedInstance> claims)
+    {
+        var recorded = claims.Where(item => item.Sidecar is not null).Select(item => item.Sidecar!.RootPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        if (recorded.Length != 1 || string.IsNullOrWhiteSpace(recorded[0]) || !Path.IsPathFullyQualified(recorded[0]))
+            return null;
+        var matches = claims.Where(item => string.Equals(item.Path, Path.TrimEndingDirectorySeparator(recorded[0]),
+            StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0].Path : null;
+    }
+
     private static async Task<ScannedInstance> InspectCandidateAsync(
         string path, GameCatalog catalog, GameId? gameId, CancellationToken cancellationToken)
     {
+        string? markerId = null;
+        var skipped = false;
         try
         {
             InstanceDirectory.RejectReparseAncestors(path);
             var detected = GameDefinition.Detect(path)?.Id;
-            if (gameId is not null && detected != gameId)
+            skipped = (gameId is not null && detected != gameId) || !GameDirectoryIntegrityChecker.Inspect(path).IsValid;
+            // An incomplete installation or the other game may still own the marker. Do not
+            // inspect its metadata or hash its files, but do count its identity claim.
+            var sidecar = skipped ? null : await InstanceSidecar.LoadStoredAsync(path, cancellationToken);
+            markerId = sidecar?.Id;
+            if (markerId is null)
             {
-                return ScannedInstance.Skip(path);
+                var marker = InstanceSidecar.GetMarkerPath(path);
+                if (File.Exists(marker) || File.Exists(marker + ".bak"))
+                    markerId = await InstanceSidecar.ReadMarkerInstanceIdAsync(path, cancellationToken);
             }
-            if (!GameDirectoryIntegrityChecker.Inspect(path).IsValid)
-            {
-                return ScannedInstance.Skip(path);
-            }
-
-            var sidecar = await InstanceSidecar.LoadStoredAsync(path, cancellationToken);
+            if (skipped) return ScannedInstance.Skip(path, markerId);
             var effectiveGameId = detected ?? sidecar?.GameId ?? GameId.HollowKnight;
             var declaredVersion = BuildFingerprintService.ReadDeclaredVersion(path, effectiveGameId);
             BuildFingerprint? fingerprint = null;
@@ -130,12 +167,13 @@ public static class InstanceImportService
             {
                 fingerprint = await BuildFingerprintService.CalculateAsync(path, effectiveGameId, cancellationToken);
             }
-            return new ScannedInstance(path, false, sidecar, detected, fingerprint, declaredVersion, null);
+            return new ScannedInstance(path, false, markerId, sidecar, detected, fingerprint, declaredVersion, null);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or InvalidDataException or ArgumentException or JsonException)
         {
-            return new ScannedInstance(path, false, null, null, null, null, exception);
+            return skipped ? ScannedInstance.Skip(path, markerId)
+                : new ScannedInstance(path, false, markerId, null, null, null, null, exception);
         }
     }
 
@@ -155,25 +193,6 @@ public static class InstanceImportService
             await InstanceSidecar.ReadMarkerInstanceIdAsync(recordedPath, cancellationToken),
             record.Id,
             StringComparison.Ordinal);
-    }
-
-    private static async Task<InstanceRecord> RecreateFromMarkerAsync(
-        string path,
-        GameCatalog catalog,
-        BuildFingerprint? fingerprint,
-        string? declaredVersion,
-        CancellationToken cancellationToken)
-    {
-        string? instanceId;
-        try
-        {
-            instanceId = await InstanceSidecar.ReadMarkerInstanceIdAsync(path, cancellationToken);
-        }
-        catch (JsonException)
-        {
-            instanceId = null;
-        }
-        return await RegisterAsync(path, instanceId, catalog, fingerprint, declaredVersion, cancellationToken);
     }
 
     private static async Task<InstanceRecord> RegisterAsync(
@@ -204,28 +223,34 @@ public static class InstanceImportService
 
     private static async Task<InstanceRecord> RefreshBuildIdentityAsync(
         InstanceRecord record,
+        string scannedPath,
         GameCatalog catalog,
         GameId? detectedGameId,
         BuildFingerprint? precomputedFingerprint,
         string? precomputedDeclaredVersion,
         CancellationToken cancellationToken)
     {
-        var gameId = detectedGameId ?? GameDefinition.Detect(record.RootPath)?.Id ?? record.GameId;
-        var declaredVersion = precomputedDeclaredVersion ?? BuildFingerprintService.ReadDeclaredVersion(record.RootPath, gameId);
+        var gameId = detectedGameId ?? GameDefinition.Detect(scannedPath)?.Id ?? record.GameId;
+        var declaredVersion = precomputedDeclaredVersion ?? BuildFingerprintService.ReadDeclaredVersion(scannedPath, gameId);
         var buildId = record.BuildId;
         if (catalog.Builds.Count > 0)
         {
-            var fingerprint = precomputedFingerprint ?? await BuildFingerprintService.CalculateAsync(record.RootPath, gameId, cancellationToken);
+            var fingerprint = precomputedFingerprint ?? await BuildFingerprintService.CalculateAsync(scannedPath, gameId, cancellationToken);
             buildId = BuildFingerprintService.FindBuild(catalog.Builds, fingerprint)?.Id
                 ?? (BuildIdentity.TryGetSteamManifestId(record.BuildId, out _) ? record.BuildId : "unknown");
         }
-        if (record.GameId == gameId && string.Equals(record.BuildId, buildId, StringComparison.Ordinal)
+        if (record.RootPath == scannedPath && record.GameId == gameId && string.Equals(record.BuildId, buildId, StringComparison.Ordinal)
             && string.Equals(record.DeclaredVersion, declaredVersion, StringComparison.Ordinal))
         {
             return record;
         }
 
-        var upgraded = record with { BuildId = buildId, GameId = gameId, DeclaredVersion = declaredVersion };
+        var upgraded = record with
+        {
+            RootPath = scannedPath, BuildId = buildId, GameId = gameId, DeclaredVersion = declaredVersion,
+            SpeedrunLiveSplitPath = record.RootPath == scannedPath ? record.SpeedrunLiveSplitPath
+                : GameDirectoryMigrationService.RelocateBoundFile(record.SpeedrunLiveSplitPath, record.RootPath, scannedPath)
+        };
         await InstanceSidecar.SaveAsync(upgraded, cancellationToken);
         return upgraded;
     }
@@ -233,12 +258,14 @@ public static class InstanceImportService
     private readonly record struct ScannedInstance(
         string Path,
         bool Skipped,
+        string? MarkerId,
         InstanceRecord? Sidecar,
         GameId? DetectedGameId,
         BuildFingerprint? Fingerprint,
         string? DeclaredVersion,
         Exception? Error)
     {
-        public static ScannedInstance Skip(string path) => new(path, true, null, null, null, null, null);
+        public static ScannedInstance Skip(string path, string? markerId) =>
+            new(path, true, markerId, null, null, null, null, null);
     }
 }

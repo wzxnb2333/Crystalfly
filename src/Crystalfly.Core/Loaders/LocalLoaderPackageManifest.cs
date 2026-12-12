@@ -209,13 +209,22 @@ public static class LocalLoaderPackageManifest
         try
         {
             using var archive = ZipFile.OpenRead(packagePath);
-            string prefix = loaderState == LoaderState.ModdingApi
-                ? "hollow_knight_Data/Managed/"
-                : string.Empty;
+            const string managedPrefix = LoaderManager.ModdingApiRoot + "/";
+            bool moddingApi = loaderState == LoaderState.ModdingApi;
+            bool prefixed = moddingApi && archive.Entries.Any(entry =>
+                entry.FullName.Replace('\\', '/').StartsWith(managedPrefix, StringComparison.OrdinalIgnoreCase));
             var actualFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (ZipArchiveEntry entry in archive.Entries.Where(entry => entry.Name.Length > 0))
             {
-                string path = prefix + NormalizeRelativePath(entry.FullName);
+                string path = NormalizeRelativePath(entry.FullName);
+                if (prefixed && !path.StartsWith(managedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException("Local loader ZIP mixes flat and game-relative Modding API layouts.");
+                }
+                if (moddingApi && !prefixed)
+                {
+                    path = managedPrefix + path;
+                }
                 if (!actualFiles.Add(path))
                 {
                     throw new InvalidDataException($"Local loader ZIP contains duplicate file '{path}'.");

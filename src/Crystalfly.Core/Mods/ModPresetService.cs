@@ -737,12 +737,39 @@ public sealed class ModPresetService
         IReadOnlyDictionary<string, InstalledModReceipt> current,
         CancellationToken cancellationToken)
     {
-        foreach (var state in states.Where(state => state.WasInstalled))
+        // Validate the projected graph before the first uninstall. The restore point
+        // covers only the preset's changes; other mods may have been installed since.
+        var restored = installed.ToDictionary(receipt => receipt.Id, receipt => receipt.Enabled,
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var state in states)
         {
+            if (!state.WasInstalled)
+            {
+                restored.Remove(state.ModId);
+                continue;
+            }
             if (!current.ContainsKey(state.ModId))
             {
                 throw new InvalidOperationException(
                     $"Mod '{state.ModId}' was installed before applying the preset but is now missing.");
+            }
+            restored[state.ModId] = state.Enabled;
+        }
+        foreach (var mod in installed)
+        {
+            if (!restored.TryGetValue(mod.Id, out var willBeEnabled)) continue;
+            foreach (var dependency in mod.Dependencies)
+            {
+                current.TryGetValue(dependency, out var original);
+                var remainsInstalled = restored.TryGetValue(dependency, out var remainsEnabled);
+                // As with ordinary removal, even a disabled mod needs its dependencies
+                // installed. Don't block unrelated restores for a pre-existing gap.
+                if ((!remainsInstalled && original is not null)
+                    || (willBeEnabled && !remainsEnabled && (!mod.Enabled || original?.Enabled == true)))
+                {
+                    throw new InvalidOperationException(
+                        $"Restoring the preset would leave mod '{mod.Id}' without its dependency '{dependency}'.");
+                }
             }
         }
 

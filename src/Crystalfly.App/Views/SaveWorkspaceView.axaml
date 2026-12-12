@@ -110,6 +110,9 @@
                         <Flyout Placement="BottomEdgeAlignedRight">
                             <StackPanel Width="292" Spacing="8">
                                 <Button Classes="cfp-secondary" Click="ChooseCurrent" HorizontalAlignment="Stretch" Content="{Binding Loc[CurrentSave]}" />
+                                <TextBlock IsVisible="{Binding UnavailableSnapshotPaths, Converter={x:Static converters:ObjectConverters.IsNotNull}}"
+                                           Text="{Binding Loc[SaveSnapshotsUnavailable]}" TextWrapping="Wrap"
+                                           ToolTip.Tip="{Binding UnavailableSnapshotPaths}" />
                                 <ListBox ItemsSource="{Binding Snapshots}" MaxHeight="180" Background="Transparent">
                                     <ListBox.ItemTemplate><DataTemplate x:DataType="models:NamedSnapshot">
                                         <Button Classes="cfp-instance-menu-item" Click="ChooseSnapshot" Tag="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,4" Background="Transparent">
@@ -175,7 +178,7 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                     <Button Classes="menuTool" Click="ImportClick" IsEnabled="{Binding SaveEditor.CanImport}" Content="{LucideIconContent Import, 15}" ToolTip.Tip="{Binding Loc[SaveImport]}" AutomationProperties.Name="{Binding Loc[SaveImport]}" />
                     <Button Classes="menuTool" Click="ExportClick" IsEnabled="{Binding SaveEditor.SelectedSlot, Converter={x:Static converters:ObjectConverters.IsNotNull}}" Content="{LucideIconContent Download, 15}" ToolTip.Tip="{Binding SaveEditor.ExportLabel}" AutomationProperties.Name="{Binding SaveEditor.ExportLabel}" />
-                    <Button Classes="menuTool" Command="{Binding SaveEditor.ResetCommand}" IsVisible="{Binding !SaveEditor.IsUnreadable}" IsEnabled="{Binding SaveEditor.IsDirty}" Content="{LucideIconContent RotateCcw, 15}" ToolTip.Tip="{Binding Loc[Reset]}" AutomationProperties.Name="{Binding Loc[Reset]}" />
+                    <Button Classes="menuTool" Command="{Binding SaveEditor.ResetCommand}" IsVisible="{Binding !SaveEditor.IsUnreadable}" IsEnabled="{Binding SaveEditor.IsDirty}" Content="{LucideIconContent RotateCcw, 15}" ToolTip.Tip="{Binding Loc[SaveResetDraft]}" AutomationProperties.Name="{Binding Loc[SaveResetDraft]}" />
                     <Button Classes="menuTool" Command="{Binding SaveEditor.SaveCommand}" IsVisible="{Binding !SaveEditor.IsUnreadable}" IsEnabled="{Binding SaveEditor.CanSave}" Content="{LucideIconContent Save, 15}" ToolTip.Tip="{Binding Loc[Save]}" AutomationProperties.Name="{Binding Loc[Save]}" />
                 </StackPanel>
             </Grid>
@@ -208,7 +211,7 @@
                             <StackPanel Grid.Column="2" IsVisible="{Binding !IsBoolean}" VerticalAlignment="Center" Spacing="4">
                                 <TextBlock Text="{Binding LocalizedValue}" IsVisible="{Binding HasLocalizedValue}"
                                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding LocalizedValue}" />
-                                <TextBox Classes="cfp-input saveInput" Text="{Binding Value, Mode=TwoWay}"
+                                <TextBox Classes="cfp-input saveInput" Text="{Binding Value, Mode=TwoWay}" IsReadOnly="{Binding IsNull}" IsEnabled="{Binding !IsNull}"
                                          AutomationProperties.Name="{Binding DisplayName}" AutomationProperties.HelpText="{Binding LocalizedValue}" />
                             </StackPanel>
                             <CheckBox Grid.Column="2" IsVisible="{Binding IsBoolean}" VerticalAlignment="Center" IsChecked="{Binding BooleanValue, Mode=TwoWay}" Content="{Binding BooleanDisplayValue}" AutomationProperties.Name="{Binding DisplayName}" />

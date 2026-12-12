@@ -7,6 +7,7 @@ namespace Crystalfly.App.ViewModels;
 public partial class MainViewModel
 {
     [ObservableProperty] public partial SaveGalleryViewModel? SaveGallery { get; private set; }
+    [ObservableProperty] public partial string? UnavailableSnapshotPaths { get; private set; }
     public string SaveSourceName => SelectedSnapshot?.Name ?? Loc["CurrentSave"];
     public string SaveSourceTime => SelectedSnapshot?.CreatedAt.ToLocalTime().ToString("g", Loc.Culture) ?? SelectedInstance?.Name ?? "";
     public bool CanCreateMenuSnapshot => SelectedInstance is not null && !IsBusy && !IsGameRunning &&
@@ -67,6 +68,11 @@ public partial class MainViewModel
         return true;
     }
 
+    // Catalog recognition can replace the record without changing the save location.
+    private static bool SameSaveInstance(InstanceRecord? previous, InstanceRecord? current) =>
+        previous?.Id == current?.Id && previous?.GameId == current?.GameId
+        && string.Equals(previous?.RootPath, current?.RootPath, StringComparison.OrdinalIgnoreCase);
+
     internal void RefreshSaveGallery(bool force = false)
     {
         var record = SelectedInstance?.Record;
@@ -80,8 +86,8 @@ public partial class MainViewModel
             return;
         }
         var previous = SaveGallery;
-        var sameInstance = previous?.Instance == record && previous.VersionRoot == VersionRoot;
-        if (!force && sameInstance && previous!.SnapshotId == SelectedSnapshot?.Id) return;
+        var sameInstance = previous?.VersionRoot == VersionRoot && SameSaveInstance(previous?.Instance, record);
+        if (!force && sameInstance && previous!.Instance == record && previous.SnapshotId == SelectedSnapshot?.Id) return;
         var profile = sameInstance ? previous!.SelectedProfile?.Prefix : null;
         var gallery = new SaveGalleryViewModel(record, VersionRoot, SelectedSnapshot?.Id, Loc,
             Path.Combine(paths.ApplicationDataRoot, "cache", "save-art"), lifetimeCancellation.Token)
