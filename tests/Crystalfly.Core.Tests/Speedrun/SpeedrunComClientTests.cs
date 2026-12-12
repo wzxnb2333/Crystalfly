@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using Crystalfly.Core.Networking;
@@ -15,7 +16,8 @@ public sealed class SpeedrunComClientTests : IDisposable
     public async Task Extension_boards_use_their_own_api_and_cache_identity(
         SpeedrunGame game, string gameId, SpeedrunGame baseGame)
     {
-        var paths = new List<string>();
+        // Categories and levels are requested concurrently.
+        var paths = new ConcurrentBag<string>();
         using var client = CreateClient((request, _) =>
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -141,7 +143,7 @@ public sealed class SpeedrunComClientTests : IDisposable
         var requests = 0;
         using var client = CreateClient((request, _) =>
         {
-            requests++;
+            Interlocked.Increment(ref requests);
             return Task.FromResult(request.RequestUri!.AbsolutePath.EndsWith("/categories", StringComparison.Ordinal)
                 ? JsonResponse("""{"data":[]}""")
                 : JsonResponse("""{"data":[]}"""));

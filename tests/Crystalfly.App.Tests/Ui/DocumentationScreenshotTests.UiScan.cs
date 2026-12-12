@@ -148,6 +148,7 @@ public sealed partial class DocumentationScreenshotTests
         window.Height = window.MinHeight;
         window.Show();
         window.DataContext = model;
+        await UiInteraction.UntilAsync(() => model.IsRuntimePatchesConfigurationEditable);
         UiInteraction.Layout(window);
         var viewport = window.FindControl<ScrollViewer>("SpeedrunWorkspace")!;
         var shakeLabel = Assert.Single(viewport.GetVisualDescendants().OfType<TextBlock>(), text =>
@@ -168,7 +169,7 @@ public sealed partial class DocumentationScreenshotTests
         }
         CheckVisibleTrack();
         viewport.ScrollToEnd();
-        UiInteraction.Layout(window);
+        await UiInteraction.WaitForHitTargetsAsync(window, toggle);
         CheckVisibleTrack();
         var toggleBounds = UiInteraction.Bounds(toggle, window);
         Assert.True(toggleBounds.Bottom <= tabBounds.Y);
