@@ -7,6 +7,31 @@ namespace Crystalfly.App.Tests.ViewModels;
 public sealed partial class ThunderstoreViewModelTests
 {
     [Fact]
+    public async Task Corrupt_installed_receipt_reports_a_chinese_error_without_network_access()
+    {
+        var target = new InstanceRecord
+        {
+            Id = "broken-receipt", GameId = GameId.Silksong, Name = "Silk", BuildId = "test",
+            RootPath = Path.Combine(root, "broken-receipt")
+        };
+        var receipt = Path.Combine(target.RootPath, ThunderstoreInstallService.MetadataDirectory, "installed.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(receipt)!);
+        await File.WriteAllTextAsync(receipt, "not-json");
+        using var client = new HttpClient(new Handler(() => throw new InvalidOperationException("No network expected")));
+        var reports = new List<string>();
+        var vm = new Crystalfly.App.ViewModels.ThunderstoreViewModel(new(),
+            new(client, Path.Combine(root, "unused-catalog.json")), new(client, Path.Combine(root, "cache")),
+            () => target, () => true, _ => Task.CompletedTask, () => Task.CompletedTask,
+            reportError: reports.Add);
+
+        await vm.SetContextAsync();
+
+        Assert.Contains("JSON 数据格式无效", vm.Error);
+        Assert.Equal(vm.Error, Assert.Single(reports));
+        Assert.Equal("not-json", await File.ReadAllTextAsync(receipt));
+    }
+
+    [Fact]
     public async Task Concurrent_installed_refreshes_do_not_duplicate_packages()
     {
         var target = new InstanceRecord

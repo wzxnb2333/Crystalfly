@@ -4,6 +4,7 @@ param(
     [string]$InstallDirectory,
     [string]$IsccPath,
     [string]$ErrorReportingConfig,
+    [switch]$ManualReportsOnly,
     [switch]$UnsignedLocal,
     [switch]$RunTests
 )
@@ -220,6 +221,9 @@ if (-not [string]::IsNullOrWhiteSpace($ErrorReportingConfig)) {
 
 if ($UnsignedLocal) {
     $buildArguments += '-UnsignedLocal'
+}
+if ($ManualReportsOnly) {
+    $buildArguments += '-ManualReportsOnly'
 }
 if ($RunTests) {
     $buildArguments += '-RunTests'

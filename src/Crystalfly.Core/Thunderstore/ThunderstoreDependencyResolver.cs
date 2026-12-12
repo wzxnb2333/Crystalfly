@@ -31,7 +31,7 @@ public sealed class ThunderstoreDependencyResolver(ThunderstoreCatalog catalog,
 
     public ThunderstoreInstallPlan Resolve(GameId gameId, string buildId,
         IReadOnlyList<(string Name, string? Version)> requests,
-        IReadOnlyList<ThunderstoreInstalledPackage>? installed = null)
+        IReadOnlyList<ThunderstoreInstalledPackage>? installed = null, bool dependencyRepair = false)
     {
         if (gameId != GameId.Silksong || catalog.GameId != gameId)
             throw new InvalidDataException("Thunderstore community does not match the target game.");
@@ -55,9 +55,22 @@ public sealed class ThunderstoreDependencyResolver(ThunderstoreCatalog catalog,
             var canonical = ThunderstoreIdentity.Dependency(SilksongLoaderAdapter.CanonicalDependency(name + "-" + version));
             Add(roots, canonical.Name, new(canonical.Version, true, "selected"));
         }
-        // Every already installed package participates, so changing a dependency cannot break an unrelated Mod.
+        // A dependency repair must respect existing constraints without trying to reinstall
+        // unrelated packages (which may no longer be in the catalog).
+        var limits = new Dictionary<string, List<Requirement>>(StringComparer.OrdinalIgnoreCase);
         foreach (var package in installed)
         {
+            if (dependencyRepair)
+            {
+                Add(limits, package.FullName, new(package.Version, package.Pinned, package.Pinned ? "pinned" : "installed"));
+                var exact = packages.GetValueOrDefault(package.FullName)?.IsModpack == true;
+                foreach (var raw in package.Dependencies)
+                {
+                    var dependency = ThunderstoreIdentity.Dependency(SilksongLoaderAdapter.CanonicalDependency(raw));
+                    Add(limits, dependency.Name, new(dependency.Version, exact, package.FullName));
+                }
+                continue;
+            }
             if (!roots.ContainsKey(package.FullName)) Add(roots, package.FullName, new(package.Version, package.Pinned, "installed"));
             if (package.Pinned) Add(roots, package.FullName, new(package.Version, true, "pinned"));
         }
@@ -87,6 +100,8 @@ public sealed class ThunderstoreDependencyResolver(ThunderstoreCatalog catalog,
                     resolutionError ??= $"Missing dependency: {name}";
                     continue;
                 }
+                if (limits.TryGetValue(name, out var retained))
+                    constraints.AddRange(retained.Where(limit => !requirements.ContainsKey(limit.Parent)));
                 bool Accepts(ThunderstoreVersion candidate) => candidate.IsActive && constraints.All(requirement => requirement.Exact
                     ? candidate.VersionNumber == requirement.Version
                     : ThunderstoreIdentity.Version(candidate.VersionNumber) >= ThunderstoreIdentity.Version(requirement.Version));
@@ -103,7 +118,12 @@ public sealed class ThunderstoreDependencyResolver(ThunderstoreCatalog catalog,
                 }
                 if (old?.Pinned == true && old.Version != chosen.VersionNumber)
                     throw new InvalidDataException($"Version is locked: {name} {old.Version}");
-                next[name] = new(package, chosen, old?.Version, old?.Pinned ?? false) { IsLocal = old?.IsLocal == true || package.Owner == "Local" };
+                next[name] = new(package, chosen, old?.Version, old?.Pinned ?? false)
+                {
+                    IsLocal = old?.IsLocal == true || package.Owner == "Local",
+                    KeepInstalled = dependencyRepair && old is { Enabled: true } && old.Version == chosen.VersionNumber
+                        && old.Dependencies.SequenceEqual(chosen.Dependencies.Select(SilksongLoaderAdapter.CanonicalDependency))
+                };
             }
             var stable = next.Count == selected.Count && next.All(item => selected.TryGetValue(item.Key, out var old)
                 && item.Value.Version.VersionNumber == old.Version.VersionNumber);
@@ -135,7 +155,7 @@ public sealed class ThunderstoreDependencyResolver(ThunderstoreCatalog catalog,
             }
             Enable(SilksongLoaderAdapter.PackageName);
             return new(gameId, buildId, selected.Values.OrderBy(item => item.Package.FullName, StringComparer.Ordinal).ToArray(), warnings)
-            { RequiredEnabled = enabled.ToArray() };
+            { RequiredEnabled = enabled.ToArray(), IsDependencyRepair = dependencyRepair };
         }
         throw new InvalidDataException("Dependency graph did not converge.");
     }

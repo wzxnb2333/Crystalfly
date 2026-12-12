@@ -156,6 +156,7 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
     [ObservableProperty]
     public partial string SearchText { get; set; } = string.Empty;
 
+    public LoadingProgress Progress { get; } = new();
     public bool HasNoSearchResults => IsLoaded && Entries.Count > 0 && VisibleEntries.Count == 0;
     public ObservableCollection<string> Slots { get; } = [];
 
@@ -315,7 +316,11 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
         }
     }
 
-    partial void OnIsLoadedChanged(bool value) => OnPropertyChanged(nameof(HasNoSearchResults));
+    partial void OnIsLoadedChanged(bool value)
+    {
+        if (value) Progress.Start(string.Empty);
+        OnPropertyChanged(nameof(HasNoSearchResults));
+    }
 
     private void RefreshVisibleEntries()
     {
@@ -331,6 +336,7 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default, string? targetSlot = null)
     {
+        Progress.Start(localization["LoadingSaveSlots"]);
         IsLoaded = false;
         var service = snapshotService;
         var instId = instanceId;
@@ -434,6 +440,9 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
     private async Task LoadSlotAsync(string slot, CancellationToken cancellationToken, bool allowRecovery = false)
     {
         var version = ++slotLoadVersion;
+        Progress.Start(localization["LoadingSaveEditor"], Path.GetFileName(slot));
+        var progress = Progress.Track<(int Done, int Total)>(value =>
+            string.Format(localization.Culture, localization["LoadingSaveFields"], value.Done, value.Total));
         IsLoaded = false;
         var service = snapshotService;
         var instId = instanceId;
@@ -447,6 +456,7 @@ public sealed partial class SaveEditorViewModel : ViewModelBase
                 var result = new SaveEntryViewModel[data.Entries.Count];
                 for (var i = 0; i < data.Entries.Count; i++)
                 {
+                    if (i % 256 == 0) progress.Report((i, result.Length));
                     result[i] = new SaveEntryViewModel(data.Entries[i], gameId, currentLocalization);
                 }
                 return (data, result);

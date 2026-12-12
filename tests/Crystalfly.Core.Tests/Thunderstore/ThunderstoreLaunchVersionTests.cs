@@ -63,6 +63,70 @@ public sealed partial class ThunderstoreTests
     }
 
     [Fact]
+    public async Task Dependency_repair_uses_only_missing_archives_and_preserves_unlisted_and_edited_mods()
+    {
+        var store = Store;
+        var (path, library) = await ArchiveAsync("Shared", ("shared.txt", "library"));
+        await store.ImportLocalAsync(path, library);
+        var main = Package("Main", "1.0.0", "Author-Shared-1.0.0");
+        var file = "BepInEx/plugins/Author-Main/main.txt";
+        var original = new ThunderstoreInstalledPackage
+        {
+            FullName = main.FullName, Version = "1.0.0", Dependencies = main.Latest!.Dependencies,
+            ArchiveSha256 = new string('A', 64), Files = [new(file, new string('B', 64))]
+        };
+        var unlisted = new ThunderstoreInstalledPackage
+            { FullName = "Author-Delisted", Version = "1.0.0", ArchiveSha256 = new string('C', 64), Pinned = true };
+        var loader = new ThunderstoreInstalledPackage
+        {
+            FullName = SilksongLoaderAdapter.PackageName, Version = SilksongLoaderAdapter.PackageVersion,
+            ArchiveSha256 = SilksongLoaderAdapter.Sha256, IsLoader = true, RuntimeVersion = SilksongLoaderAdapter.RuntimeVersion
+        };
+        var state = new ThunderstoreInstallState { Packages = [original, unlisted, loader] };
+        var receipt = Path.Combine(Instance.RootPath, ThunderstoreInstallService.MetadataDirectory, "installed.json");
+        await AtomicJsonStore.WriteAsync(receipt, state);
+        var userFile = Path.Combine(Instance.RootPath, file);
+        Directory.CreateDirectory(Path.GetDirectoryName(userFile)!);
+        await File.WriteAllTextAsync(userFile, "my changes");
+        var resolver = new ThunderstoreDependencyResolver(Catalog(main, library.Package with { Versions = [library.Version] }));
+        var plan = resolver.Resolve(GameId.Silksong, Instance.BuildId, [(original.FullName, original.Version)],
+            state.Packages, dependencyRepair: true);
+        Assert.Equal(library.Package.FullName, Assert.Single(plan.PackagesToFetch).Package.FullName);
+        Assert.DoesNotContain(plan.Packages, p => p.Package.FullName == unlisted.FullName);
+        var service = new ThunderstoreInstallService(Instance, store, () => false);
+        await service.InstallAsync(plan, offline: true, confirmUnverified: true);
+        var updated = await service.ReadStateAsync();
+        Assert.True(updated.Packages.Single(item => item.FullName == unlisted.FullName).Pinned);
+        Assert.True(updated.Packages.Single(item => item.FullName == library.Package.FullName).Enabled);
+        Assert.Equal("my changes", await File.ReadAllTextAsync(userFile));
+        Assert.Empty(LaunchPreflightEvaluator.GetDependencyIssues(
+            ThunderstoreReceiptProjection.Mods(updated, Instance.RootPath).InstalledReceipts));
+    }
+
+    [Fact]
+    public async Task Enabling_an_edited_mod_reports_a_state_change_conflict_without_recommending_removal()
+    {
+        var (path, item) = await ArchiveAsync("Disabled", ("asset.txt", "original"));
+        var store = Store;
+        await store.ImportLocalAsync(path, item);
+        var service = new ThunderstoreInstallService(Instance, store, () => false);
+        await service.InstallAsync(new(GameId.Silksong, Instance.BuildId, [item], []), offline: true);
+        await service.SetEnabledAsync(item.Package.FullName, false);
+        var file = Directory.GetFiles(Instance.RootPath, "asset.txt", SearchOption.AllDirectories).Single();
+        await File.WriteAllTextAsync(file, "my changes");
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => service.SetEnabledAsync(item.Package.FullName, true));
+        Assert.Contains("mod state", error.Message);
+        Assert.DoesNotContain("remov", error.Message);
+        var repair = new ThunderstoreInstallPlan(GameId.Silksong, Instance.BuildId,
+            [item with { PreviousVersion = item.Version.VersionNumber }], [])
+            { RequiredEnabled = [item.Package.FullName], IsDependencyRepair = true };
+        var blocked = await Assert.ThrowsAsync<InvalidDataException>(() => service.InstallAsync(repair, offline: true));
+        Assert.Contains("Dependency file was modified", blocked.Message);
+        Assert.False(Assert.Single((await service.ReadStateAsync()).Packages).Enabled);
+        Assert.Equal("my changes", await File.ReadAllTextAsync(file));
+    }
+
+    [Fact]
     public async Task Install_preserves_declared_minimum_but_modpacks_require_the_exact_version()
     {
         var store = Store;

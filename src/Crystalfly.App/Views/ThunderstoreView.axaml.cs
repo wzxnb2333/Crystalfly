@@ -30,6 +30,7 @@ public partial class ThunderstoreView : UserControl
         InitializeComponent();
         CatalogList.AddHandler(InputElement.PointerPressedEvent, OnCatalogPointerPressed, RoutingStrategies.Tunnel);
         InstalledList.AddHandler(InputElement.PointerPressedEvent, OnInstalledPointerPressed, RoutingStrategies.Tunnel);
+        InstalledDependencyGraph.FloatingInspector = SilksongGraphInspector;
         InstalledGraphHost.SizeChanged += (_, args) =>
             MainWindow.UpdateGraphInspectorBounds(SilksongGraphInspector, SilksongGraphInspectorScroll, args.NewSize.Height);
         initialized = true;
@@ -138,7 +139,7 @@ public partial class ThunderstoreView : UserControl
             await top.Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(path));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
-        { model.Error = exception.Message; }
+        { model.Error = model.Loc.ErrorMessageFor(exception); }
     }
     private void SelectCatalogPackage(object? sender, SelectionChangedEventArgs args)
     {

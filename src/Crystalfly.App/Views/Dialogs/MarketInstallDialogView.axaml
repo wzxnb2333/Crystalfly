@@ -20,8 +20,8 @@
                    TextWrapping="Wrap" />
         <TextBlock Grid.Row="1"
                    Classes="cfp-meta"
-                   Text="{Binding SelectionSummary}"
-                   MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectionSummary}"
+                   Name="MarketSelectionStatus" Text="{Binding SelectionStatus}"
+                   MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectionStatus}"
                    TextWrapping="Wrap" />
         <ScrollViewer Grid.Row="2"
                       VerticalScrollBarVisibility="Auto">
@@ -71,14 +71,13 @@
                 <StackPanel Spacing="8">
                     <TextBlock Classes="cfp-section-title"
                                Text="{Binding Main.Loc[InstallationPlan]}" />
-                    <u:LoadingContainer IsLoading="{Binding IsPlanLoading}"
-                                        LoadingMessage="{Binding Main.Loc[StatusChecking]}"
+                    <u:LoadingContainer IsLoading="{Binding IsBusy}"
                                         MinHeight="80"
                                         HorizontalContentAlignment="Stretch">
                         <ItemsControl ItemsSource="{Binding PlanItems}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:MarketInstallPlanItemViewModel">
-                                    <Grid ColumnDefinitions="84,*,Auto"
+                                    <Grid ColumnDefinitions="92,*,Auto"
                                           ColumnSpacing="12"
                                           MinHeight="48"
                                           Margin="0,4">

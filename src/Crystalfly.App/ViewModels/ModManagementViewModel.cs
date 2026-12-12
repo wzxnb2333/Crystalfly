@@ -286,7 +286,7 @@ public partial class ModManagementViewModel : ViewModelBase
             return;
         }
 
-        await dependencies.RunInstanceMutation(async record =>
+        await dependencies.RunInstanceMutation("LoadingModInstall", SelectedAvailableMod.Name, async record =>
         {
             var loader = await dependencies.CreateLoaderManager(record).GetReceiptAsync()
                 ?? throw new InvalidOperationException(Loc["LoaderRequired"]);
@@ -327,7 +327,7 @@ public partial class ModManagementViewModel : ViewModelBase
             dependencies.SetErrorMessage(Loc["NoUpdateAvailable"]);
             return;
         }
-        await dependencies.RunInstanceMutation(record =>
+        await dependencies.RunInstanceMutation("LoadingModChanges", manifest.Name, record =>
             dependencies.CreateModInstallService(record).UpdateAsync(manifest.Id));
     }
 
@@ -350,8 +350,8 @@ public partial class ModManagementViewModel : ViewModelBase
     }
 
     internal Task UninstallModAsync(InstanceRecord? target, string modId) =>
-        RunModMutationAsync(target, record =>
-            dependencies.CreateModManager(record).UninstallIgnoringDependentsAsync(modId, dependencies.LifetimeCancellation));
+        dependencies.RunInstanceMutation("LoadingModRemove", modId, record =>
+            dependencies.CreateModManager(record).UninstallIgnoringDependentsAsync(modId, dependencies.LifetimeCancellation), target);
 
     [RelayCommand]
     private async Task TakeOverSelectedModAsync()
@@ -364,8 +364,8 @@ public partial class ModManagementViewModel : ViewModelBase
     }
 
     internal Task TakeOverModAsync(InstanceRecord? target, string modId, ModDiscoveryEntry discovery) =>
-        RunModMutationAsync(target, record =>
-            dependencies.CreateModManager(record).TakeOverAsync(modId, discovery, dependencies.LifetimeCancellation));
+        dependencies.RunInstanceMutation("LoadingModTakeover", discovery.Name, record =>
+            dependencies.CreateModManager(record).TakeOverAsync(modId, discovery, dependencies.LifetimeCancellation), target);
 
     [RelayCommand]
     private async Task ToggleSelectedModPinnedAsync()
@@ -374,7 +374,7 @@ public partial class ModManagementViewModel : ViewModelBase
         {
             return;
         }
-        await dependencies.RunInstanceMutation(record =>
+        await dependencies.RunInstanceMutation(receipt.Pinned ? "LoadingModUnpin" : "LoadingModPin", receipt.Name, record =>
             dependencies.CreateModManager(record).SetPinnedAsync(receipt.Id, !receipt.Pinned));
     }
 
@@ -385,7 +385,7 @@ public partial class ModManagementViewModel : ViewModelBase
         {
             return;
         }
-        await dependencies.RunInstanceMutation(async record =>
+        await dependencies.RunInstanceMutation("LoadingModRepair", manifest.Name, async record =>
         {
             var manager = dependencies.CreateModManager(record);
             var plan = await manager.GetRepairPlanAsync(
@@ -416,8 +416,8 @@ public partial class ModManagementViewModel : ViewModelBase
     }
 
     internal Task AcceptLocalModFilesAsync(InstanceRecord? target, string modId) =>
-        RunModMutationAsync(target, record =>
-            dependencies.CreateModManager(record).AcceptCurrentLocalFilesAsync(modId, cancellationToken: dependencies.LifetimeCancellation));
+        dependencies.RunInstanceMutation("LoadingModAccept", modId, record =>
+            dependencies.CreateModManager(record).AcceptCurrentLocalFilesAsync(modId, cancellationToken: dependencies.LifetimeCancellation), target);
 
     [RelayCommand]
     private Task ReimportSelectedLocalModAsync()
@@ -438,13 +438,13 @@ public partial class ModManagementViewModel : ViewModelBase
             dependencies.SetErrorMessage(Loc["LocalModPathRequired"]);
             return Task.CompletedTask;
         }
-        return RunModMutationAsync(target, record =>
+        return dependencies.RunInstanceMutation("LoadingModImport", Path.GetFileName(submittedPath), record =>
         {
             var manager = dependencies.CreateModManager(record);
             return string.Equals(Path.GetExtension(submittedPath), ".dll", StringComparison.OrdinalIgnoreCase)
                 ? manager.ReimportLocalDllAsync(modId, submittedPath, dependencies.LifetimeCancellation)
                 : manager.ReimportLocalZipAsync(modId, submittedPath, dependencies.LifetimeCancellation);
-        });
+        }, target);
     }
 
     [RelayCommand]
@@ -505,11 +505,14 @@ public partial class ModManagementViewModel : ViewModelBase
         {
             order = order.Reverse().ToArray();
         }
-        return dependencies.RunInstanceMutation(async record =>
+        var changes = order.Where(mod => mod.Enabled != enabled).ToArray();
+        return dependencies.RunInstanceMutation(enabled ? "LoadingModEnable" : "LoadingModDisable", ModCount(changes.Length), async record =>
         {
             var manager = dependencies.CreateModManager(record);
-            foreach (var mod in order.Where(mod => mod.Enabled != enabled))
+            for (var i = 0; i < changes.Length; i++)
             {
+                var mod = changes[i];
+                dependencies.ReportStep($"{i + 1} / {changes.Length} · {mod.Name}");
                 if (enabled)
                 {
                     await manager.SetEnabledAsync(mod.Id, enabled: true);
@@ -531,10 +534,12 @@ public partial class ModManagementViewModel : ViewModelBase
             dependencies.SetErrorMessage(Loc["NoUpdateAvailable"]);
             return;
         }
-        await dependencies.RunInstanceMutation(async record =>
+        await dependencies.RunInstanceMutation("LoadingModChanges", ModCount(updates.Length), async record =>
         {
-            foreach (var mod in updates)
+            for (var i = 0; i < updates.Length; i++)
             {
+                var mod = updates[i];
+                dependencies.ReportStep($"{i + 1} / {updates.Length} · {mod.Name}");
                 await dependencies.CreateModInstallService(record).UpdateAsync(mod.CatalogManifest!.Id);
             }
         });
@@ -553,8 +558,8 @@ public partial class ModManagementViewModel : ViewModelBase
     }
 
     internal Task UninstallModsAsync(InstanceRecord? target, IReadOnlyList<string> selectedIds) =>
-        RunModMutationAsync(target, record =>
-            dependencies.CreateModManager(record).UninstallBatchAsync(selectedIds, dependencies.LifetimeCancellation));
+        dependencies.RunInstanceMutation("LoadingModRemove", ModCount(selectedIds.Count), record =>
+            dependencies.CreateModManager(record).UninstallBatchAsync(selectedIds, dependencies.LifetimeCancellation), target);
 
     public ModRemovalImpactPlan CreateModRemovalPlan(bool bulk)
     {
@@ -576,6 +581,7 @@ public partial class ModManagementViewModel : ViewModelBase
             ?? throw new InvalidOperationException(Loc["NoInstance"]);
         var installed = GetManagedModReceipts();
         var loaderIds = installed
+            .Where(mod => mod.Enabled)
             .Select(mod => mod.LoaderId)
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -642,7 +648,7 @@ public partial class ModManagementViewModel : ViewModelBase
             dependencies.SetErrorMessage(Loc["LocalModPathRequired"]);
             return;
         }
-        await RunModMutationAsync(target, async record =>
+        await dependencies.RunInstanceMutation("LoadingModImport", Path.GetFileName(submittedPath), async record =>
         {
             var loader = await dependencies.CreateLoaderManager(record).GetReceiptAsync(dependencies.LifetimeCancellation)
                 ?? throw new InvalidOperationException(Loc["LoaderRequired"]);
@@ -665,12 +671,10 @@ public partial class ModManagementViewModel : ViewModelBase
             {
                 LocalModPath = string.Empty;
             }
-        });
+        }, target);
     }
 
-    private Task RunModMutationAsync(InstanceRecord? target, Func<InstanceRecord, Task> operation) =>
-        target is null ? dependencies.RunInstanceMutation(operation)
-            : dependencies.RunTargetedInstanceMutation(target, operation);
+    private string ModCount(int count) => string.Format(Loc.Culture, Loc["SelectedModCount"], count);
 
     private void ApplyModFilters()
     {

@@ -34,6 +34,8 @@ public partial class MainViewModel
         var name = string.IsNullOrWhiteSpace(SpeedrunEnvironmentName)
             ? UniqueInstanceName(string.Format(Loc["SpeedrunDefaultNameFormat"], SelectedGameName))
             : SpeedrunEnvironmentName.Trim();
+        Loading.Start(Loc["LoadingSpeedrun"], name, Loc["LoadingSource"]);
+        var cloneProgress = Loading.TrackClone(Loc);
         IsBusy = true;
         ErrorMessage = null;
         try
@@ -46,7 +48,7 @@ public partial class MainViewModel
                 await EnsureTransactionsHealthyAsync(token);
                 clone = await Task.Run(() => InstanceCloneService.CloneAsync(
                     source.RootPath, name, Guid.NewGuid().ToString("N"), token,
-                    shareContent: true, customSpeedrun: true), token);
+                    shareContent: true, customSpeedrun: true, progress: cloneProgress), token);
             }, lifetimeCancellation.Token);
             SpeedrunEnvironmentName = string.Empty;
             await RefreshInstancesAsync(showBusy: false);

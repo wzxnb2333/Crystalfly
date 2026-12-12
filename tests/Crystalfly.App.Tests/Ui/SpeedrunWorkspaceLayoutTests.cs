@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -156,6 +157,167 @@ public sealed class SpeedrunWorkspaceLayoutTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(GameId.HollowKnight)]
+    [InlineData(GameId.Silksong)]
+    public async Task Speedrun_launch_targets_its_selection_after_home_selection_changes(GameId game)
+    {
+        using var directory = ViewModels.TempDirectory.Create();
+        var root = directory.DirectoryPath;
+        var launchedPaths = new List<string>();
+        await using var model = new MainViewModel(Path.Combine(root, "app"),
+            sharedLocalLowPathOverride: Path.Combine(root, "shared-saves"),
+            startGameProcessOverride: info =>
+            {
+                launchedPaths.Add(info.FileName);
+                throw new InvalidOperationException("Fixture launch intercepted");
+            });
+        if (game == GameId.Silksong)
+        {
+            await model.SelectGameCommand.ExecuteAsync(game.ToString());
+            await model.WaitForGameInstanceRefreshAsync();
+        }
+        model.VersionRoot = Path.Combine(root, "versions");
+        model.Settings.SelectedMotionPreference = new(UiMotionPreference.Off, "");
+        var definition = GameDefinition.Get(game);
+        var items = new List<InstanceItemViewModel>();
+        foreach (var name in new[] { "home", "speedrun" })
+        {
+            var gameRoot = Path.Combine(model.VersionRoot, name);
+            var managed = Path.Combine(gameRoot, definition.DataDirectoryName, "Managed");
+            Directory.CreateDirectory(managed);
+            File.Copy(typeof(SpeedrunWorkspaceLayoutTests).Assembly.Location, Path.Combine(managed, "Assembly-CSharp.dll"));
+            await File.WriteAllTextAsync(Path.Combine(gameRoot, definition.ExecutableName), "fixture");
+            await File.WriteAllTextAsync(Path.Combine(gameRoot, definition.GlobalGameManagersPath), "fixture");
+            var record = new InstanceRecord
+            {
+                Id = name, Name = name, RootPath = gameRoot, GameId = game, BuildId = "unknown",
+                Purpose = name == "home" ? InstancePurpose.General : InstancePurpose.CustomSpeedrun,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            await InstanceSidecar.SaveAsync(record);
+            var stateRoot = new CrystalflyPaths(Path.Combine(root, "app"), false)
+                .GetVersionDataRoot(model.VersionRoot, game);
+            Directory.CreateDirectory(Path.Combine(stateRoot, "instances", record.Id, "local-low"));
+            var item = new InstanceItemViewModel(record, record.BuildId, "Vanilla", 0);
+            model.Instances.Instances.Add(item);
+            items.Add(item);
+        }
+        model.Instances.SpeedrunInstances.Add(items[1]);
+        model.SelectedSpeedrunInstance = items[1];
+        model.SelectedInstance = items[0];
+        model.CurrentPage = "Launch";
+        var window = new MainWindow { Width = 1100, Height = 720 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            model.CurrentPage = "Speedrun";
+            var launch = window.GetVisualDescendants().OfType<Button>().Single(button =>
+                Equals(button.Content, model.SpeedrunLaunchLabel) && button.Classes.Contains("cfp-primary"));
+            launch.BringIntoView();
+            UiInteraction.Click(window, launch);
+            await UiInteraction.UntilAsync(() => !model.IsBusy && (launchedPaths.Count == 1 || model.ErrorMessage is not null));
+            Assert.True(launchedPaths.Count == 1, model.ErrorMessage);
+            Assert.Equal(Path.Combine(items[1].RootPath, definition.ExecutableName), launchedPaths[0]);
+            Assert.Equal(model.Loc.ErrorMessageFor(new InvalidOperationException("Fixture launch intercepted")), model.ErrorMessage);
+
+            model.CurrentPage = "Launch";
+            model.SelectedInstance = items[0];
+            await model.LaunchGameCommand.ExecuteAsync(null);
+            Assert.Equal(Path.Combine(items[0].RootPath, definition.ExecutableName), launchedPaths[1]);
+
+            model.SelectedSpeedrunInstance = null;
+            await model.LaunchSpeedrunGameCommand.ExecuteAsync(null);
+            Assert.Equal(2, launchedPaths.Count);
+            Assert.Equal(model.Loc["SpeedrunNoInstance"], model.ErrorMessage);
+        }
+        finally
+        {
+            CloseImmediately(window);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(GameId.HollowKnight)]
+    [InlineData(GameId.Silksong)]
+    public async Task LiveSplit_favorites_picker_adds_multiple_files_and_handles_duplicates_and_cancel(GameId game)
+    {
+        using var directory = ViewModels.TempDirectory.Create();
+        var root = directory.DirectoryPath;
+        await using var model = new MainViewModel(root) { CurrentPage = "Speedrun" };
+        if (game == GameId.Silksong)
+        {
+            await model.SelectGameCommand.ExecuteAsync(game.ToString());
+            await model.WaitForGameInstanceRefreshAsync();
+        }
+        model.Settings.SelectedMotionPreference = new(UiMotionPreference.Off, "");
+        var paths = new[] { Path.Combine(root, "任意百分比.lss"), Path.Combine(root, "全首领.LSS") };
+        var files = new List<IStorageFile>();
+        foreach (var path in paths)
+        {
+            await File.WriteAllTextAsync(path, "<Run />");
+            var file = DispatchProxy.Create<IStorageFile, DocumentationScreenshotTests.PresetPickerFile>();
+            ((DocumentationScreenshotTests.PresetPickerFile)file).LocalPath = path;
+            files.Add(file);
+        }
+        var storage = DispatchProxy.Create<IStorageProvider, LiveSplitPicker>();
+        var picker = (LiveSplitPicker)storage;
+        picker.Selection = [files[0], files[1], files[0]];
+        var window = new MainWindow { Width = 1100, Height = 720 };
+        Assert.Single(typeof(TopLevel).GetFields(BindingFlags.Instance | BindingFlags.NonPublic),
+            field => field.FieldType == typeof(IStorageProvider)).SetValue(window, storage);
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            UiInteraction.Layout(window);
+            var add = window.FindControl<Border>("LiveSplitFavoritesPanel")!
+                .GetVisualDescendants().OfType<Button>().Single();
+            UiInteraction.Click(window, add);
+            Assert.True(picker.Options!.AllowMultiple);
+            Assert.Equal(["*.lss"], picker.Options.FileTypeFilter!.Single().Patterns);
+            Assert.Equal(paths, model.LiveSplitFavorites.Select(item => item.Path));
+            Assert.Null(model.ErrorMessage);
+
+            UiInteraction.Click(window, add);
+            Assert.Equal(paths, model.LiveSplitFavorites.Select(item => item.Path));
+            picker.Selection = [];
+            UiInteraction.Click(window, add);
+            Assert.Equal(paths, model.LiveSplitFavorites.Select(item => item.Path));
+            Assert.Null(model.ErrorMessage);
+        }
+        finally
+        {
+            CloseImmediately(window);
+        }
+        await model.DisposeAsync();
+        var settings = await CrystalflySettingsStore.LoadAsync(Path.Combine(root, "settings.json"));
+        Assert.Equal(paths, settings.LiveSplitFavoritePaths);
+    }
+
+    public class LiveSplitPicker : DispatchProxy
+    {
+        public IReadOnlyList<IStorageFile> Selection { get; set; } = [];
+        public FilePickerOpenOptions? Options { get; private set; }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            switch (targetMethod?.Name)
+            {
+                case "get_CanOpen":
+                    return true;
+                case nameof(IStorageProvider.OpenFilePickerAsync):
+                    Options = (FilePickerOpenOptions)args![0]!;
+                    return Task.FromResult(Selection);
+                case nameof(IDisposable.Dispose):
+                    return null;
+                default:
+                    throw new NotSupportedException(targetMethod?.Name);
+            }
+        }
+    }
+
     [AvaloniaFact]
     public async Task Activity_tab_renders_the_cached_viewport_and_keeps_its_refresh_when_reopened()
     {
@@ -251,19 +413,27 @@ public sealed class SpeedrunWorkspaceLayoutTests
 
     [AvaloniaTheory]
     [InlineData(900, 0, UiLanguage.SimplifiedChinese)]
+    [InlineData(900, 6, UiLanguage.SimplifiedChinese)]
     [InlineData(900, 24, UiLanguage.English)]
     [InlineData(1400, 8, UiLanguage.SimplifiedChinese)]
     public async Task Favorites_use_an_aligned_right_sidebar_and_scroll_independently(
         double width, int count, UiLanguage language)
     {
-        await using var viewModel = new MainViewModel(Path.Combine(Path.GetTempPath(), "crystalfly-ui", Guid.NewGuid().ToString("N")))
+        using var directory = ViewModels.TempDirectory.Create();
+        await using var viewModel = new MainViewModel(directory.DirectoryPath)
         {
             CurrentPage = "Speedrun"
         };
         viewModel.Loc.Apply(language);
+        viewModel.Settings.SelectedMotionPreference = new(UiMotionPreference.Off, "");
+        string[] names = ["更细的any", "苦痛之路", "2房+3房+4房与更多的长文件名", "3房+4房", "4房", "4房后半"];
         for (int index = 0; index < count; index++)
         {
-            viewModel.LiveSplitFavorites.Add(new(Path.Combine(Path.GetTempPath(), $"very-long-splits-file-name-{index}.lss")));
+            var name = language == UiLanguage.SimplifiedChinese
+                ? names[index % names.Length] : "very-long-splits-file-name";
+            var path = Path.Combine(directory.DirectoryPath, $"{name}-{index}.lss");
+            await File.WriteAllTextAsync(path, "<Run />");
+            Assert.True(viewModel.TryAddLiveSplitFavorite(path));
         }
         var window = new MainWindow { Width = width, Height = 720 };
         window.Show();
@@ -273,6 +443,11 @@ public sealed class SpeedrunWorkspaceLayoutTests
 
         try
         {
+            foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
+            {
+                window.RequestedThemeVariant = theme;
+                UiInteraction.Capture(window, $"LiveSplitFavorites-{width}-{count}-{theme.Key}");
+            }
             var favorites = window.FindControl<Border>("LiveSplitFavoritesPanel")!;
             var items = window.FindControl<ItemsControl>("LiveSplitFavoritesItems")!;
             var workspace = window.FindControl<ScrollViewer>("SpeedrunWorkspace")!;
@@ -296,11 +471,30 @@ public sealed class SpeedrunWorkspaceLayoutTests
                 .Where(button => button.Tag is string && !button.Classes.Contains("cfp-icon"))
                 .ToArray();
             Assert.Equal(count, buttons.Length);
+            var add = favorites.GetVisualDescendants().OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == viewModel.Loc["LiveSplitFavoriteAdd"]);
+            var addBounds = UiInteraction.Bounds(add, window);
+            var viewport = UiInteraction.Bounds(favoritesScroll, window);
             foreach (var button in buttons)
             {
                 var origin = Assert.IsType<Point>(button.TranslatePoint(default, favorites));
                 Assert.True(origin.X >= 0 && origin.X + button.Bounds.Width <= favorites.Bounds.Width);
                 Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button)));
+                var remove = ((Grid)button.Parent!).Children.OfType<Button>().Single(item => item != button);
+                var openBounds = UiInteraction.Bounds(button, window);
+                var removeBounds = UiInteraction.Bounds(remove, window);
+                TestContext.Current.TestOutputHelper?.WriteLine($"Open {openBounds}, remove {removeBounds}, add {addBounds}.");
+                Assert.Equal(addBounds.Right, removeBounds.Right, 1);
+                Assert.Equal(36, openBounds.Height);
+                Assert.Equal(openBounds.Top, removeBounds.Top, 1);
+                Assert.Equal(openBounds.Bottom, removeBounds.Bottom, 1);
+                Assert.Equal(8, removeBounds.Left - openBounds.Right, 1);
+                Assert.Equal(button.CornerRadius, remove.CornerRadius);
+                if (viewport.Contains(openBounds) && viewport.Contains(removeBounds))
+                {
+                    UiInteraction.Hit(window, button, openBounds.Center);
+                    UiInteraction.Hit(window, remove, removeBounds.Center);
+                }
             }
             if (count > 1)
             {
@@ -326,6 +520,17 @@ public sealed class SpeedrunWorkspaceLayoutTests
                 using var frame = window.CaptureRenderedFrame();
                 Assert.NotNull(frame);
                 frame.Save(Path.Combine(output, $"SpeedrunEnvironment-{width}-{count}.png"), new PngBitmapEncoderOptions());
+            }
+            if (count > 0)
+            {
+                favoritesScroll.Offset = default;
+                UiInteraction.Layout(window);
+                var first = buttons[0];
+                var remove = ((Grid)first.Parent!).Children.OfType<Button>().Single(item => item != first);
+                UiInteraction.Click(window, remove);
+                Assert.Equal(count - 1, viewModel.LiveSplitFavorites.Count);
+                Assert.DoesNotContain(viewModel.LiveSplitFavorites, item => item.Path == (string)first.Tag!);
+                Assert.Null(viewModel.ErrorMessage);
             }
         }
         finally

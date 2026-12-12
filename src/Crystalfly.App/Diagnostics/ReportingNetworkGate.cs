@@ -11,6 +11,8 @@ internal sealed class ReportingNetworkGate : INetworkStatusListener, IDisposable
     private TaskCompletionSource changed = NewSignal();
 
     public bool Online { get { lock (sync) return allowed && DateTimeOffset.UtcNow >= retryAt; } }
+    public bool IsDeferred { get { lock (sync) return DateTimeOffset.UtcNow < retryAt; } }
+    public SemaphoreSlim Delivery { get; } = new(1, 1);
     public CancellationToken RequestCancellation { get { lock (sync) return requests.Token; } }
 
     public void SetAllowed(bool value)

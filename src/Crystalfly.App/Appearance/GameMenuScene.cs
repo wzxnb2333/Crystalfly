@@ -16,6 +16,8 @@ public sealed class GameMenuScene : IDisposable
         CachePath = cachePath;
     }
 
+    internal Lock RenderLock { get; } = new();
+    internal bool IsDisposed => layers.Count == 0;
     internal GameId Game { get; }
     internal string CachePath { get; }
     internal Bitmap Background => layers["background.png"];
@@ -85,7 +87,10 @@ public sealed class GameMenuScene : IDisposable
 
     public void Dispose()
     {
-        foreach (var bitmap in layers.Values) bitmap.Dispose();
-        layers.Clear();
+        lock (RenderLock)
+        {
+            foreach (var bitmap in layers.Values) bitmap.Dispose();
+            layers.Clear();
+        }
     }
 }

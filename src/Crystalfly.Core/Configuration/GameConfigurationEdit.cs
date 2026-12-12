@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Crystalfly.Core.Instances;
@@ -15,6 +16,7 @@ public sealed class GameConfigurationEdit
     // A second editor must not recover a transaction still being written by the first.
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private readonly string root;
+    private readonly string stateRoot;
     private readonly GameId game;
     private FileState ini;
     private FileState display;
@@ -22,11 +24,13 @@ public sealed class GameConfigurationEdit
     private bool preserveDisplayBackup;
 
     public IniDocument Document { get; }
+    public bool HasIniFile => ini.Bytes is not null;
     public GameDisplaySettings Display { get; private set; }
 
     private GameConfigurationEdit(string root, GameId game, FileState ini, FileState display)
     {
         this.root = root;
+        stateRoot = Path.GetDirectoryName(display.FilePath)!;
         this.game = game;
         this.ini = ini;
         this.display = display;
@@ -61,16 +65,12 @@ public sealed class GameConfigurationEdit
     {
         iniPath = Path.GetFullPath(iniPath);
         displayPath = Path.GetFullPath(displayPath);
-        var root = Path.GetDirectoryName(displayPath)!;
-        var relative = Path.GetRelativePath(root, iniPath);
-        if (Path.IsPathRooted(relative) || relative.Split(Path.DirectorySeparatorChar).Contains("..")
-            || string.Equals(iniPath, displayPath, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Configuration files must be distinct and belong to one instance.");
-
+        var stateRoot = Path.GetDirectoryName(displayPath)!;
         await Gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            await RecoverAsync(root, token).ConfigureAwait(false);
+            var root = await ResolveTransactionRootAsync(iniPath, displayPath, game, token).ConfigureAwait(false);
+            await RecoverAsync(stateRoot, token).ConfigureAwait(false);
             return new GameConfigurationEdit(root, game,
                 await FileState.ReadAsync(iniPath, token).ConfigureAwait(false),
                 await FileState.ReadAsync(displayPath, token).ConfigureAwait(false));
@@ -78,6 +78,44 @@ public sealed class GameConfigurationEdit
         catch (JsonException ex)
         {
             throw new InvalidDataException("Invalid instance configuration.", ex);
+        }
+        finally { Gate.Release(); }
+    }
+
+    private static async Task<string> ResolveTransactionRootAsync(
+        string iniPath, string displayPath, GameId game, CancellationToken token)
+    {
+        const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+        var state = Path.GetDirectoryName(displayPath)!;
+        var relative = Path.GetRelativePath(state, iniPath);
+        if (!Path.IsPathRooted(relative) && !relative.Split(Path.DirectorySeparatorChar).Contains("..")
+            && !string.Equals(iniPath, displayPath, comparison))
+            return state;
+
+        // HK stores its writable Config.ini in the game directory. Only permit this
+        // exact game/metadata pairing in the same library, never an arbitrary common root.
+        var gameRoot = Directory.GetParent(iniPath)?.Parent;
+        if (game == GameId.HollowKnight && gameRoot?.Parent is { } library
+            && !string.Equals(gameRoot.Name, ".crystalfly", comparison)
+            && string.Equals(iniPath, Path.Combine(gameRoot.FullName, GameDefinition.HollowKnight.DataDirectoryName, "Config.ini"), comparison)
+            && string.Equals(displayPath, GameDisplaySettingsStore.GetPath(state), comparison)
+            && string.Equals(state, Path.GetDirectoryName(InstanceSidecar.GetMetadataPath(gameRoot.FullName, Path.GetFileName(state))), comparison))
+        {
+            var marker = await InstanceSidecar.ReadMarkerInstanceIdAsync(gameRoot.FullName, token).ConfigureAwait(false);
+            if (marker is null || string.Equals(marker, Path.GetFileName(state), comparison)) return library.FullName;
+        }
+        throw new InvalidDataException("Configuration files must be distinct and belong to one instance.");
+    }
+
+    public static async Task<GameDisplaySettings> LoadDisplayForLaunchAsync(
+        string stateRoot, GameId game, CancellationToken token = default)
+    {
+        await Gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await RecoverAsync(stateRoot, token).ConfigureAwait(false);
+            return await GameDisplaySettingsStore.LoadAsync(GameDisplaySettingsStore.GetPath(stateRoot), game, token)
+                .ConfigureAwait(false);
         }
         finally { Gate.Release(); }
     }
@@ -92,18 +130,21 @@ public sealed class GameConfigurationEdit
             var writeIni = text != savedText;
             var writeDisplay = settings != Display;
             if (!writeIni && !writeDisplay) return;
-            await RecoverAsync(root, token).ConfigureAwait(false);
+            if (root != stateRoot)
+                await ResolveTransactionRootAsync(ini.FilePath, display.FilePath, game, token).ConfigureAwait(false);
+            await RecoverAsync(stateRoot, token).ConfigureAwait(false);
+            var originals = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
             var staging = Directory.CreateTempSubdirectory("Crystalfly-config-").FullName;
             try
             {
-                var nextIni = writeIni ? await ini.StageAsync(root, staging, Encoding.UTF8.GetBytes(text), false, token)
+                var nextIni = writeIni ? await ini.StageAsync(root, staging, originals, Encoding.UTF8.GetBytes(text), false, token)
                     .ConfigureAwait(false) : ini;
-                var nextDisplay = writeDisplay ? await display.StageAsync(root, staging,
+                var nextDisplay = writeDisplay ? await display.StageAsync(root, staging, originals,
                     JsonSerializer.SerializeToUtf8Bytes(settings, CrystalflyJson.Options), preserveDisplayBackup, token)
                     .ConfigureAwait(false) : display;
                 if (writeIni) await ini.CheckUnchangedAsync(token).ConfigureAwait(false);
                 if (writeDisplay) await display.CheckUnchangedAsync(token).ConfigureAwait(false);
-                await FileTransaction.ApplyDirectoryAsync(staging, root, JournalPath(root), "game-configuration", token)
+                await FileTransaction.ApplyConfigurationAsync(staging, root, JournalPath(stateRoot), originals, token)
                     .ConfigureAwait(false);
                 ini = nextIni;
                 display = nextDisplay;
@@ -155,14 +196,20 @@ public sealed class GameConfigurationEdit
             static bool Same(byte[]? a, byte[]? b) => a is null ? b is null : b is not null && a.AsSpan().SequenceEqual(b);
         }
 
-        public async Task<FileState> StageAsync(string root, string staging, byte[] bytes, bool retainBackup,
-            CancellationToken token)
+        public async Task<FileState> StageAsync(string root, string staging, Dictionary<string, string?> originals,
+            byte[] bytes, bool retainBackup, CancellationToken token)
         {
-            var path = Path.Combine(staging, Path.GetRelativePath(root, FilePath));
+            static string? Hash(byte[]? value) => value is null ? null : Convert.ToHexString(SHA256.HashData(value));
+            var relative = Path.GetRelativePath(root, FilePath);
+            originals.Add(relative, Hash(Bytes));
+            var path = Path.Combine(staging, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllBytesAsync(path, bytes, token).ConfigureAwait(false);
             if (!retainBackup && Bytes is not null)
+            {
+                originals.Add(relative + ".bak", Hash(Backup));
                 await File.WriteAllBytesAsync(path + ".bak", Bytes, token).ConfigureAwait(false);
+            }
             return new FileState(FilePath, bytes, retainBackup ? Backup : Bytes ?? Backup);
         }
     }

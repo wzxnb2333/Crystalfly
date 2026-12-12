@@ -8,13 +8,133 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
+using Crystalfly.App.Views.Dialogs;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Configuration;
+using Crystalfly.App.Theming;
+using Lucide.Avalonia;
 
 namespace Crystalfly.App.Tests.Ui;
 
 public sealed partial class DocumentationScreenshotTests
 {
+    [AvaloniaTheory]
+    [InlineData(InstancePurpose.OfficialSpeedrun, true, true)]
+    [InlineData(InstancePurpose.CustomSpeedrun, true, true)]
+    [InlineData(InstancePurpose.General, true, false)]
+    [InlineData(InstancePurpose.OfficialSpeedrun, false, false)]
+    public async Task Shared_clone_warns_only_for_speedrun_sources(InstancePurpose purpose, bool shared, bool expectNotice)
+    {
+        await using var fixture = CreateFixture();
+        await fixture.PrepareAsync(ScreenshotState.InstanceSelection);
+        var model = fixture.ViewModel;
+        var window = fixture.Window;
+        var instance = fixture.Instance with { Record = fixture.Instance.Record with
+        {
+            Purpose = purpose, Name = purpose == InstancePurpose.General ? "速通练习" : "练习",
+            GameId = purpose == InstancePurpose.CustomSpeedrun ? GameId.Silksong : GameId.HollowKnight
+        } };
+        model.Instances.Instances.Clear();
+        model.Instances.Instances.Add(instance);
+        model.Instances.ApplyInstanceFilter();
+        window.Show();
+        window.DataContext = model;
+        UiInteraction.Layout(window);
+        var action = window.GetVisualDescendants().OfType<Button>().Single(button =>
+            ReferenceEquals(button.DataContext, instance) && AutomationProperties.GetName(button) ==
+                model.Loc[shared ? "CloneSharedInstance" : "CloneIndependentInstance"]);
+        window.MouseMove(UiInteraction.Bounds(action, window).Center);
+        UiInteraction.Click(window, action);
+        await UiInteraction.UntilAsync(() => window.GetVisualDescendants().OfType<TextInputDialogView>().Any());
+        UiInteraction.Layout(window);
+        var dialog = window.GetVisualDescendants().OfType<TextInputDialogView>().Single();
+        var hint = model.Loc[shared ? "CloneSharedHint" : "CloneIndependentHint"];
+        var message = dialog.GetVisualDescendants().OfType<TextBlock>().Single(block =>
+            block.IsEffectivelyVisible && block.Text?.Contains(hint, StringComparison.Ordinal) == true);
+        Assert.Equal(expectNotice, message.Text!.Contains(model.Loc["CloneSpeedrunHint"], StringComparison.Ordinal));
+        if (expectNotice) UiInteraction.Capture(window, $"clone-{purpose}");
+        UiInteraction.Click(window, dialog.GetVisualDescendants().OfType<Button>().Single(button =>
+            AutomationProperties.GetName(button) == model.Loc["Cancel"]));
+        await UiInteraction.UntilAsync(() => !window.GetVisualDescendants().Contains(dialog));
+        Assert.Same(instance, Assert.Single(model.Instances.Instances));
+        Assert.False(model.IsBusy);
+    }
+
+    [AvaloniaFact]
+    public async Task Instance_role_icons_show_lineage_independently_of_storage_and_keep_row_clicks()
+    {
+        await using var fixture = CreateFixture();
+        await fixture.PrepareAsync(ScreenshotState.InstanceSelection);
+        var model = fixture.ViewModel;
+        InstanceItemViewModel Item(string name, string? parent = null, bool shared = false) =>
+            fixture.Instance with { Record = fixture.Instance.Record with
+            {
+                Id = name, Name = name, ParentInstanceId = parent, ParentInstanceName = parent, UsesSharedContent = shared
+            } };
+        var root = Item("Hollow Knight", shared: true);
+        var child = Item("模组练习", root.Id, true);
+        var branch = Item("速通练习", root.Id, true);
+        var leaf = Item("速通练习 副本", branch.Id);
+        var solo = Item("Hollow Knight 原版");
+        var expected = new Dictionary<string, LucideIconKind>
+        {
+            [root.Id] = LucideIconKind.Network, [child.Id] = LucideIconKind.CornerDownRight,
+            [branch.Id] = LucideIconKind.GitBranch, [leaf.Id] = LucideIconKind.CornerDownRight,
+            [solo.Id] = LucideIconKind.Box
+        };
+        model.Instances.Instances.Clear();
+        foreach (var row in new[] { root, child, branch, leaf, solo }) model.Instances.Instances.Add(row);
+        model.Instances.SelectedGameDirectory!.InstanceCount = expected.Count;
+        model.Instances.ApplyInstanceFilter();
+        Assert.Equal(model.Loc["InstanceStandalone"], solo.StorageSummary);
+        Assert.Contains(model.Loc["InstanceChild"], leaf.StorageSummary);
+        Assert.Contains(model.Loc["InstanceIndependentMode"], leaf.StorageSummary);
+        var window = fixture.Window;
+        window.Width = 1100;
+        window.Height = 720;
+        window.Show();
+        window.DataContext = model;
+        var previous = Application.Current!.RequestedThemeVariant;
+        var resources = Application.Current.Resources.ThemeDictionaries;
+        resources.TryGetValue(GameThemeResources.Silksong, out var originalTheme);
+        try
+        {
+            GameThemeResources.Apply(UiTheme.Silksong, "#DBC9AF");
+            foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark, GameThemeResources.Silksong })
+            {
+                Application.Current.RequestedThemeVariant = theme;
+                UiInteraction.Layout(window);
+                var icons = window.GetVisualDescendants().OfType<LucideIcon>()
+                    .Where(icon => icon.Classes.Contains("cfp-instance-role") && icon.IsEffectivelyVisible).ToArray();
+                Assert.Equal(expected.Count, icons.Length);
+                Assert.Equal(4, icons.Select(icon => icon.Foreground?.ToString()).Distinct().Count());
+                foreach (var icon in icons)
+                {
+                    var item = Assert.IsType<InstanceItemViewModel>(icon.DataContext);
+                    Assert.Equal(expected[item.Id], icon.Kind);
+                    var row = icon.GetVisualAncestors().OfType<Grid>().Single(grid => grid.Classes.Contains("cfp-instance-row"));
+                    var button = row.Children.OfType<Button>().Single(control => control.Classes.Contains("cfp-instance-main"));
+                    UiInteraction.Hit(window, button, UiInteraction.Bounds(icon, window).Center);
+                }
+                UiInteraction.Capture(window, $"instance-roles-{theme.Key}");
+            }
+
+            var target = window.GetVisualDescendants().OfType<LucideIcon>().Single(icon =>
+                icon.Classes.Contains("cfp-instance-role") && ReferenceEquals(icon.DataContext, leaf));
+            var main = target.GetVisualAncestors().OfType<Grid>().Single(grid => grid.Classes.Contains("cfp-instance-row"))
+                .Children.OfType<Button>().Single(button => button.Classes.Contains("cfp-instance-main"));
+            UiInteraction.Click(window, main, UiInteraction.Bounds(target, window).Center);
+            Assert.Same(leaf, model.SelectedInstance);
+            Assert.Equal("Launch", model.CurrentPage);
+        }
+        finally
+        {
+            Application.Current.RequestedThemeVariant = previous;
+            if (originalTheme is null) resources.Remove(GameThemeResources.Silksong);
+            else resources[GameThemeResources.Silksong] = originalTheme;
+        }
+    }
+
     [AvaloniaFact]
     [Trait("Category", "VisualScan")]
     public async Task Deep_instance_hierarchy_reference_keeps_connectors_joined()

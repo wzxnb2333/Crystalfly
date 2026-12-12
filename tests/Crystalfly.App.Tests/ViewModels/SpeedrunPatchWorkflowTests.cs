@@ -72,8 +72,14 @@ public sealed class SpeedrunPatchWorkflowTests : IDisposable
 
         vm.IsMultiSaveStatesModeSelected = true;
         await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        vm.SelectedSpeedrunInstance = second;
-        handler.Resume.SetResult();
+        try
+        {
+            await WaitForAsync(() => vm.Loading.Detail.Contains(multi.Name, StringComparison.Ordinal));
+            Assert.Contains("1 / 1", vm.Loading.Detail);
+            Assert.Contains(first.Name, vm.Loading.Title);
+            vm.SelectedSpeedrunInstance = second;
+        }
+        finally { handler.Resume.TrySetResult(); }
         await WaitForAsync(() => !vm.IsBusy && vm.IsRuntimePatchesConfigurationEditable);
 
         Assert.Null(vm.ErrorMessage);

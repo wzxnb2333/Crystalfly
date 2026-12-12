@@ -164,11 +164,17 @@ public sealed partial class ThunderstoreViewModel
     };
 
     [RelayCommand(CanExecute = nameof(CanManage))]
-    private Task CheckInstalledHealthAsync() => RunAsync(async () =>
+    private Task CheckInstalledHealthAsync() => RunAsync("LoadingCheckMods", getTarget()?.Name, async () =>
     {
         var target = RequireTarget();
         var context = generation;
-        var reports = await new ThunderstoreInstallService(target, store).AssessHealthAsync();
+        var service = new ThunderstoreInstallService(target, store);
+        var state = await service.ReadStateAsync();
+        var progress = Loading.Track<int>(count => $"{count} / {state.Packages.Count}");
+        var completed = 0;
+        progress.Report(0);
+        var reports = await service.AssessHealthAsync(state,
+            packageChecked: () => progress.Report(Interlocked.Increment(ref completed)));
         if (context != generation || getTarget() != target) return;
         installedHealth = reports.ToDictionary(item => item.ModId, StringComparer.OrdinalIgnoreCase);
         FilterInstalled();
@@ -179,9 +185,10 @@ public sealed partial class ThunderstoreViewModel
     private Task EnableInstalledSelectedAsync() => ChangeInstalledSelectedAsync(true);
     [RelayCommand(CanExecute = nameof(CanManageSelectedInstalled))]
     private Task DisableInstalledSelectedAsync() => ChangeInstalledSelectedAsync(false);
-    private Task ChangeInstalledSelectedAsync(bool enabled) => RunAsync(async () =>
+    private Task ChangeInstalledSelectedAsync(bool enabled) => RunAsync(enabled ? "LoadingModEnable" : "LoadingModDisable", ModCount(selectedInstalled.Count), async () =>
     {
         await new ThunderstoreInstallService(RequireTarget(), store).SetEnabledAsync(selectedInstalled.ToArray(), enabled);
+        Loading.Step(loc["LoadingCheckMods"]);
         await RefreshInstalledAsync();
         await refreshInstance();
     });
@@ -194,7 +201,7 @@ public sealed partial class ThunderstoreViewModel
         PendingUninstall = string.Join("\n", names);
     }
     [RelayCommand(CanExecute = nameof(CanManageSelectedInstalled))]
-    private Task UpdateInstalledSelectedAsync() => RunAsync(async () =>
+    private Task UpdateInstalledSelectedAsync() => RunAsync("LoadingInstallPlan", ModCount(selectedInstalled.Count), async () =>
     {
         var target = RequireTarget();
         var context = generation;
@@ -301,7 +308,7 @@ public sealed partial class ThunderstoreViewModel
             if (ReferenceEquals(InstalledGraph, graph)) await DependencyGraphLayoutStore.WriteAsync(path, layout);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        { Error = exception.Message; }
+        { Error = loc.ErrorMessageFor(exception); }
         finally { installedLayoutGate.Release(); }
     }
 

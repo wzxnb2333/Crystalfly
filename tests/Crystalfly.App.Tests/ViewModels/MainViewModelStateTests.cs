@@ -1567,6 +1567,33 @@ public sealed class MainViewModelStateTests : IDisposable
     }
 
     [Fact]
+    public async Task Vanilla_label_follows_language_without_changing_speedrun_source()
+    {
+        using var test = new TestDirectory();
+        var source = Instance("source", test.CreateDirectory("versions", "source"));
+        var modded = Instance("modded", test.CreateDirectory("versions", "modded"));
+        await using var model = new MainViewModel(test.CreateDirectory("app-data"));
+        SetCatalog(model, new GameCatalog
+        {
+            SpeedrunTemplates = [new SpeedrunTemplate { Id = "practice", Name = "Practice", BuildId = source.BuildId }]
+        });
+        SetPrivateField(model, "lastInstanceProjection", new (InstanceRecord, LoaderState, InstalledPackageReceipt?, int)[]
+        {
+            (source, LoaderState.Vanilla, null, 0),
+            (modded, LoaderState.BepInEx, new InstalledPackageReceipt { PackageId = "bepinex" }, 0)
+        });
+
+        foreach (var (language, label) in new[] { (UiLanguage.English, "Vanilla"), (UiLanguage.SimplifiedChinese, "原版") })
+        {
+            InvokeApplyLanguage(model, language);
+            var available = Assert.Single(model.SpeedrunSourceInstances);
+            Assert.Equal(source.Id, available.Id);
+            Assert.Equal(label, available.LoaderDisplay);
+            Assert.Equal("bepinex", model.Instances.Instances.Single(item => item.Id == modded.Id).LoaderDisplay);
+        }
+    }
+
+    [Fact]
     public async Task Vanilla_instance_does_not_offer_external_adoption()
     {
         using var test = new TestDirectory();
@@ -2096,7 +2123,7 @@ public sealed class MainViewModelStateTests : IDisposable
 
         await viewModel.SignInWithQrCommand.ExecuteAsync(null);
 
-        Assert.Equal(string.Format(viewModel.Loc.Culture, viewModel.Loc["SteamErrorPrefix"], "poll failed"), viewModel.ErrorMessage);
+        Assert.Equal(string.Format(viewModel.Loc.Culture, viewModel.Loc["SteamErrorPrefix"], "登录状态查询失败。"), viewModel.ErrorMessage);
         Assert.Equal(viewModel.Loc["SteamNotSignedIn"], viewModel.SteamStatus);
         Assert.False(viewModel.IsSteamLoggedIn);
     }
@@ -2143,7 +2170,7 @@ public sealed class MainViewModelStateTests : IDisposable
 
         await viewModel.SignInWithPasswordCommand.ExecuteAsync(null);
 
-        Assert.Equal(string.Format(viewModel.Loc.Culture, viewModel.Loc["SteamErrorPrefix"], "bad password"), viewModel.ErrorMessage);
+        Assert.Equal(string.Format(viewModel.Loc.Culture, viewModel.Loc["SteamErrorPrefix"], "密码错误。"), viewModel.ErrorMessage);
         Assert.Equal(viewModel.Loc["SteamNotSignedIn"], viewModel.SteamStatus);
         Assert.False(viewModel.IsSteamLoggedIn);
     }
@@ -2326,6 +2353,37 @@ public sealed class MainViewModelStateTests : IDisposable
     }
 
     [Fact]
+    public async Task Returning_online_reconnects_saved_Steam_session_only_for_unpaused_downloads()
+    {
+        using var test = new TestDirectory();
+        var root = test.CreateDirectory("app-data");
+        File.WriteAllText(Path.Combine(root, "steam-token.dat"), "fixture");
+        await using var model = new MainViewModel(root);
+        var queue = model.DownloadCenter.DownloadQueue;
+        var reconnects = 0;
+        SetPrivateField(model, "steamReconnect", new Func<Task>(async () =>
+        {
+            await queue.ResumeSteamDownloadsAsync();
+            Interlocked.Increment(ref reconnects);
+        }));
+        await queue.InitializeAsync();
+        model.IsOfflineMode = true;
+        var group = SteamDownloadQueueGroupFactory.Create("public", "Fixture", null, test.CreateDirectory("versions"), "offline");
+        await queue.EnqueueAsync(group);
+        Assert.Equal(DownloadQueueGroupState.WaitingForNetwork, queue.Groups.Single().State);
+        model.IsOfflineMode = false;
+        await WaitUntilAsync(() => Volatile.Read(ref reconnects) == 1
+            && queue.Groups.Single().Stage == "Waiting for Steam login");
+        await queue.PauseSteamDownloadsAsync(userInitiated: true);
+        model.IsOfflineMode = true;
+        model.IsOfflineMode = false;
+        await GetPrivateAssignableField<Task>(model, "steamReconnectTask").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, reconnects);
+        Assert.True(queue.Groups.Single().IsUserPaused);
+        await queue.CancelAsync(group.Id);
+    }
+
+    [Fact]
     public async Task System_proxy_change_pauses_Steam_work_and_reconnects_the_saved_account()
     {
         string root = applicationData.CreateDirectory("proxy-change");
@@ -2481,7 +2539,7 @@ public sealed class MainViewModelStateTests : IDisposable
 
         await viewModel.DownloadBuildCommand.ExecuteAsync(null);
 
-        Assert.Equal(string.Format(viewModel.Loc.Culture, viewModel.Loc["SteamErrorPrefix"], "CDN unavailable"), viewModel.ErrorMessage);
+        Assert.Equal(string.Format(viewModel.Loc.Culture, viewModel.Loc["SteamErrorPrefix"], "CDN 暂时不可用。"), viewModel.ErrorMessage);
         Assert.Equal(viewModel.Loc["DownloadFailed"], viewModel.DownloadStatus);
     }
 
@@ -2604,12 +2662,21 @@ public sealed class MainViewModelStateTests : IDisposable
         var notifications = new List<string>();
         viewModel.ToastRequested += notifications.Add;
 
+        var titles = new List<string>();
+        viewModel.Loading.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(LoadingProgress.Title) && viewModel.Loading.Title.Length > 0)
+                titles.Add(viewModel.Loading.Title);
+        };
         await (shared ? viewModel.Instances.CloneSelectedInstanceCommand
             : viewModel.Instances.CloneIndependentInstanceCommand).ExecuteAsync(null);
 
         Assert.Null(viewModel.ErrorMessage);
         Assert.Equal(viewModel.Loc["OperationComplete"], Assert.Single(notifications));
         Assert.Equal("Clone", viewModel.SelectedInstance?.Name);
+        Assert.Contains(viewModel.Loc[shared ? "LoadingCloneShared" : "LoadingCloneIndependent"], Assert.Single(titles));
+        Assert.False(viewModel.IsBusy);
+        Assert.Empty(viewModel.Loading.Message);
         Assert.NotEqual(record.Id, viewModel.SelectedInstance?.Id);
         Assert.Equal(record.Id, viewModel.SelectedInstance?.Record.ParentInstanceId);
         Assert.Equal("Versions", viewModel.CurrentPage);
@@ -2799,7 +2866,34 @@ public sealed class MainViewModelStateTests : IDisposable
         Assert.True(evaluated.TransactionsHealthy);
         Assert.DoesNotContain(first, viewModel.Instances.Instances);
         Assert.Same(second, viewModel.SelectedInstance);
-        Assert.Equal("Launch", viewModel.CurrentPage);
+        Assert.Equal("Versions", viewModel.CurrentPage);
+
+        viewModel.CurrentPage = "Manage";
+        await viewModel.Instances.DeleteInstanceCommand.ExecuteAsync(second);
+        Assert.Empty(viewModel.Instances.Instances);
+        Assert.Null(viewModel.SelectedInstance);
+        Assert.Equal("Versions", viewModel.CurrentPage);
+    }
+
+    [Fact]
+    public async Task Deleted_instance_stays_removed_when_cached_rows_are_reprojected()
+    {
+        var versionRoot = applicationData.CreateDirectory("delete-cache-versions");
+        var records = new[] { "delete", "keep" }.Select(id =>
+            Instance(id, applicationData.CreateDirectory("delete-cache-versions", id))).ToArray();
+        await using var model = new MainViewModel(applicationData.CreateDirectory("delete-cache-app"),
+            instanceDeletionOverride: (record, evaluate, token) => Task.FromResult(
+                new InstanceDeletionResult(record.Id, record.RootPath, record.RootPath, true, null)));
+        model.VersionRoot = versionRoot;
+        var projection = records.Select(record => (record, LoaderState.Vanilla,
+            (InstalledPackageReceipt?)null, 0)).ToArray();
+        typeof(MainViewModel).GetMethod("ApplyInstanceProjection", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(model, [projection, null, true]);
+        var item = model.Instances.Instances.Single(instance => instance.Id == "delete");
+        await model.Instances.DeleteInstanceCommand.ExecuteAsync(item);
+        InvokeApplyLanguage(model, UiLanguage.English);
+        Assert.Equal("keep", Assert.Single(model.Instances.Instances).Id);
+        Assert.True(Directory.Exists(versionRoot));
     }
 
     [Fact]
@@ -2881,6 +2975,10 @@ public sealed class MainViewModelStateTests : IDisposable
             static () => { }));
         viewModel.ModManagement.InstalledMods.Add(new InstalledModItemViewModel(
             Receipt("feature", "1.0.0", enabled: true) with { Dependencies = ["library"] },
+            null,
+            static () => { }));
+        viewModel.ModManagement.InstalledMods.Add(new InstalledModItemViewModel(
+            Receipt("unrelated", "1.0.0", enabled: false) with { LoaderId = "bepinex-5" },
             null,
             static () => { }));
 
@@ -3287,7 +3385,7 @@ public sealed class MainViewModelStateTests : IDisposable
 
         var target = Assert.Single(viewModel.MarketInstallTargets);
         Assert.False(target.IsAvailable);
-        Assert.Equal(viewModel.Loc["ErrorDataInvalid"], target.StatusText);
+        Assert.Contains("JSON 数据格式无效", target.StatusText);
     }
 
     [Theory]
@@ -4383,6 +4481,7 @@ public sealed class MainViewModelStateTests : IDisposable
         {
             Assert.True(viewModel.IsBusy);
             Assert.False(capture.IsCompleted);
+            Assert.Contains(viewModel.Loc[recapture ? "LoadingPreset" : "LoadingPresetNew"], viewModel.Loading.Title);
             viewModel.PresetName = "Later edit";
             viewModel.SelectedPresetModeOption = new SettingOption<ModPresetApplyMode>(ModPresetApplyMode.Append, "Append");
         }

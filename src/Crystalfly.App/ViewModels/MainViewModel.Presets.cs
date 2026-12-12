@@ -104,7 +104,7 @@ public partial class MainViewModel
     internal async Task CreatePresetAsync(InstanceRecord record, string name, ModPresetApplyMode mode)
     {
         string? createdId = null;
-        await RunPresetMutationAsync(record, async (service, cancellationToken) =>
+        await RunPresetMutationAsync(record, "LoadingPresetNew", name, async (service, cancellationToken) =>
         {
             createdId = (await service.CaptureAsync(
                 name,
@@ -126,11 +126,11 @@ public partial class MainViewModel
         {
             return;
         }
-        var record = SelectedInstance?.Record;
+        if (SelectedInstance?.Record is not { } record) return;
         var id = SelectedPreset.Id;
         var name = PresetName.Trim();
         var mode = SelectedPresetModeOption.Value;
-        await RunPresetMutationAsync((service, cancellationToken) => service.RecaptureAsync(
+        await RunPresetMutationAsync(record, "LoadingPreset", name, (service, cancellationToken) => service.RecaptureAsync(
             id,
             name,
             mode,
@@ -154,7 +154,7 @@ public partial class MainViewModel
     internal async Task CopyPresetAsync(InstanceRecord record, string id, string name)
     {
         string? copiedId = null;
-        await RunPresetMutationAsync(record, async (service, cancellationToken) =>
+        await RunPresetMutationAsync(record, "LoadingPresetCopy", name, async (service, cancellationToken) =>
         {
             copiedId = (await service.CopyAsync(
                 id,
@@ -172,7 +172,7 @@ public partial class MainViewModel
         : Task.CompletedTask;
 
     internal Task DeletePresetAsync(InstanceRecord record, string id) =>
-        RunPresetMutationAsync(record, (service, cancellationToken) => service.DeleteAsync(id, cancellationToken));
+        RunPresetMutationAsync(record, "LoadingPresetDelete", ModPresets.FirstOrDefault(preset => preset.Id == id)?.Name ?? id, (service, cancellationToken) => service.DeleteAsync(id, cancellationToken));
 
     internal Task ImportPresetFromFileAsync(string path) => SelectedInstance is { } instance
         ? ImportPresetFromFileAsync(instance.Record, path)
@@ -181,7 +181,7 @@ public partial class MainViewModel
     internal async Task ImportPresetFromFileAsync(InstanceRecord record, string path)
     {
         string? importedId = null;
-        await RunPresetMutationAsync(record, async (service, cancellationToken) =>
+        await RunPresetMutationAsync(record, "LoadingPresetImport", Path.GetFileName(path), async (service, cancellationToken) =>
         {
             importedId = (await service.ImportFileAsync(path, cancellationToken)).Id;
         });
@@ -293,7 +293,7 @@ public partial class MainViewModel
             var shared = await GetPresetShareClient().GetAsync(code, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             string? importedId = null;
-            await RunPresetMutationAsync(record, async (service, cancellationToken) =>
+            await RunPresetMutationAsync(record, "LoadingPresetImport", shared.Name, async (service, cancellationToken) =>
             {
                 importedId = (await service.ImportAsync(
                     CrystalflyJson.Serialize(shared),
@@ -412,7 +412,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task RestorePresetStateAsync()
     {
-        await RunInstanceMutationAsync(record => CreateModPresetService(record)
+        await RunInstanceMutationAsync("LoadingPresetRestore", Loc["LoadingPresetFiles"], record => CreateModPresetService(record)
             .RestoreLastAsync(lifetimeCancellation.Token));
         if (SelectedInstance is not null)
         {
@@ -421,19 +421,15 @@ public partial class MainViewModel
         }
     }
 
-    private Task RunPresetMutationAsync(Func<ModPresetService, CancellationToken, Task> operation) =>
-        SelectedInstance is { } instance
-            ? RunPresetMutationAsync(instance.Record, operation)
-            : Task.CompletedTask;
-
     private async Task RunPresetMutationAsync(
-        InstanceRecord record,
+        InstanceRecord record, string loadingKey, string loadingDetail,
         Func<ModPresetService, CancellationToken, Task> operation)
     {
         if (IsMutationBlocked())
         {
             return;
         }
+        Loading.Start(Loc[loadingKey], record.Name, Loc["LoadingRecovery"]);
         IsBusy = true;
         ErrorMessage = null;
         var operationCancellation = lifetimeCancellation.Token;
@@ -446,8 +442,10 @@ public partial class MainViewModel
                     throw new InvalidOperationException(Loc["CloseGameFirst"]);
                 }
                 await EnsureTransactionsHealthyAsync(cancellationToken, Directory.GetParent(record.RootPath)!.FullName);
+                Loading.Step(loadingDetail);
                 await operation(CreateModPresetService(record), cancellationToken);
             }, operationCancellation);
+            Loading.Step(Loc["LoadingRefreshPresets"]);
             await LoadModPresetsAsync(record, operationCancellation);
             NotifyOperationCompleted();
         }

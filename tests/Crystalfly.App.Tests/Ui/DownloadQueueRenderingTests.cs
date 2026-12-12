@@ -3,12 +3,14 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Crystalfly.App.Downloads;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.ViewModels.Dialogs;
 using Crystalfly.App.Views;
+using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Networking;
 using Crystalfly.Core.Packages;
 using Crystalfly.Core.Snapshots;
@@ -18,6 +20,163 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed class DownloadQueueRenderingTests
 {
+    [AvaloniaFact]
+    public async Task Failed_details_translate_in_place_and_copy_original_diagnostics()
+    {
+        using var directory = ViewModels.TempDirectory.Create();
+        var rawError = "Game file hash does not match.";
+        var queue = new DownloadQueueService(Path.Combine(directory.DirectoryPath, "download-queue.json"),
+            new FailingExecutor(rawError), static () => false, TimeSpan.FromMilliseconds(10));
+        await using var model = new MainViewModel(directory.DirectoryPath, downloadQueueOverride: queue)
+        {
+            CurrentPage = "Downloads", CurrentDownloadSection = "DownloadQueue"
+        };
+        model.SelectedLanguage = new(UiLanguage.English, "English");
+        model.Settings.SelectedMotionPreference = new(UiMotionPreference.Off, "");
+        var window = new MainWindow { Width = 1100, Height = 800 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            await queue.InitializeAsync();
+            await queue.EnqueueAsync(Group("localized-error"));
+            await queue.WaitForIdleAsync();
+            await UiInteraction.UntilAsync(() => model.DownloadCenter.DownloadQueueGroups.SingleOrDefault()?.State == DownloadQueueGroupState.Failed);
+            UiInteraction.Layout(window);
+            var group = Assert.Single(model.DownloadCenter.DownloadQueueGroups);
+            var details = Assert.Single(window.GetVisualDescendants().OfType<Expander>(), expander =>
+                expander.IsEffectivelyVisible && expander.Header is TextBlock title && title.Text == model.Loc["QueueDetails"]);
+            var toggle = Assert.Single(details.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
+                button => button.IsEffectivelyVisible);
+            UiInteraction.Click(window, toggle);
+            Assert.True(details.IsExpanded);
+            Assert.Equal(2, ErrorLabels(rawError));
+
+            model.SelectedLanguage = new(UiLanguage.SimplifiedChinese, "简体中文");
+            UiInteraction.Layout(window);
+            Assert.True(details.IsExpanded);
+            Assert.Equal(0, ErrorLabels(rawError));
+            Assert.Equal(2, ErrorLabels("游戏文件哈希不匹配。"));
+            UiInteraction.Capture(window, "download-error-zh");
+
+            var clipboard = Assert.IsAssignableFrom<IClipboard>(window.Clipboard);
+            DownloadQueueGroupItemViewModel.ClipboardResolverOverride = () => clipboard;
+            var copy = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button =>
+                button.IsEffectivelyVisible && ReferenceEquals(button.Command, group.CopyErrorCommand));
+            UiInteraction.Click(window, copy);
+            await group.CopyErrorCommand.ExecutionTask!;
+            Assert.Equal(rawError, await clipboard.TryGetTextAsync());
+            Assert.Equal(rawError, Assert.Single(queue.Groups).Error);
+            Assert.Equal(rawError, Assert.Single(queue.Groups[0].Items).Error);
+        }
+        finally
+        {
+            DownloadQueueGroupItemViewModel.ClipboardResolverOverride = null;
+            typeof(MainWindow).GetField("closeAfterDispose", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(window, true);
+            window.Close();
+        }
+
+        int ErrorLabels(string text) => window.GetVisualDescendants().OfType<TextBlock>()
+            .Count(label => label.IsEffectivelyVisible && label.Text == text);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("retry")]
+    [InlineData("clear")]
+    [InlineData("pause-resume")]
+    public async Task Queue_toolbar_buttons_update_after_queue_changes_and_execute_real_clicks(string action)
+    {
+        using var directory = ViewModels.TempDirectory.Create();
+        var root = directory.DirectoryPath;
+        var failure = new FailingExecutor();
+        IDownloadQueueExecutor executor = action switch
+        {
+            "retry" => failure,
+            "clear" => new CompletingExecutor(),
+            _ => new BlockingExecutor()
+        };
+        var queue = new DownloadQueueService(Path.Combine(root, "download-queue.json"), executor,
+            static () => false, TimeSpan.FromMilliseconds(10));
+        await using var model = new MainViewModel(root, downloadQueueOverride: queue)
+        {
+            CurrentPage = "Downloads", CurrentDownloadSection = "DownloadQueue",
+            VersionRoot = Path.Combine(root, "versions")
+        };
+        model.Settings.SelectedMotionPreference = new(UiMotionPreference.Off, "");
+        var window = new MainWindow { Width = 900, Height = 600 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            await queue.InitializeAsync();
+            UiInteraction.Layout(window);
+            var center = model.DownloadCenter;
+            var retry = Find("QueueRetryAll");
+            var pause = Find("QueuePauseAll");
+            var resume = Find("QueueResumeAll");
+            var clear = Find("QueueClearCompleted");
+            Assert.All(new[] { retry, pause, resume, clear }, button => Assert.False(button.IsEffectivelyEnabled));
+            var group = action == "pause-resume"
+                ? SteamDownloadQueueGroupFactory.Create("public", "Fixture", null, model.VersionRoot, "steam")
+                : Group("toolbar");
+            await queue.EnqueueAsync(group);
+            if (action == "pause-resume")
+            {
+                await UiInteraction.UntilAsync(() => center.DownloadQueueGroups.SingleOrDefault()?.State == DownloadQueueGroupState.Running);
+                Assert.True(center.CanPauseAll);
+                Assert.True(pause.IsEffectivelyEnabled);
+                Assert.False(resume.IsEffectivelyEnabled);
+                UiInteraction.Click(window, pause);
+                await UiInteraction.UntilAsync(() => center.CanResumeAll);
+                Assert.True(queue.Groups.Single().IsUserPaused);
+                Assert.Equal(model.Loc["QueueStatePaused"], center.DownloadQueueGroups.Single().StageText);
+                Assert.True(resume.IsEffectivelyEnabled);
+                Assert.False(pause.IsEffectivelyEnabled);
+                UiInteraction.Click(window, resume);
+                await UiInteraction.UntilAsync(() => center.DownloadQueueGroups.SingleOrDefault()?.State == DownloadQueueGroupState.Running);
+                Assert.True(pause.IsEffectivelyEnabled);
+                Assert.False(resume.IsEffectivelyEnabled);
+                await queue.CancelAsync(group.Id);
+                await UiInteraction.UntilAsync(() => center.DownloadQueueGroups.SingleOrDefault()?.State == DownloadQueueGroupState.Canceled);
+                Assert.False(pause.IsEffectivelyEnabled);
+            }
+            else
+            {
+                await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                await UiInteraction.UntilAsync(() => center.DownloadQueueGroups.SingleOrDefault()?.State ==
+                    (action == "retry" ? DownloadQueueGroupState.Failed : DownloadQueueGroupState.Completed));
+                var button = action == "retry" ? retry : clear;
+                Assert.True(button.Command!.CanExecute(null));
+                Assert.True(button.IsEffectivelyEnabled);
+                UiInteraction.Click(window, button);
+                if (action == "retry")
+                {
+                    await UiInteraction.UntilAsync(() => failure.TransferCalls == 2);
+                    await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                    Assert.Equal(DownloadQueueGroupState.Failed, queue.Groups.Single().State);
+                }
+                else
+                {
+                    await UiInteraction.UntilAsync(() => center.DownloadQueueGroups.Count == 0);
+                    Assert.Empty(queue.Groups);
+                    Assert.False(clear.IsEffectivelyEnabled);
+                    Assert.False(clear.IsEffectivelyVisible);
+                }
+            }
+            Assert.Null(model.ErrorMessage);
+        }
+        finally
+        {
+            typeof(MainWindow).GetField("closeAfterDispose", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(window, true);
+            window.Close();
+        }
+
+        Button Find(string key) => window.GetVisualDescendants().OfType<Button>().Single(button =>
+            AutomationProperties.GetName(button) == model.Loc[key]);
+    }
+
     [AvaloniaFact]
     public async Task Offline_queue_keeps_individual_cancel_visible_and_preserves_other_downloads()
     {
@@ -659,8 +818,12 @@ public sealed class DownloadQueueRenderingTests
             CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    private sealed class FailingExecutor : IDownloadQueueExecutor
+    private sealed class FailingExecutor(string errorMessage = "Package is invalid.") : IDownloadQueueExecutor
     {
+        private int transferCalls;
+
+        public int TransferCalls => Volatile.Read(ref transferCalls);
+
         public bool RequiresGameExit(DownloadQueueItem item) => false;
 
         public bool IsTransient(Exception exception) => false;
@@ -675,7 +838,8 @@ public sealed class DownloadQueueRenderingTests
             await networkGate.WaitAsync(cancellationToken);
             try
             {
-                throw new InvalidDataException("Package is invalid.");
+                Interlocked.Increment(ref transferCalls);
+                throw new InvalidDataException(errorMessage);
             }
             finally
             {

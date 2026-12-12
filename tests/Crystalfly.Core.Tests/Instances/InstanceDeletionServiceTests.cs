@@ -31,6 +31,7 @@ public sealed class InstanceDeletionServiceTests : IDisposable
         Assert.False(Directory.Exists(instance.RootPath));
         Assert.False(Directory.Exists(GetStateRoot(instance.Id)));
         Assert.False(Directory.Exists(result.PendingPath));
+        Assert.True(Directory.Exists(versionRoot));
         Assert.Equal(2, moves.Count);
         Assert.All(moves, move => Assert.StartsWith(result.PendingPath, move.Destination));
     }
@@ -38,6 +39,7 @@ public sealed class InstanceDeletionServiceTests : IDisposable
     [Theory]
     [InlineData("nested/instance")]
     [InlineData("../outside")]
+    [InlineData(".")]
     public async Task Delete_rejects_roots_that_are_not_direct_children(string relativePath)
     {
         Directory.CreateDirectory(versionRoot);

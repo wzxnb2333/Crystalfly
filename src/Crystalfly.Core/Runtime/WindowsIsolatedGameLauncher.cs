@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,7 +11,7 @@ using Crystalfly.Core.Configuration;
 namespace Crystalfly.Core.Runtime;
 
 /// <summary>Redirects the Unity player's shell-folder imports before its entry point runs.</summary>
-public static class WindowsIsolatedGameLauncher
+public static partial class WindowsIsolatedGameLauncher
 {
     public static async Task<Process> StartAsync(ProcessStartInfo startInfo, string savePath,
         string profilePath, GameId gameId, CancellationToken cancellationToken = default,
@@ -49,12 +50,12 @@ public static class WindowsIsolatedGameLauncher
                 if (!ownsDisplayGate) throw new TimeoutException("Another game is still reading its display settings.");
                 WindowsGameDisplayPreferences.Apply(displaySettings!, gameId);
             }
-            return StartIsolatedCore(info, profile, lease, displayGate is not null);
+            return StartIsolatedCore(info, profile, lease, gameId, displayGate is not null);
         }
         finally { if (ownsDisplayGate) displayGate!.ReleaseMutex(); }
     }
 
-    private static Process StartIsolatedCore(ProcessStartInfo info, string profile, nint lease, bool waitForDisplaySettings)
+    private static Process StartIsolatedCore(ProcessStartInfo info, string profile, nint lease, GameId gameId, bool waitForDisplaySettings)
     {
         using var inherited = new InheritedLease(lease);
         var startup = new StartupInfoEx
@@ -74,6 +75,12 @@ public static class WindowsIsolatedGameLauncher
         try
         {
             process = Process.GetProcessById((int)created.ProcessId);
+            if (!IsWow64Process2(created.Process, out var guest, out var host)) ThrowLastError();
+            var architecture = guest == Machine.Unknown ? host : guest;
+            var legacy = architecture == Machine.I386;
+            if (architecture != Machine.Amd64 && !(legacy && gameId == GameId.HollowKnight
+                && Path.GetFileName(info.FileName).Equals(GameDefinition.HollowKnight.ExecutableName, StringComparison.OrdinalIgnoreCase)))
+                throw new PlatformNotSupportedException("This game's architecture does not support save isolation.");
             var deadline = Stopwatch.StartNew();
             while (deadline.Elapsed < TimeSpan.FromSeconds(30))
             {
@@ -88,9 +95,11 @@ public static class WindowsIsolatedGameLauncher
                 if (debug.Code == 5) throw new IOException("The game exited before save isolation was established.");
                 if (debug.Code == 1)
                 {
-                    if (debug.ExceptionCode == 0x80000003)
+                    // WOW64 stops in the native loader first. The 32-bit Unity imports
+                    // are only resolved at the subsequent STATUS_WX86_BREAKPOINT.
+                    if (debug.ExceptionCode == (legacy ? 0x4000001fu : 0x80000003u))
                     {
-                        InstallFolderRedirects(process, profile);
+                        InstallFolderRedirects(process, profile, legacy);
                         if (!ContinueDebugEvent(debug.ProcessId, debug.ThreadId, status)) ThrowLastError();
                         if (!DebugActiveProcessStop(created.ProcessId)) ThrowLastError();
                         detached = true;
@@ -102,7 +111,7 @@ public static class WindowsIsolatedGameLauncher
                         }
                         return process;
                     }
-                    status = 0x80010001;
+                    if (!legacy || debug.ExceptionCode != 0x80000003) status = 0x80010001;
                 }
                 if (!ContinueDebugEvent(debug.ProcessId, debug.ThreadId, status)) ThrowLastError();
             }
@@ -121,9 +130,18 @@ public static class WindowsIsolatedGameLauncher
         }
     }
 
-    private static void InstallFolderRedirects(Process process, string profile)
+    private const string MissingFolderImports =
+        "No supported Unity save-path imports were found. Launch was stopped to protect saves.";
+
+    private static void InstallFolderRedirects(Process process, string profile, bool legacy)
     {
         var modules = process.Modules.Cast<ProcessModule>().ToArray();
+        var player = process.MainModule ?? throw new NotSupportedException(MissingFolderImports);
+        if (legacy)
+        {
+            InstallLegacyHollowKnightFolders(process.Handle, player, modules, profile);
+            return;
+        }
         var allocator = RemoteExport(modules, "ole32.dll", "CoTaskMemAlloc");
         var handle = process.Handle;
         var redirects = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -134,66 +152,94 @@ public static class WindowsIsolatedGameLauncher
         redirects["GetProcAddress"] = AllocateCode(handle, BuildExportRedirect(
             RemoteExport(modules, "kernel32.dll", "GetProcAddress"), shell.BaseAddress, redirects));
         var enginePatched = false;
+        var gameRoot = Path.GetDirectoryName(player.FileName)! + Path.DirectorySeparatorChar;
         foreach (var module in modules)
         {
             // Keep Windows' own shell/COM implementation untouched.
-            var gameRoot = Path.GetDirectoryName(process.MainModule!.FileName)! + Path.DirectorySeparatorChar;
             if (!module.FileName.StartsWith(gameRoot, StringComparison.OrdinalIgnoreCase)) continue;
-            var image = module.BaseAddress;
-            var dos = Read(handle, image, 64);
-            if (BitConverter.ToUInt16(dos) != 0x5a4d) continue;
-            var pe = Read(handle, image + BitConverter.ToInt32(dos, 60), 264);
-            if (BitConverter.ToUInt16(pe, 24) != 0x20b)
-                throw new PlatformNotSupportedException("This game's architecture does not support save isolation.");
-            var importRva = BitConverter.ToInt32(pe, 144);
-            if (importRva == 0) continue;
-            for (var index = 0; index < 4096; index++)
+            foreach (var (import, slot) in FolderImports(handle, module, legacy: false))
             {
-                var descriptor = Read(handle, image + importRva + index * 20, 20);
-                var names = BitConverter.ToInt32(descriptor);
-                var dllName = BitConverter.ToInt32(descriptor, 12);
-                var thunks = BitConverter.ToInt32(descriptor, 16);
-                if (dllName == 0) break;
-                if (names == 0) continue;
-                for (var entry = 0; entry < 65536; entry++)
-                {
-                    var name = BitConverter.ToUInt64(Read(handle, image + names + entry * 8, 8));
-                    if (name == 0) break;
-                    if ((name & 0x8000000000000000) != 0) continue;
-                    var import = ReadAscii(handle, image + checked((nint)name) + 2);
-                    if (!redirects.TryGetValue(import, out var remote)) continue;
-                    var slot = image + thunks + entry * 8;
-                    if (!VirtualProtectEx(handle, slot, 8, 0x04, out var old)) ThrowLastError();
-                    try { Write(handle, slot, BitConverter.GetBytes(remote)); }
-                    finally { if (!VirtualProtectEx(handle, slot, 8, old, out _)) ThrowLastError(); }
-                    if (import != "GetProcAddress" && (module.ModuleName.Equals("UnityPlayer.dll", StringComparison.OrdinalIgnoreCase)
-                        || module.BaseAddress == process.MainModule?.BaseAddress))
-                        enginePatched = true;
-                }
+                if (!redirects.TryGetValue(import, out var remote)) continue;
+                SetFolderImport(handle, slot, BitConverter.GetBytes(remote));
+                if (import != "GetProcAddress" && (module.ModuleName.Equals("UnityPlayer.dll", StringComparison.OrdinalIgnoreCase)
+                    || module.BaseAddress == player.BaseAddress))
+                    enginePatched = true;
             }
         }
-        if (!enginePatched) throw new NotSupportedException("No supported Unity save-path imports were found. Launch was stopped to protect saves.");
+        if (!enginePatched) throw new NotSupportedException(MissingFolderImports);
     }
 
-    private static long AllocateCode(nint process, byte[] code)
+    private static IEnumerable<(string Name, nint Slot)> FolderImports(nint handle, ProcessModule module, bool legacy)
+    {
+        var image = module.BaseAddress;
+        var dos = Read(handle, image, 64);
+        if (BitConverter.ToUInt16(dos) != 0x5a4d) yield break;
+        var pe = Read(handle, image + BitConverter.ToInt32(dos, 60), 264);
+        if (BitConverter.ToUInt16(pe, 24) != (legacy ? 0x10b : 0x20b))
+            throw new PlatformNotSupportedException("This game's architecture does not support save isolation.");
+        var importRva = BitConverter.ToInt32(pe, legacy ? 128 : 144);
+        if (importRva == 0) yield break;
+        int width = legacy ? 4 : 8;
+        for (var index = 0; index < 4096; index++)
+        {
+            var descriptor = Read(handle, image + importRva + index * 20, 20);
+            var names = BitConverter.ToInt32(descriptor);
+            var dllName = BitConverter.ToInt32(descriptor, 12);
+            var thunks = BitConverter.ToInt32(descriptor, 16);
+            if (dllName == 0) break;
+            if (names == 0 || thunks == 0) continue;
+            var library = legacy ? ReadAscii(handle, image + dllName).ToLowerInvariant() : null;
+            if (legacy && library is not ("shell32.dll" or "ole32.dll" or "kernel32.dll")) continue;
+            for (var entry = 0; entry < 65536; entry++)
+            {
+                var bytes = Read(handle, image + names + entry * width, width);
+                long name = legacy ? BitConverter.ToInt32(bytes) : BitConverter.ToInt64(bytes);
+                if (name == 0) break;
+                if (name < 0) continue; // Imported by ordinal.
+                var import = ReadAscii(handle, image + checked((nint)name) + 2);
+                if (legacy && (library, import) is not (("shell32.dll", "SHGetFolderPathW" or "SHGetKnownFolderPath")
+                    or ("ole32.dll", "CoTaskMemAlloc") or ("kernel32.dll", "GetProcAddress"))) continue;
+                yield return (import, image + thunks + entry * width);
+            }
+        }
+    }
+
+    private static void SetFolderImport(nint handle, nint slot, byte[] address)
+    {
+        var size = (nuint)address.Length;
+        if (!VirtualProtectEx(handle, slot, size, 0x04, out var old)) ThrowLastError();
+        try { Write(handle, slot, address); }
+        finally { if (!VirtualProtectEx(handle, slot, size, old, out _)) ThrowLastError(); }
+    }
+
+    private static long AllocateCode(nint process, byte[] code) => AllocateFolderBlock(process, code, executable: true);
+
+    private static long AllocateFolderBlock(nint process, byte[] code, bool executable)
     {
         var remote = VirtualAllocEx(process, 0, (nuint)code.Length, 0x3000, 0x04);
         if (remote == 0) ThrowLastError();
         Write(process, remote, code);
-        if (!VirtualProtectEx(process, remote, (nuint)code.Length, 0x20, out _)) ThrowLastError();
-        if (!FlushInstructionCache(process, remote, (nuint)code.Length)) ThrowLastError();
+        if (!VirtualProtectEx(process, remote, (nuint)code.Length, executable ? 0x20u : 0x02u, out _)) ThrowLastError();
+        if (executable && !FlushInstructionCache(process, remote, (nuint)code.Length)) ThrowLastError();
         return remote;
     }
 
-    internal static byte[] BuildExportRedirect(long original, long shellModule, IReadOnlyDictionary<string, long> redirects)
+    internal static byte[] BuildExportRedirect(long original, long shellModule, IReadOnlyDictionary<string, long> redirects, bool legacy = false)
     {
         var code = new List<byte>();
         void Emit(params byte[] bytes) => code.AddRange(bytes);
-        void Long(long value) => code.AddRange(BitConverter.GetBytes(value));
+        void Pointer(long value) => code.AddRange(legacy ? BitConverter.GetBytes(checked((uint)value)) : BitConverter.GetBytes(value));
         int Jump(byte condition) { Emit(0x0f, condition); var at = code.Count; code.AddRange(new byte[4]); return at; }
         void Fix(int at) { var bytes = BitConverter.GetBytes(code.Count - at - 4); for (var i = 0; i < 4; i++) code[at + i] = bytes[i]; }
-        Emit(0x48, 0xb8); Long(shellModule); Emit(0x48, 0x39, 0xc1); var wrongModule = Jump(0x85);
-        Emit(0x48, 0x81, 0xfa, 0, 0, 1, 0); var ordinal = Jump(0x82);
+        if (legacy)
+        {
+            // Win32 stdcall passes the library and symbol on the stack, not in RCX/RDX.
+            Emit(0x8b, 0x54, 0x24, 8, 0x81, 0x7c, 0x24, 4); Pointer(shellModule);
+        }
+        else { Emit(0x48, 0xb8); Pointer(shellModule); Emit(0x48, 0x39, 0xc1); }
+        var wrongModule = Jump(0x85);
+        if (!legacy) Emit(0x48);
+        Emit(0x81, 0xfa, 0, 0, 1, 0); var ordinal = Jump(0x82);
         foreach (var (name, target) in redirects)
         {
             var skips = new List<int>();
@@ -202,23 +248,37 @@ public static class WindowsIsolatedGameLauncher
             {
                 Emit(0x80, 0x7a, checked((byte)i), bytes[i]); skips.Add(Jump(0x85));
             }
-            Emit(0x48, 0xb8); Long(target); Emit(0xc3);
+            if (!legacy) Emit(0x48);
+            Emit(0xb8); Pointer(target);
+            if (legacy) Emit(0xc2, 8, 0); else Emit(0xc3);
             foreach (var skip in skips) Fix(skip);
         }
         Fix(wrongModule); Fix(ordinal);
-        Emit(0x48, 0xb8); Long(original); Emit(0xff, 0xe0);
+        if (!legacy) Emit(0x48);
+        Emit(0xb8); Pointer(original); Emit(0xff, 0xe0);
         return code.ToArray();
+    }
+
+    private static readonly Guid[] FolderIds =
+    [
+        new("A520A1A4-1780-4FF6-BD18-167343C5AF16"), new("F1B32785-6FBA-4FCF-9D55-7B8E7F157091"),
+        new("3EB685DB-65F9-4CF6-A03A-E3EF65729F3D"), new("5E6C858F-0E22-4760-9AFE-EA3317B67173")
+    ];
+    private static readonly int[] FolderCsidls = [-1, 0x1c, 0x1a, 0x28];
+
+    private static string[] ProfileFolders(string profile)
+    {
+        string[] paths = [Path.Combine(profile, "AppData", "LocalLow"), Path.Combine(profile, "AppData", "Local"),
+            Path.Combine(profile, "AppData", "Roaming"), profile];
+        if (paths[0].Length >= 260) throw new PathTooLongException("The isolated profile must fit the Windows shell-folder path limit.");
+        return paths;
     }
 
     // Windows x64 ABI: leaf copies for CSIDL; COM-owned buffers for KNOWNFOLDERID.
     internal static byte[] BuildRedirect(string import, string profile, long original, long allocator)
     {
         var code = new List<byte>();
-        var paths = new[] { Path.Combine(profile, "AppData", "LocalLow"),
-            Path.Combine(profile, "AppData", "Local"), Path.Combine(profile, "AppData", "Roaming"), profile };
-        var ids = new[] { "A520A1A4-1780-4FF6-BD18-167343C5AF16", "F1B32785-6FBA-4FCF-9D55-7B8E7F157091",
-            "3EB685DB-65F9-4CF6-A03A-E3EF65729F3D", "5E6C858F-0E22-4760-9AFE-EA3317B67173" };
-        var csidls = new[] { -1, 0x1c, 0x1a, 0x28 };
+        var paths = ProfileFolders(profile);
         void Emit(params byte[] bytes) => code.AddRange(bytes);
         void Int64(long value) => code.AddRange(BitConverter.GetBytes(value));
         void Int32(int value) => code.AddRange(BitConverter.GetBytes(value));
@@ -229,16 +289,15 @@ public static class WindowsIsolatedGameLauncher
             var skips = new List<int>();
             if (import == "SHGetKnownFolderPath")
             {
-                var guid = Guid.Parse(ids[i]).ToByteArray();
+                var guid = FolderIds[i].ToByteArray();
                 Emit(0x48, 0xb8); Int64(BitConverter.ToInt64(guid)); Emit(0x48, 0x39, 0x01); skips.Add(Jump(0x85));
                 Emit(0x48, 0xb8); Int64(BitConverter.ToInt64(guid, 8)); Emit(0x48, 0x39, 0x41, 0x08); skips.Add(Jump(0x85));
             }
             else
             {
-                Emit(0x89, 0xd0, 0x25); Int32(0xff); Emit(0x3d); Int32(csidls[i]); skips.Add(Jump(0x85));
+                Emit(0x89, 0xd0, 0x25); Int32(0xff); Emit(0x3d); Int32(FolderCsidls[i]); skips.Add(Jump(0x85));
             }
             var text = Encoding.Unicode.GetBytes(paths[i] + "\0");
-            if (paths[i].Length >= 260) throw new PathTooLongException("The isolated profile must fit the Windows shell-folder path limit.");
             int oom = -1;
             if (import == "SHGetKnownFolderPath")
             {
@@ -273,7 +332,8 @@ public static class WindowsIsolatedGameLauncher
             var path = new StringBuilder(32768);
             if (GetModuleFileNameW(owner, path, path.Capacity) == 0) ThrowLastError();
             var remote = modules.SingleOrDefault(module => string.Equals(module.FileName, path.ToString(), StringComparison.OrdinalIgnoreCase))
-                ?? throw new NotSupportedException("The game's COM allocator is not loaded.");
+                ?? throw new NotSupportedException(export == "CoTaskMemAlloc"
+                    ? "The game's COM allocator is not loaded." : MissingFolderImports);
             return (long)remote.BaseAddress + ((long)address - (long)owner);
         }
         finally { NativeLibrary.Free(local); }
@@ -371,6 +431,7 @@ public static class WindowsIsolatedGameLauncher
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateProcessW(string app, StringBuilder command, nint processSecurity, nint threadSecurity,
         [MarshalAs(UnmanagedType.Bool)] bool inherit, uint flags, string environment, string directory, ref StartupInfoEx startup, out ProcessInfo process);
+    [DllImport("kernel32", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWow64Process2(nint process, out Machine processMachine, out Machine nativeMachine);
     [DllImport("kernel32")] private static extern nint GetCurrentProcess();
     [DllImport("kernel32", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DuplicateHandle(nint sourceProcess, nint source, nint targetProcess, out nint target, uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint options);
     [DllImport("kernel32", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool InitializeProcThreadAttributeList(nint list, int count, uint flags, ref nuint size);

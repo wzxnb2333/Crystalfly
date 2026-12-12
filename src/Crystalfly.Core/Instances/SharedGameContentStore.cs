@@ -62,6 +62,7 @@ public sealed class SharedGameContentStore
         try
         {
             var completed = 0;
+            progress?.Report((0, files.Length));
             foreach (var path in files)
             {
                 token.ThrowIfCancellationRequested();
@@ -73,7 +74,8 @@ public sealed class SharedGameContentStore
         return instance;
     }
 
-    public async Task<InstanceRecord> MaterializeAsync(InstanceRecord instance, CancellationToken token = default)
+    public async Task<InstanceRecord> MaterializeAsync(InstanceRecord instance, CancellationToken token = default,
+        IProgress<(int Completed, int Total)>? progress = null)
     {
         ValidateInstance(instance);
         if (!OperatingSystem.IsWindows()) return instance;
@@ -90,6 +92,8 @@ public sealed class SharedGameContentStore
                 instance = instance with { UsesSharedContent = true };
                 await InstanceSidecar.SaveAsync(instance, token);
             }
+            var completed = 0;
+            if (links.Length > 0) progress?.Report((0, links.Length));
             foreach (var (path, identity) in links)
             {
                 token.ThrowIfCancellationRequested();
@@ -101,6 +105,7 @@ public sealed class SharedGameContentStore
                     if (Identity(path) != identity) throw new IOException("The shared resource changed during detachment.");
                     token.ThrowIfCancellationRequested();
                     File.Move(temporary, path, overwrite: true);
+                    progress?.Report((++completed, links.Length));
                 }
                 finally { File.Delete(temporary); }
             }

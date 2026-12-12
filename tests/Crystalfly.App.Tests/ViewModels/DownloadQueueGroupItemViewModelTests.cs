@@ -66,7 +66,7 @@ public sealed class DownloadQueueGroupItemViewModelTests
 
         Assert.Equal(localization[summaryKey], viewModel.ErrorSummaryText);
         Assert.Equal(localization[categoryKey], viewModel.ErrorCategoryText);
-        Assert.Equal(error, viewModel.Error);
+        Assert.Equal(localization.ErrorTextFor(error), viewModel.Error);
         Assert.DoesNotContain("C:\\Users\\owner", viewModel.ErrorSummaryText, StringComparison.OrdinalIgnoreCase);
         Assert.True(viewModel.CanRetry);
         Assert.True(viewModel.CanCancel);
@@ -74,6 +74,38 @@ public sealed class DownloadQueueGroupItemViewModelTests
         localization.Apply(UiLanguage.English);
         Assert.Equal(localization[summaryKey], viewModel.ErrorSummaryText);
         Assert.Equal(error, viewModel.Error);
+    }
+
+    [Fact]
+    public void Existing_failed_items_refresh_translated_details_when_language_changes()
+    {
+        var localization = new LocalizationViewModel();
+        localization.Apply(UiLanguage.English);
+        var group = Group() with
+        {
+            State = DownloadQueueGroupState.Failed,
+            Error = "network failed",
+            Items = [new DownloadQueueItem { Id = "failed", Error = "network failed", State = DownloadQueueItemState.Failed }]
+        };
+        var viewModel = new DownloadQueueGroupItemViewModel(group, localization);
+        var item = Assert.Single(viewModel.Items);
+        var notifications = new List<string?>();
+        item.PropertyChanged += (_, args) => notifications.Add(args.PropertyName);
+        Assert.Equal("network failed", item.Error);
+
+        localization.Apply(UiLanguage.SimplifiedChinese);
+        viewModel.Update(group, localization);
+
+        Assert.Same(item, Assert.Single(viewModel.Items));
+        Assert.Contains(nameof(item.Error), notifications);
+        Assert.Equal("网络请求失败。", item.Error);
+        Assert.Equal("网络请求失败。", viewModel.Error);
+        Assert.Equal("network failed", group.Error);
+        Assert.Equal("network failed", group.Items[0].Error);
+
+        localization.Apply(UiLanguage.English);
+        viewModel.Update(group, localization);
+        Assert.Equal("network failed", item.Error);
     }
 
     private static DownloadQueueGroup Group() => new()

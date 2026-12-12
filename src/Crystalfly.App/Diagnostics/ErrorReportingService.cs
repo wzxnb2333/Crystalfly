@@ -21,6 +21,7 @@ internal sealed class ErrorReportingService : IErrorReporter, IDisposable
     private readonly Timer maintenance;
     private SentryClient? client;
     private HttpClient? httpClient;
+    private CancellationTokenSource? manualRequest;
     private bool enabled;
     private bool offline = true;
     private bool ready;
@@ -28,18 +29,20 @@ internal sealed class ErrorReportingService : IErrorReporter, IDisposable
     private bool disposed;
 
     public ErrorReportingService(string dataRoot, string? dsn, string release,
-        Func<HttpMessageHandler>? handlerFactory = null)
+        Func<HttpMessageHandler>? handlerFactory = null, bool manualOnly = false)
     {
         var root = Path.Combine(dataRoot, "diagnostics");
         store = new LocalErrorReportStore(Path.Combine(root, "reports"));
         cachePath = Path.Combine(root, "cache");
         this.dsn = ValidateDsn(dsn) ? dsn : null;
+        ManualOnly = manualOnly;
         this.release = ErrorReport.Identifier(release);
         this.handlerFactory = handlerFactory ?? (() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         maintenance = new Timer(_ => Maintain(), null, TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(15));
     }
 
     public bool IsConfigured => dsn is not null;
+    public bool ManualOnly { get; }
     public string Destination => dsn is null ? string.Empty : new Uri(dsn).Host;
 
     // No inherited SENTRY_DSN or credentials; source/fork/test builds have no destination by default.
@@ -59,9 +62,10 @@ internal sealed class ErrorReportingService : IErrorReporter, IDisposable
             this.offline = offline;
             ready = settingsReady;
             gate.SetAllowed(false);
+            if (offline || !settingsReady) manualRequest?.Cancel();
             try
             {
-                if (!enabled || !settingsReady)
+                if (!enabled || !settingsReady || ManualOnly)
                 {
                     StopClient();
                     if (!enabled && settingsReady) ClearCache();
@@ -72,7 +76,7 @@ internal sealed class ErrorReportingService : IErrorReporter, IDisposable
                     PruneCache();
                     httpClient = new HttpClient(handlerFactory()) { Timeout = TimeSpan.FromSeconds(5) };
                     var options = CreateOptions();
-                    options.Transport = new ReportingTransport(options, gate, httpClient, CacheIsSafe);
+                    options.Transport = new ReportingTransport(options, gate, httpClient, CacheIsSafe, store);
                     client = new SentryClient(options);
                 }
                 gate.SetAllowed(!offline && !fatalCaptured && IsConfigured);
@@ -125,24 +129,30 @@ internal sealed class ErrorReportingService : IErrorReporter, IDisposable
 
     internal static SentryEvent ToSentryEvent(ErrorReport report)
     {
-        var result = new SentryEvent
+        // Both delivery paths must use the original occurrence time and the same event ID.
+        var result = SentryEvent.FromJson(JsonSerializer.SerializeToElement(new
         {
-            Release = report.Release, Environment = "production", Platform = "csharp",
-            Logger = "Crystalfly", Level = report.Fatal ? SentryLevel.Fatal : SentryLevel.Error,
-            Message = $"{report.Operation} failed", Fingerprint = [report.Fingerprint],
-            SentryExceptions = report.Errors.Select(error => new SentryException
+            event_id = report.Id.ToString("N"), timestamp = report.Timestamp
+        }));
+        result.Release = report.Release;
+        result.Environment = "production";
+        result.Platform = "csharp";
+        result.Logger = "Crystalfly";
+        result.Level = report.Fatal ? SentryLevel.Fatal : SentryLevel.Error;
+        result.Message = $"{report.Operation} failed";
+        result.Fingerprint = [report.Fingerprint];
+        result.SentryExceptions = report.Errors.Select(error => new SentryException
+        {
+            Type = error.Type, Value = $"Error code {error.Code}",
+            Stacktrace = new SentryStackTrace
             {
-                Type = error.Type, Value = $"Error code {error.Code}",
-                Stacktrace = new SentryStackTrace
+                Frames = error.Frames.Reverse().Select(frame => new SentryStackFrame
                 {
-                    Frames = error.Frames.Reverse().Select(frame => new SentryStackFrame
-                    {
-                        Module = frame.Module, Function = $"{frame.Type}.{frame.Method}",
-                        InApp = frame.Module.StartsWith("Crystalfly", StringComparison.Ordinal)
-                    }).ToList()
-                }
-            }).ToArray()
-        };
+                    Module = frame.Module, Function = $"{frame.Type}.{frame.Method}",
+                    InApp = frame.Module.StartsWith("Crystalfly", StringComparison.Ordinal)
+                }).ToList()
+            }
+        }).ToArray();
         result.SetTag("operation", report.Operation.ToString());
         result.SetTag("os_version", report.OperatingSystem);
         result.SetTag("architecture", report.Architecture);
@@ -164,6 +174,7 @@ internal sealed class ErrorReportingService : IErrorReporter, IDisposable
                 {
                     fatalCaptured = true;
                     gate.SetAllowed(false);
+                    manualRequest?.Cancel();
                 }
                 if (!ready || !enabled || client is null) return;
                 PruneCache();
@@ -183,7 +194,36 @@ internal sealed class ErrorReportingService : IErrorReporter, IDisposable
         lock (sync) return client?.FlushAsync(timeout) ?? Task.CompletedTask;
     }
 
-    public byte[] Export() => JsonSerializer.SerializeToUtf8Bytes(store.Read(DateTimeOffset.UtcNow), ErrorReport.JsonOptions);
+    public IReadOnlyList<ErrorReport> ReadReports() => store.Read(DateTimeOffset.UtcNow);
+
+    public byte[] Export() => JsonSerializer.SerializeToUtf8Bytes(ReadReports(), ErrorReport.JsonOptions);
+
+    public async Task<ReportUploadResult> UploadAsync(ErrorReport preview, CancellationToken cancellationToken)
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        lock (sync)
+        {
+            if (disposed || fatalCaptured || !IsConfigured || !ready || offline || request.IsCancellationRequested)
+                return ReportUploadResult.Unavailable;
+            if (manualRequest is not null || gate.IsDeferred) return ReportUploadResult.RetryLater;
+            manualRequest = request;
+        }
+        try
+        {
+            // Never enable the automatic client or replay other queued events for a one-off upload.
+            return await Task.Run(async () =>
+            {
+                request.Token.ThrowIfCancellationRequested();
+                using var http = new HttpClient(handlerFactory()) { Timeout = TimeSpan.FromSeconds(5) };
+                var transport = new ReportingTransport(new SentryOptions { Dsn = dsn }, gate, http, CacheIsSafe, store);
+                using var envelope = Envelope.FromEvent(ToSentryEvent(preview));
+                return await transport.SendOnceAsync(envelope, preview, request.Token).ConfigureAwait(false);
+            }, request.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { return ReportUploadResult.Unavailable; }
+        catch (Exception) { return gate.IsDeferred ? ReportUploadResult.RetryLater : ReportUploadResult.Failed; }
+        finally { lock (sync) manualRequest = null; }
+    }
 
     private void Maintain()
     {
@@ -237,6 +277,7 @@ internal sealed class ErrorReportingService : IErrorReporter, IDisposable
         {
             if (disposed) return;
             disposed = true;
+            manualRequest?.Cancel();
             maintenance.Dispose();
             gate.SetAllowed(false);
             StopClient();

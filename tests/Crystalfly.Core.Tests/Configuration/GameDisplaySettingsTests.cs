@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Runtime;
 using Microsoft.Win32;
@@ -96,6 +97,37 @@ public sealed class GameDisplaySettingsTests
                 Path.Combine(root, "local-low", AppConfigService.FileName), path, GameId.HollowKnight));
             Assert.Equal(invalid, await File.ReadAllTextAsync(path));
             Assert.Equal(hasInvalidBackup, File.Exists(path + ".bak"));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Hollow_knight_config_and_display_commit_together_only_for_their_own_instance()
+    {
+        var root = Directory.CreateTempSubdirectory("Crystalfly-HK-config-").FullName;
+        try
+        {
+            var gameRoot = Path.Combine(root, "Game");
+            var data = Directory.CreateDirectory(Path.Combine(gameRoot, GameDefinition.HollowKnight.DataDirectoryName));
+            var ini = Path.Combine(data.FullName, "Config.ini");
+            var record = new InstanceRecord { Id = "test", Name = "Game", RootPath = gameRoot, BuildId = "unknown" };
+            await InstanceSidecar.SaveAsync(record);
+            var state = Path.GetDirectoryName(InstanceSidecar.GetMetadataPath(gameRoot, record.Id))!;
+            var display = GameDisplaySettingsStore.GetPath(state);
+            await File.WriteAllTextAsync(ini, "[Custom]\nSource=old");
+            var edit = await GameConfigurationEdit.LoadAsync(ini, display, record.GameId);
+            edit.Document.SetValue("Custom", "Source", "editor");
+            await edit.SaveAsync(edit.Document, new GameDisplaySettings { Enabled = true, Width = 2560 });
+            Assert.Equal("editor", (await AppConfigService.LoadAsync(ini)).GetValue("Custom", "Source"));
+            Assert.Equal("[Custom]\nSource=old", await File.ReadAllTextAsync(ini + ".bak"));
+            Assert.Equal(2560, (await GameConfigurationEdit.LoadDisplayForLaunchAsync(state, record.GameId)).Width);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(state, ".configuration-transactions")));
+
+            var other = GameDisplaySettingsStore.GetPath(Path.Combine(root, ".crystalfly", "instances", "another"));
+            await Assert.ThrowsAsync<InvalidDataException>(() => GameConfigurationEdit.LoadAsync(ini, other, record.GameId));
+            await Assert.ThrowsAsync<InvalidDataException>(() => GameConfigurationEdit.LoadAsync(ini, display, GameId.Silksong));
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GameConfigurationEdit.LoadAsync(Path.Combine(gameRoot, "other.ini"), display, record.GameId));
         }
         finally { Directory.Delete(root, true); }
     }

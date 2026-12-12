@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Crystalfly.App.Downloads;
 using Crystalfly.App.Services;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Runtime;
 using Crystalfly.Core.Serialization;
 using Crystalfly.Core.Thunderstore;
 
@@ -69,6 +70,7 @@ public sealed partial class ThunderstoreViewModel(
     [ObservableProperty] public partial SettingOption<string>? Category { get; set; } = new("", loc["TsAllCategories"]);
     [ObservableProperty] public partial string Sort { get; set; } = loc["TsSortUpdated"];
     [ObservableProperty] public partial bool ShowDeprecated { get; set; }
+    public LoadingProgress Loading { get; } = new();
     [ObservableProperty] public partial bool IsLoading { get; set; }
     [ObservableProperty] public partial string Status { get; set; } = "";
     [ObservableProperty] public partial string? Error { get; set; }
@@ -198,6 +200,7 @@ public sealed partial class ThunderstoreViewModel(
         }
         contextTargetKey = key;
         generation++;
+        RequiredModIssues = [];
         selectedInstalled.Clear();
         installedSelectionAnchor = null;
         installedHealth = new Dictionary<string, ModHealthReport>();
@@ -251,16 +254,25 @@ public sealed partial class ThunderstoreViewModel(
         NotifyPackageProjection();
     }
     [RelayCommand(CanExecute = nameof(CanRefresh))]
-    private Task RefreshAsync() => RunAsync(RefreshCatalogAsync);
+    private Task RefreshAsync() => RunAsync("LoadingCatalog", "Thunderstore", RefreshCatalogAsync);
     private async Task RefreshCatalogAsync()
+    {
+        Loading.Step(loc["LoadingCatalogCache"]);
+        try { await ReadCatalogAsync(); }
+        finally { Loading.Step(string.Empty); }
+    }
+
+    private async Task ReadCatalogAsync()
     {
         var offline = isOffline();
         if (catalog is null && await source.TryReadCacheAsync() is { } cached)
         {
+            Loading.Step(string.Format(loc.Culture, loc["LoadingCatalogIndex"], cached.Packages.Count));
             var translationsTask0 = translations.RefreshAsync(offline: true);
             var indexTask0 = Task.Run(() => PrepareCatalogIndexes(cached));
             await Task.WhenAll(translationsTask0, indexTask0);
             ApplyCatalog(cached, await indexTask0);
+            Loading.Step(loc["LoadingCheckMods"]);
             await RefreshInstalledAsync();
             if (offline)
             {
@@ -268,15 +280,18 @@ public sealed partial class ThunderstoreViewModel(
                 return;
             }
         }
+        Loading.Step(loc[offline ? "LoadingCatalogCache" : "LoadingCatalogOnline"]);
         var catalogTask = source.LoadAsync(offline);
         var translationsTask = translations.RefreshAsync(offline);
         await Task.WhenAll(catalogTask, translationsTask);
         var loaded = await catalogTask;
+        Loading.Step(string.Format(loc.Culture, loc["LoadingCatalogIndex"], loaded.Packages.Count));
         var prepared = await Task.Run(() => PrepareCatalogIndexes(loaded));
         var version = generation;
         ApplyCatalog(loaded, prepared);
         if (version == generation)
         {
+            Loading.Step(loc["LoadingCheckMods"]);
             await RefreshInstalledAsync();
             NotifyActions();
         }
@@ -353,11 +368,12 @@ public sealed partial class ThunderstoreViewModel(
         Status = $"Thunderstore · {result.Packages.Count} · {loc[source.UsingCache ? "TsCached" : "TsOnline"]}";
         if (source.RefreshError is not null) Status += " · " + loc["TsRefreshFailedCache"];
     }
-    internal Task SetInstalledStateAsync(InstanceRecord target, ThunderstoreInstallState state, IReadOnlyList<ModHealthReport> reports) =>
-        getTarget() == target ? RefreshInstalledAsync(state, reports) : Task.CompletedTask;
+    internal Task SetInstalledStateAsync(InstanceRecord target, ThunderstoreInstallState state,
+        IReadOnlyList<ModHealthReport> reports, IReadOnlyList<LaunchPreflightIssue>? issues = null) =>
+        getTarget() == target ? RefreshInstalledAsync(state, reports, issues) : Task.CompletedTask;
 
     private async Task RefreshInstalledAsync(ThunderstoreInstallState? inspectedState = null,
-        IReadOnlyList<ModHealthReport>? inspectedHealth = null)
+        IReadOnlyList<ModHealthReport>? inspectedHealth = null, IReadOnlyList<LaunchPreflightIssue>? issues = null)
     {
         var refresh = ++installedRefreshGeneration;
         var target = getTarget();
@@ -369,6 +385,7 @@ public sealed partial class ThunderstoreViewModel(
         var recheckHealth = installedHealth.Count > 0;
         if (target?.GameId != GameId.Silksong)
         {
+            RequiredModIssues = [];
             installed.ReplaceAll([]);
             installedMods.ReplaceAll([]);
             installedHealth = new Dictionary<string, ModHealthReport>();
@@ -381,6 +398,7 @@ public sealed partial class ThunderstoreViewModel(
         }
         if (!sameTarget && Installed.Count > 0)
         {
+            RequiredModIssues = [];
             installed.ReplaceAll([]);
             installedMods.ReplaceAll([]);
             NotifyInstalledProjection();
@@ -406,6 +424,8 @@ public sealed partial class ThunderstoreViewModel(
             }
             installedHealth = nextHealth;
             installed.ReplaceAll(state.Packages);
+            RequiredModIssues = issues?.Where(LaunchDependencyRepair.IsRequiredModIssue).ToArray()
+                ?? LaunchPreflightEvaluator.GetDependencyIssues(ThunderstoreReceiptProjection.Mods(state, target.RootPath).InstalledReceipts);
             if (hasLocalChanges)
             {
                 var local = state.Packages.Where(item => item.IsLocal && item.LocalPackage is not null).Select(item => item.LocalPackage!).ToArray();
@@ -422,7 +442,7 @@ public sealed partial class ThunderstoreViewModel(
             NotifyActions();
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
-        { if (refresh == installedRefreshGeneration && version == generation && getTarget() == target) Error = exception.Message; }
+        { if (refresh == installedRefreshGeneration && version == generation && getTarget() == target) Error = loc.ErrorMessageFor(exception); }
     }
 
     private bool InstalledStateEquals(
@@ -462,8 +482,13 @@ public sealed partial class ThunderstoreViewModel(
     }
     [RelayCommand(CanExecute = nameof(CanPreview))] private Task PreviewInstallAsync() => PreviewAsync(false, false);
     [RelayCommand(CanExecute = nameof(CanPreview))] private Task PreviewUpdateAsync() => PreviewAsync(true, false);
-    [RelayCommand(CanExecute = nameof(CanChangeInstalled))] private Task PreviewRepairAsync() => PreviewInstalledAsync(false, true);
-    private Task PreviewAsync(bool latest, bool repair) => RunAsync(async () =>
+    [RelayCommand(CanExecute = nameof(CanChangeInstalled))]
+    private Task PreviewRepairAsync() =>
+        SelectedInstalled is { } selected && RequiredModIssues.Any(issue =>
+            string.Equals(issue.SubjectModId, selected.FullName, StringComparison.OrdinalIgnoreCase))
+            ? PreviewRequiredModsAsync()
+            : PreviewInstalledAsync(false, true);
+    private Task PreviewAsync(bool latest, bool repair) => RunAsync("LoadingInstallPlan", SelectedPackage?.Name, async () =>
     {
         var target = GetAvailableInstallTargets().FirstOrDefault(item => item.Id == getTarget()?.Id)
             ?? GetAvailableInstallTargets().FirstOrDefault() ?? throw new InvalidOperationException(loc["NoInstance"]);
@@ -499,7 +524,7 @@ public sealed partial class ThunderstoreViewModel(
         HasPlan = true;
     }
     [RelayCommand(CanExecute = nameof(CanConfirm))]
-    private Task ConfirmInstallAsync() => RunAsync(async () =>
+    private Task ConfirmInstallAsync() => RunAsync(launchRepairTarget is null && OfflineInstaller is not null ? "LoadingModInstall" : "LoadingEnqueue", installTarget?.Name, async () =>
     {
         var target = installTarget ?? throw new InvalidOperationException(loc["TsTargetChanged"]);
         var plan = pendingPlan ?? throw new InvalidOperationException(loc["TsPreviewFirst"]);
@@ -510,6 +535,7 @@ public sealed partial class ThunderstoreViewModel(
         {
             await installFromCache(target, plan, repairPlan);
             ResetPlan();
+            Loading.Step(loc["LoadingCheckMods"]);
             await RefreshInstalledAsync();
             await refreshInstance();
             Status = loc["Complete"];
@@ -523,27 +549,29 @@ public sealed partial class ThunderstoreViewModel(
     });
     [RelayCommand] private void CancelPreview() => ResetPlan();
     [RelayCommand(CanExecute = nameof(CanChangeInstalled))]
-    private Task ToggleEnabledAsync() => ChangeInstalledAsync(async (service, package) =>
+    private Task ToggleEnabledAsync() => ChangeInstalledAsync(SelectedInstalled?.Enabled == true ? "LoadingModDisable" : "LoadingModEnable", async (service, package) =>
         await service.SetEnabledAsync(package.FullName, !package.Enabled));
     [RelayCommand(CanExecute = nameof(CanChangeInstalled))]
-    private Task TogglePinnedAsync() => ChangeInstalledAsync(async (service, package) =>
+    private Task TogglePinnedAsync() => ChangeInstalledAsync(SelectedInstalled?.Pinned == true ? "LoadingModUnpin" : "LoadingModPin", async (service, package) =>
         await service.SetPinnedAsync(package.FullName, !package.Pinned));
     [RelayCommand(CanExecute = nameof(CanChangeInstalled))] private void RequestUninstall() { if (SelectedInstalled is { } item) PrepareUninstall([item.FullName]); }
     [RelayCommand] private void CancelUninstall() => PendingUninstall = null;
     [RelayCommand(CanExecute = nameof(CanUninstall))]
-    private Task ConfirmUninstallAsync() => RunAsync(async () =>
+    private Task ConfirmUninstallAsync() => RunAsync("LoadingModRemove", ModCount(uninstallNames.Count), async () =>
     {
         if (PendingUninstall is null) return;
         if (uninstallContext != ContextKey()) throw new InvalidOperationException(loc["TsTargetChanged"]);
         await new ThunderstoreInstallService(RequireTarget(), store).UninstallAsync(uninstallNames);
         PendingUninstall = null;
+        Loading.Step(loc["LoadingCheckMods"]);
         await RefreshInstalledAsync();
         await refreshInstance();
     });
-    private Task ChangeInstalledAsync(Func<ThunderstoreInstallService, ThunderstoreInstalledPackage, Task> action) => RunAsync(async () =>
+    private Task ChangeInstalledAsync(string loadingKey, Func<ThunderstoreInstallService, ThunderstoreInstalledPackage, Task> action) => RunAsync(loadingKey, SelectedInstalled?.FullName, async () =>
     {
         var selected = SelectedInstalled ?? throw new InvalidOperationException(loc["SelectMod"]);
         await action(new ThunderstoreInstallService(RequireTarget(), store), selected);
+        Loading.Step(loc["LoadingCheckMods"]);
         await RefreshInstalledAsync();
         await refreshInstance();
     });
@@ -573,8 +601,8 @@ public sealed partial class ThunderstoreViewModel(
         if (target.Version is not null && SelectedVersion is null) Error = loc["TsVersionMissing"];
     }
     [RelayCommand(CanExecute = nameof(CanReadDocument))]
-    private Task ReadDocumentAsync(string name) => RunAsync(() => LoadTranslatedDocumentAsync(name));
-    public Task ImportZipAsync(string path) => RunAsync(async () =>
+    private Task ReadDocumentAsync(string name) => RunAsync("LoadingModDocument", SelectedPackage?.Name, () => LoadTranslatedDocumentAsync(name));
+    public Task ImportZipAsync(string path) => RunAsync("LoadingModImport", Path.GetFileName(path), async () =>
     {
         var target = RequireTarget();
         await RequireCatalogAsync();
@@ -591,6 +619,7 @@ public sealed partial class ThunderstoreViewModel(
         SetCatalog(augmented);
         Filter();
         SelectedPackage = package;
+        Loading.Step(loc["LoadingInstallPlan"]);
         var state = await new ThunderstoreInstallService(target, store).ReadStateAsync();
         (string Name, string? Version)[] requests = [(package.FullName, manifest.Version)];
         var plan = new ThunderstoreDependencyResolver(augmented).Resolve(target.GameId, target.BuildId,
@@ -598,13 +627,13 @@ public sealed partial class ThunderstoreViewModel(
         plan = plan with { Packages = plan.Packages.Select(item => item.Package.FullName == package.FullName ? item with { IsLocal = true } : item).ToArray() };
         PresentPlan(target, plan, requests, false);
     });
-    public Task ExportPresetAsync(string path) => RunAsync(async () =>
+    public Task ExportPresetAsync(string path) => RunAsync("LoadingPresetExport", Path.GetFileName(path), async () =>
     {
         var preset = await new ThunderstoreInstallService(RequireTarget(), store).CreatePresetAsync(Path.GetFileNameWithoutExtension(path));
         await AtomicJsonStore.WriteAsync(path, preset);
         Status = loc["Complete"];
     });
-    public Task ImportPresetAsync(string path) => RunAsync(async () =>
+    public Task ImportPresetAsync(string path) => RunAsync("LoadingPresetImport", Path.GetFileName(path), async () =>
     {
         var target = RequireTarget();
         if (new FileInfo(path).Length > 1024 * 1024) throw new InvalidDataException(loc["TsInvalidPreset"]);
@@ -616,7 +645,7 @@ public sealed partial class ThunderstoreViewModel(
     {
         var context = generation;
         await operationTask;
-        await RunAsync(() =>
+        await RunAsync("LoadingPresetImport", preset.Name, () =>
         {
             if (context != generation || getTarget() != target) throw new InvalidOperationException(loc["TsTargetChanged"]);
             return PreviewPresetAsync(target, preset);
@@ -652,21 +681,28 @@ public sealed partial class ThunderstoreViewModel(
     public partial string LastSharedPresetUrl { get; set; } = string.Empty;
     private InstanceRecord RequireTarget() => getTarget() is { GameId: GameId.Silksong } target
         ? target : throw new InvalidOperationException(loc["NoInstance"]);
-    private Task RunAsync(Func<Task> action)
+    private string ModCount(int count) => string.Format(loc.Culture, loc["SelectedModCount"], count);
+
+    private Task RunAsync(string loadingKey, string? target, Func<Task> action)
     {
         if (IsLoading) return Task.CompletedTask;
-        return operationTask = RunOperationAsync(action);
+        return operationTask = RunOperationAsync(loadingKey, target, action);
     }
-    private async Task RunOperationAsync(Func<Task> action)
+    private async Task RunOperationAsync(string loadingKey, string? target, Func<Task> action)
     {
         var generationAtStart = generation;
         Error = null;
+        Loading.Start(loc[loadingKey], target);
         IsLoading = true;
         try { await action(); }
         catch (OperationCanceledException) { if (generationAtStart == generation) Status = loc["Canceled"]; }
         catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException
             or UnauthorizedAccessException or HttpRequestException or JsonException or ArgumentException or BadImageFormatException)
-        { if (generationAtStart == generation) Error = exception.Message; }
-        finally { IsLoading = false; }
+        { if (generationAtStart == generation) Error = loc.ErrorMessageFor(exception); }
+        finally
+        {
+            Loading.Start(string.Empty);
+            IsLoading = false;
+        }
     }
 }

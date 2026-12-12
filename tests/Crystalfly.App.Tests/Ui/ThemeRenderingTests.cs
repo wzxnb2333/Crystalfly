@@ -29,6 +29,48 @@ namespace Crystalfly.App.Tests.Ui;
 public sealed class ThemeRenderingTests
 {
     [AvaloniaFact]
+    public void Background_frames_advance_without_ui_timer_ticks_and_freeze_when_paused()
+    {
+        using var scene = GameMenuScene.LoadBundled(GameId.Silksong,
+            GameMenuArtwork.SilksongBundledAssetDirectory, CancellationToken.None);
+        var backdrop = new GameMenuBackdrop { Scene = scene, MotionEnabled = true };
+        var window = new Window { Width = 480, Height = 270, Content = backdrop };
+        window.Show();
+        try
+        {
+            UiInteraction.Layout(window);
+            var first = Frame();
+            // Keep the UI dispatcher busy. Only advance the headless compositor.
+            Thread.Sleep(90);
+            Assert.NotEqual(first, Frame());
+
+            backdrop.MotionEnabled = false;
+            UiInteraction.Layout(window);
+            var paused = Frame();
+            Thread.Sleep(90);
+            Assert.Equal(paused, Frame());
+
+            backdrop.MotionEnabled = true;
+            UiInteraction.Layout(window);
+            Thread.Sleep(90);
+            Assert.NotEqual(paused, Frame());
+            window.Content = null;
+            Assert.False(backdrop.IsPlaybackRunning);
+        }
+        finally { window.Close(); }
+
+        byte[] Frame()
+        {
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
+            using var bitmap = Assert.IsType<WriteableBitmap>(window.GetLastRenderedFrame());
+            using var data = bitmap.Lock();
+            var pixels = new byte[data.RowBytes * data.Size.Height];
+            System.Runtime.InteropServices.Marshal.Copy(data.Address, pixels, 0, pixels.Length);
+            return System.Security.Cryptography.SHA256.HashData(pixels);
+        }
+    }
+
+    [AvaloniaFact]
     public void Cached_menu_plays_only_with_a_visible_window_and_full_motion()
     {
         var path = Path.GetTempFileName();

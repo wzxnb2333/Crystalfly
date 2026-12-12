@@ -8,6 +8,10 @@
         <StackPanel Grid.Row="0" Spacing="8">
             <TextBlock Classes="cfp-section-title" Margin="0,0,32,0" TextWrapping="Wrap" Text="{Binding Model.Loc[InstallToInstance]}" IsVisible="{Binding Model.HasPlan}"/>
             <TextBlock Classes="cfp-section-title" Margin="0,0,32,0" TextWrapping="Wrap" Text="{Binding Model.Loc[Uninstall]}" IsVisible="{Binding Model.HasUninstallConfirmation}"/>
+            <StackPanel Spacing="5" IsVisible="{Binding Model.IsLoading}">
+                <TextBlock Classes="cfp-meta" Text="{Binding Model.Loading.Message}" TextTrimming="CharacterEllipsis"/>
+                <ProgressBar IsIndeterminate="True" Height="3"/>
+            </StackPanel>
             <StackPanel Spacing="4" IsVisible="{Binding Model.HasUninstallConfirmation}">
                 <TextBlock Classes="cfp-caption" Text="{Binding Model.Loc[TsTargetInstance]}"/>
                 <TextBlock Classes="cfp-row-title" Text="{Binding Model.TargetName}" TextWrapping="Wrap"/>

@@ -13,7 +13,7 @@ public sealed partial class ThunderstoreViewModel
     [ObservableProperty] public partial string InstalledSearchText { get; set; } = "";
     public bool HasUninstallConfirmation => PendingUninstall is not null;
     public bool HasConfirmation => HasPlan || HasUninstallConfirmation;
-    public IReadOnlyList<ThunderstorePlanItemViewModel> PlanItems => pendingPlan?.Packages.Select(item => new ThunderstorePlanItemViewModel(
+    public IReadOnlyList<ThunderstorePlanItemViewModel> PlanItems => pendingPlan?.PackagesToFetch.Select(item => new ThunderstorePlanItemViewModel(
         loc[item.Package.FullName == SilksongLoaderAdapter.PackageName ? "Loader" : "Mods"],
         DisplayName(item.Package.FullName, item.Package.Name), item.Package.FullName,
         PlanVersionChange(item))).ToArray() ?? [];
@@ -57,6 +57,7 @@ public sealed partial class ThunderstoreViewModel
         PreviewSelectedCommand.NotifyCanExecuteChanged();
         PreviewUpdateCommand.NotifyCanExecuteChanged();
         PreviewRepairCommand.NotifyCanExecuteChanged();
+        PreviewRequiredModsCommand.NotifyCanExecuteChanged();
         PreviewInstalledUpdateCommand.NotifyCanExecuteChanged();
         PreviewLoaderCommand.NotifyCanExecuteChanged();
         ConfirmInstallCommand.NotifyCanExecuteChanged();
@@ -107,7 +108,7 @@ public sealed partial class ThunderstoreViewModel
     [RelayCommand(CanExecute = nameof(CanChangeInstalled))]
     private Task PreviewInstalledUpdateAsync() => PreviewInstalledAsync(true, false);
 
-    private Task PreviewInstalledAsync(bool latest, bool repair) => RunAsync(async () =>
+    private Task PreviewInstalledAsync(bool latest, bool repair) => RunAsync("LoadingInstallPlan", SelectedInstalled?.FullName, async () =>
     {
         var target = RequireTarget();
         var selected = SelectedInstalled ?? throw new InvalidOperationException(loc["SelectMod"]);
@@ -120,7 +121,7 @@ public sealed partial class ThunderstoreViewModel
     });
 
     [RelayCommand(CanExecute = nameof(CanManage))]
-    private Task PreviewLoaderAsync() => RunAsync(async () =>
+    private Task PreviewLoaderAsync() => RunAsync("LoadingInstallPlan", "BepInEx", async () =>
     {
         var target = RequireTarget();
         if (catalog is null) await RefreshCatalogAsync();

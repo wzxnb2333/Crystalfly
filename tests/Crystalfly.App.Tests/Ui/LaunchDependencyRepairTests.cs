@@ -46,30 +46,80 @@ public sealed class LaunchDependencyRepairTests
     [InlineData(GameId.Silksong, true)]
     [InlineData(GameId.HollowKnight, false)]
     [InlineData(GameId.HollowKnight, true)]
-    public async Task Launch_issue_repair_previews_before_confirm_and_never_launches(GameId game, bool confirm)
+    public async Task Launch_issue_completes_required_mods_in_one_action_and_never_launches(GameId game, bool keyboard)
     {
         await using var f = await Fixture.CreateAsync(game);
-        if (confirm) f.Model.SelectedLanguage = new(UiLanguage.English, "English");
-        UiInteraction.Click(f.Window, f.Window.FindControl<Button>("LaunchIssuesButton")!);
+        if (keyboard) f.Model.SelectedLanguage = new(UiLanguage.English, "English");
+        var launch = f.Window.FindControl<StackPanel>("LaunchPrimaryActions")!.Children.OfType<Button>().First();
+        UiInteraction.Click(f.Window, launch);
         await UiInteraction.UntilAsync(() => f.Find<LaunchIssuesDialogView>() is not null);
         var issues = f.Find<LaunchIssuesDialogView>()!;
         var dialog = Assert.IsType<LaunchIssuesDialogViewModel>(issues.DataContext);
         var cancel = ButtonFor(issues, dialog.CancelCommand);
         await UiInteraction.UntilAsync(() => ReferenceEquals(f.Window.FocusManager!.GetFocusedElement(), cancel));
         var repair = ButtonFor(issues, dialog.RepairDependenciesCommand);
+        Assert.Equal(keyboard ? "Install required mods" : "一键补全", repair.Content);
         Assert.True(repair.IsEffectivelyVisible && repair.IsEnabled,
             $"Repair gate failed: pending={f.Model.IsInstanceInspectionPending}, busy={f.Model.IsBusy}, "
             + $"running={f.Model.IsSelectedInstanceRunning}, roots={f.Model.ModManagement.InstalledMods.Count}, "
             + (game == GameId.HollowKnight ? string.Join(" | ", f.Model.ModManagement.CreateModDependencyRepairPlan().Items.Select(item => item.Reason)) : ""));
         Assert.Empty(f.Queue.Groups);
         UiInteraction.Capture(f.Window, $"launch-repair-{game}-issues");
-        if (confirm)
+        if (keyboard)
         {
             UiInteraction.Key(f.Window, Key.Tab, PhysicalKey.Tab);
             Assert.Same(repair, f.Window.FocusManager!.GetFocusedElement());
             UiInteraction.Key(f.Window, Key.Space, PhysicalKey.Space);
         }
         else UiInteraction.Click(f.Window, repair);
+        await UiInteraction.UntilAsync(() => f.Queue.Groups.Count != 0 || f.Model.Thunderstore.Error is not null);
+        Assert.Null(f.Model.Thunderstore.Error);
+        var group = Assert.Single(f.Queue.Groups);
+        Assert.Equal(f.Target.Id, group.TargetInstanceId);
+        Assert.Equal(f.Target.RootPath, group.TargetInstanceRoot);
+        Assert.Null(f.Find<ThunderstoreConfirmationDialogView>());
+        Assert.Null(f.Find<DependencyPlanDialogView>());
+        if (game == GameId.Silksong)
+        {
+            Assert.False(group.ThunderstoreRepair);
+            Assert.True(Assert.Single(group.ThunderstorePlan!.Packages, p => p.Package.FullName == "Author-Main").KeepInstalled);
+            Assert.Contains(group.ThunderstorePlan.PackagesToFetch, p => p.Package.FullName == "Author-Library");
+        }
+        else
+        {
+            Assert.Equal(DownloadQueueGroupKind.ModDependencyRepair, group.Kind);
+            Assert.Equal("Author-Library", Assert.Single(group.Items).PackageId);
+        }
+        Assert.Null(f.Model.ForceLaunchGameCommand.ExecutionTask);
+        Assert.Null(f.Model.LaunchGameCommand.ExecutionTask);
+        Assert.Equal(0, f.Launches);
+        Assert.Equal(0, f.NetworkCalls);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(GameId.Silksong, false)]
+    [InlineData(GameId.Silksong, true)]
+    [InlineData(GameId.HollowKnight, false)]
+    [InlineData(GameId.HollowKnight, true)]
+    [InlineData(GameId.Silksong, true, true)]
+    public async Task Mod_page_previews_only_dependencies_and_never_requests_removal(GameId game, bool confirm, bool useWrench = false)
+    {
+        await using var f = await Fixture.CreateAsync(game);
+        f.Model.CurrentPage = "Manage";
+        f.Model.CurrentManageTab = "Mods";
+        if (game == GameId.Silksong)
+            await UiInteraction.UntilAsync(() => f.Model.Thunderstore.HasRequiredModIssues && !f.Model.Thunderstore.IsLoading);
+        var manager = f.Window.FindControl<ThunderstoreView>("ThunderstoreManager")!;
+        var repair = game == GameId.Silksong
+            ? manager.FindControl<Button>("RepairInstalledDependenciesButton")!
+            : f.Window.FindControl<Button>("RepairHkDependenciesButton")!;
+        if (useWrench)
+        {
+            f.Model.Thunderstore.SelectedInstalled = f.Model.Thunderstore.Installed.Single(item => item.FullName == "Author-Main");
+            UiInteraction.Layout(f.Window);
+            repair = ButtonFor(manager.FindControl<Border>("InstalledDetails")!, f.Model.Thunderstore.PreviewRepairCommand);
+        }
+        UiInteraction.Click(f.Window, repair);
         await UiInteraction.UntilAsync(() => f.Find<ThunderstoreConfirmationDialogView>() is not null
             || f.Find<DependencyPlanDialogView>() is not null || f.Model.Thunderstore.Error is not null);
         Assert.Null(f.Model.Thunderstore.Error);
@@ -83,6 +133,8 @@ public sealed class LaunchDependencyRepairTests
         {
             preview = f.Find<ThunderstoreConfirmationDialogView>()!;
             var vm = Assert.IsType<ThunderstoreConfirmationDialogViewModel>(preview.DataContext);
+            Assert.False(vm.Model.HasUninstallConfirmation);
+            Assert.DoesNotContain(vm.Model.PlanItems, item => item.FullName == "Author-Main");
             Assert.Single(vm.Model.InstallTargets);
             Assert.Equal(f.Model.Loc["TsConfirmInstall"], vm.Model.ConfirmInstallText);
             Assert.Equal(f.Target.Name, vm.Model.InstallTargetName);
@@ -93,6 +145,8 @@ public sealed class LaunchDependencyRepairTests
         {
             preview = f.Find<DependencyPlanDialogView>()!;
             var vm = Assert.IsType<DependencyPlanDialogViewModel>(preview.DataContext);
+            Assert.False(vm.IsDangerous);
+            Assert.DoesNotContain(vm.Nodes, node => node.Action == f.Model.Loc["WillDelete"]);
             Assert.Contains(vm.Nodes, node => node.ModId == "Author-Main" && node.PrerequisiteIds!.Contains("Author-Library"));
             action = ButtonFor(preview, vm.ConfirmCommand);
             dismiss = ButtonFor(preview, vm.CancelCommand);
@@ -112,6 +166,7 @@ public sealed class LaunchDependencyRepairTests
                 var root = Assert.Single(group.ThunderstorePlan!.Packages, item => item.Package.FullName == "Author-Main");
                 Assert.Equal("1.0.0", root.Version.VersionNumber);
                 Assert.Contains(group.ThunderstorePlan.Packages, item => item.Package.FullName == "Author-Library");
+                Assert.True(group.ThunderstorePlan.IsDependencyRepair);
                 Assert.False(group.ThunderstoreRepair);
             }
         }
@@ -144,29 +199,30 @@ public sealed class LaunchDependencyRepairTests
     [AvaloniaTheory]
     [InlineData(GameId.Silksong)]
     [InlineData(GameId.HollowKnight)]
-    public async Task Stale_instance_cannot_receive_confirmation(GameId game)
+    public async Task Stale_instance_cannot_receive_one_click_repair(GameId game)
     {
         await using var f = await Fixture.CreateAsync(game);
         UiInteraction.Click(f.Window, f.Window.FindControl<Button>("LaunchIssuesButton")!);
         await UiInteraction.UntilAsync(() => f.Find<LaunchIssuesDialogView>() is not null);
         var issues = f.Find<LaunchIssuesDialogView>()!;
-        UiInteraction.Click(f.Window, ButtonFor(issues, ((LaunchIssuesDialogViewModel)issues.DataContext!).RepairDependenciesCommand));
-        await UiInteraction.UntilAsync(() => f.Find<ThunderstoreConfirmationDialogView>() is not null
-            || f.Find<DependencyPlanDialogView>() is not null || f.Model.Thunderstore.Error is not null);
-        Assert.Null(f.Model.Thunderstore.Error);
         f.SetTarget(f.Target with { Id = "other", RootPath = Path.Combine(f.Root, "other") });
-        if (game == GameId.Silksong)
-        {
-            var preview = f.Find<ThunderstoreConfirmationDialogView>()!;
-            UiInteraction.Click(f.Window, ButtonFor(preview, f.Model.Thunderstore.ConfirmInstallCommand));
-            await f.Model.Thunderstore.ConfirmInstallCommand.ExecutionTask!;
-            Assert.Equal(f.Model.Loc["TsTargetChanged"], f.Model.Thunderstore.Error);
-        }
-        else
-        {
-            var preview = f.Find<DependencyPlanDialogView>()!;
-            UiInteraction.Click(f.Window, ButtonFor(preview, ((DependencyPlanDialogViewModel)preview.DataContext!).ConfirmCommand));
-        }
+        UiInteraction.Click(f.Window, ButtonFor(issues, ((LaunchIssuesDialogViewModel)issues.DataContext!).RepairDependenciesCommand));
+        await UiInteraction.UntilAsync(() => !issues.IsAttachedToVisualTree());
+        Assert.Empty(f.Queue.Groups);
+        Assert.Equal(0, f.Launches);
+    }
+
+    [AvaloniaFact]
+    public async Task Missing_hk_package_identifies_the_dependency_instead_of_silently_hiding_the_action()
+    {
+        await using var f = await Fixture.CreateAsync(GameId.HollowKnight, "missing");
+        UiInteraction.Click(f.Window, f.Window.FindControl<Button>("LaunchIssuesButton")!);
+        await UiInteraction.UntilAsync(() => f.Find<LaunchIssuesDialogView>() is not null);
+        var view = f.Find<LaunchIssuesDialogView>()!;
+        var vm = Assert.IsType<LaunchIssuesDialogViewModel>(view.DataContext);
+        UiInteraction.Click(f.Window, ButtonFor(view, vm.RepairDependenciesCommand));
+        await UiInteraction.UntilAsync(() => f.Model.ErrorMessage is not null);
+        Assert.Contains("Author-Library", f.Model.ErrorMessage);
         Assert.Empty(f.Queue.Groups);
         Assert.Equal(0, f.Launches);
     }
@@ -176,11 +232,9 @@ public sealed class LaunchDependencyRepairTests
     [InlineData("resolved")]
     [InlineData("unmanaged")]
     [InlineData("running")]
-    [InlineData("hk-unresolved")]
     public async Task Non_actionable_diagnostics_do_not_offer_repair(string condition)
     {
-        await using var f = await Fixture.CreateAsync(condition == "hk-unresolved" ? GameId.HollowKnight : GameId.Silksong,
-            condition == "hk-unresolved" ? "missing" : null);
+        await using var f = await Fixture.CreateAsync(GameId.Silksong);
         if (condition == "unrelated") f.Model.LaunchPreflight = new(true, true, false, true,
             [f.Issue with { SubjectModId = "Another-Mod" }]);
         if (condition == "resolved") f.Model.ModManagement.InstalledMods.Add(new(f.DependencyReceipt, null, () => { }));
@@ -299,6 +353,8 @@ public sealed class LaunchDependencyRepairTests
                 downloadQueueOverride: f.Queue, gameProcessRunningOverride: () => false,
                 sharedLocalLowPathOverride: Path.Combine(f.Root, "saves"));
             f.Model.IsOfflineMode = true;
+            var settings = typeof(MainViewModel).GetField("settings", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            settings.SetValue(f.Model, ((CrystalflySettings)settings.GetValue(f.Model)!) with { SelectedGameId = game });
             f.Model.Settings.SelectedMotionPreference = new(UiMotionPreference.Off, "Off");
             f.Model.VersionRoot = Path.Combine(f.Root, "versions");
             f.Target = new() { Id = "target", Name = "Repair target", GameId = game, BuildId = "test", RootPath = Path.Combine(f.Root, "versions", "target") };

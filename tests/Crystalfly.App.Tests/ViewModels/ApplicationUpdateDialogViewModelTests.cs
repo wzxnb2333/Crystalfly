@@ -29,7 +29,7 @@ public sealed class ApplicationUpdateDialogViewModelTests
         await viewModel.UpdateCommand.ExecuteAsync(null);
 
         Assert.Equal(ApplicationUpdateDialogState.Failed, viewModel.State);
-        Assert.Contains("network failed", viewModel.ErrorText, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("网络请求失败。", viewModel.ErrorText);
 
         await viewModel.UpdateCommand.ExecuteAsync(null);
 

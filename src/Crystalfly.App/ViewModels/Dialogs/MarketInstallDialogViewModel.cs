@@ -36,6 +36,7 @@ public sealed partial class MarketInstallDialogViewModel : ViewModelBase, IDialo
             .ToArray();
         RefreshSelections();
         main.PropertyChanged += OnMainPropertyChanged;
+        main.Loading.PropertyChanged += OnLoadingChanged;
     }
 
     public MainViewModel Main => main;
@@ -51,6 +52,19 @@ public sealed partial class MarketInstallDialogViewModel : ViewModelBase, IDialo
     public bool HasTargets => Targets.Count > 0;
 
     public bool IsBusy => main.IsBusy || IsPlanLoading || IsSubmitting;
+
+    public string SelectionStatus => IsBusy ? LoadingMessage : SelectionSummary;
+
+    public string LoadingMessage
+    {
+        get
+        {
+            if (main.IsBusy) return main.Loading.Message;
+            if (!IsSubmitting && !IsPlanLoading) return string.Empty;
+            var action = main.Loc[IsSubmitting ? "LoadingEnqueue" : "LoadingInstallPlan"];
+            return $"{action} · {main.SelectedMarketInstallTarget?.DisplayName ?? SelectionSummary}";
+        }
+    }
 
     public bool IsPlanLoading
     {
@@ -96,6 +110,7 @@ public sealed partial class MarketInstallDialogViewModel : ViewModelBase, IDialo
     public void Dispose()
     {
         main.PropertyChanged -= OnMainPropertyChanged;
+        main.Loading.PropertyChanged -= OnLoadingChanged;
         lifetime.Cancel();
         lifetime.Dispose();
     }
@@ -114,6 +129,7 @@ public sealed partial class MarketInstallDialogViewModel : ViewModelBase, IDialo
         DialogError = null;
         if (target is null || !target.IsAvailable)
         {
+            IsPlanLoading = false;
             NotifyCommandState();
             return;
         }
@@ -189,20 +205,25 @@ public sealed partial class MarketInstallDialogViewModel : ViewModelBase, IDialo
         }
     }
 
+    private void OnLoadingChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (main.IsBusy && args.PropertyName == nameof(LoadingProgress.Message))
+        {
+            OnPropertyChanged(nameof(LoadingMessage));
+            OnPropertyChanged(nameof(SelectionStatus));
+        }
+    }
+
     private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs eventArgs)
     {
         if (eventArgs.PropertyName == nameof(MainViewModel.IsBusy))
         {
-            OnPropertyChanged(nameof(IsBusy));
-            OnPropertyChanged(nameof(CanCancel));
-            OnPropertyChanged(nameof(CanInstall));
             NotifyCommandState();
         }
         else if (eventArgs.PropertyName == nameof(MainViewModel.SelectedMarketInstallTarget))
         {
             RefreshSelections();
-            OnPropertyChanged(nameof(CanInstall));
-            InstallCommand.NotifyCanExecuteChanged();
+            NotifyCommandState();
         }
     }
 
@@ -216,6 +237,8 @@ public sealed partial class MarketInstallDialogViewModel : ViewModelBase, IDialo
 
     private void NotifyCommandState()
     {
+        OnPropertyChanged(nameof(LoadingMessage));
+        OnPropertyChanged(nameof(SelectionStatus));
         OnPropertyChanged(nameof(IsBusy));
         OnPropertyChanged(nameof(CanCancel));
         OnPropertyChanged(nameof(CanInstall));
@@ -234,7 +257,7 @@ public sealed class MarketInstallPlanItemViewModel
         PrimaryName = marketItem?.PrimaryName ?? item.Name;
         SecondaryName = marketItem?.SecondaryName ?? string.Empty;
         Version = item.Version;
-        Reason = item.Reason;
+        Reason = main.Loc.ErrorTextFor(item.Reason);
         KindText = item.Kind switch
         {
             ModInstallPlanItemKind.Loader => main.Loc["Loader"],

@@ -6,12 +6,15 @@ using Crystalfly.Core.Mods;
 
 namespace Crystalfly.App.ViewModels;
 
+public delegate Task RunModMutation(
+    string loadingKey, string loadingDetail, Func<InstanceRecord, Task> operation, InstanceRecord? target = null);
+
 public sealed record ModManagementDependencies(
     Func<GameCatalog> GetCatalog,
     Func<LocalizationViewModel> GetLoc,
     Action<string> ToastRequested,
     CancellationToken LifetimeCancellation,
-    Func<Func<InstanceRecord, Task>, Task> RunInstanceMutation,
+    RunModMutation RunInstanceMutation,
     Func<InstanceRecord, ModManager> CreateModManager,
     Func<InstanceRecord, LoaderManager> CreateLoaderManager,
     Func<InstanceRecord, ModInstallService> CreateModInstallService,
@@ -22,4 +25,4 @@ public sealed record ModManagementDependencies(
     Action<string?> SetErrorMessage,
     Func<InstanceRecord?> GetSelectedInstance,
     Func<ModDependencyRepairPlan, Task> EnqueueModDependencyRepair,
-    Func<InstanceRecord, Func<InstanceRecord, Task>, Task> RunTargetedInstanceMutation);
+    Action<string> ReportStep);

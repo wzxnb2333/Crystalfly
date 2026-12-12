@@ -110,6 +110,7 @@ public sealed partial class SaveGalleryViewModel : ObservableObject, IDisposable
     public string? SnapshotId { get; }
     internal InstanceRecord Instance => instance;
     internal string VersionRoot { get; }
+    public LoadingProgress Progress { get; } = new();
     public Task Loading { get; private set; } = Task.CompletedTask;
     [ObservableProperty] public partial bool IsLoading { get; private set; } = true;
     [ObservableProperty] public partial string? LoadError { get; private set; }
@@ -144,11 +145,15 @@ public sealed partial class SaveGalleryViewModel : ObservableObject, IDisposable
     {
         try
         {
+            Progress.Start(loc["LoadingSaveSlots"]);
+            var progress = Progress.Track<(int Done, int Total)>(value => $"{value.Done} / {value.Total}");
             var (slots, prefixes) = await Task.Run(async () =>
             {
                 SaveFieldCatalog.Prewarm(instance.GameId);
                 var found = new Dictionary<string, SaveSlotCard>(StringComparer.OrdinalIgnoreCase);
                 var inventory = service.ListSaveInventory(instance.Id, SnapshotId, token);
+                var completed = 0;
+                if (inventory.Slots.Count > 0) progress.Report((0, inventory.Slots.Count));
                 var loaded = await Task.WhenAll(inventory.Slots.Select(async path =>
                 {
                     token.ThrowIfCancellationRequested();
@@ -157,6 +162,7 @@ public sealed partial class SaveGalleryViewModel : ObservableObject, IDisposable
                     try { card.Read(await service.DecryptSaveAsync(instance.Id, SnapshotId, path, token), instance.GameId); }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or CryptographicException or JsonException or InvalidDataException or InvalidOperationException or System.Text.DecoderFallbackException)
                     { card.MarkUnreadable(); }
+                    progress.Report((Interlocked.Increment(ref completed), inventory.Slots.Count));
                     return (name, card);
                 }));
                 foreach (var (name, card) in loaded) found[name] = card;
@@ -169,6 +175,7 @@ public sealed partial class SaveGalleryViewModel : ObservableObject, IDisposable
             SelectedProfile = Profiles.FirstOrDefault(p => p.Prefix == preferredProfile) ??
                 Profiles.FirstOrDefault(p => slots.Keys.Any(path => path[..(path.LastIndexOf('/') + 1)] == p.Prefix)) ?? Profiles[0];
             IsLoading = false;
+            Progress.Start(string.Empty);
             if (slots.Count == 0) return;
             var silk = instance.GameId == GameId.Silksong;
             var mask = silk ? "Hornet_Game_Select_UI_0000_5" : "select_game_HUD_0001_health";

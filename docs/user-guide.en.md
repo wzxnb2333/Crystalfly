@@ -66,7 +66,9 @@ Steam sign-in supports credentials, QR codes, and Steam Guard. Downloads use eit
 
 Downloads follow the Windows system proxy. Proxy changes or unexpected disconnects pause Steam work and reconnect saved accounts. A depot shares up to sixteen concurrent chunk requests; verified chunks can be reused across builds and instances through a 20 GiB cache per game directory. Remembered credentials and refresh tokens are encrypted with the current Windows user's DPAPI.
 
-Offline mode disconnects Steam, uses existing valid caches, and leaves network work waiting for online mode. GitHub route selection only affects official GitHub catalogs and GitHub-hosted packages. Steam, custom catalogs, and other hosts keep their own routes; package checks stay in place.
+Offline mode disconnects Steam, uses existing valid caches, and leaves network work waiting for online mode.
+
+The GitHub route applies to public GitHub requests in the app, including official and custom catalogs, mod READMEs, release notes, translations, packages and application updates. If a selected mirror fails, the app tries GitHub directly. Auto prefers faster routes based on latency tests. Requests with credentials or signed URLs bypass third-party mirrors. Steam, other sites and links opened in a browser keep their own routes. Package verification stays in place.
 
 The installer registers the validated `crystalfly://` protocol. External requests are forwarded to the running instance; state changes require a summary and confirmation. The app checks a signed stable update manifest once per day. Installed mode runs the installer; portable updates use same-volume backup and replacement while preserving `Data`.
 

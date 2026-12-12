@@ -243,6 +243,13 @@ public static class LaunchPreflightEvaluator
             || loader.PackageId.Equals(family + "-external", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static IReadOnlyList<LaunchPreflightIssue> GetDependencyIssues(IReadOnlyList<InstalledModReceipt> installed)
+    {
+        var issues = new List<LaunchPreflightIssue>();
+        AddDependencyIssues(issues, installed, installed.ToDictionary(mod => mod.Id, StringComparer.OrdinalIgnoreCase));
+        return issues;
+    }
+
     private static void AddDependencyIssues(
         List<LaunchPreflightIssue> issues,
         IReadOnlyList<InstalledModReceipt> installedMods,

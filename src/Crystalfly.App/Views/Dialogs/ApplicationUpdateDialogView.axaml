@@ -12,21 +12,20 @@
         <KeyBinding Gesture="Escape" Command="{Binding CloseDialogCommand}" />
     </UserControl.KeyBindings>
 
-    <Grid Margin="16" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
-        <TextBlock Classes="cfp-section-title"
-                   Margin="0,0,32,0"
-                   Text="{Binding Loc[ApplicationUpdateTitle]}"
-                   TextWrapping="Wrap" />
-        <TextBlock Grid.Row="1"
-                   Classes="cfp-meta"
-                   Text="{Binding Version, StringFormat='v{0}'}" />
-        <ScrollViewer Grid.Row="2"
+    <Grid Margin="16" RowDefinitions="Auto,*,Auto" RowSpacing="12">
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,32,0">
+            <TextBlock Classes="cfp-section-title" Margin="0,0,32,0"
+                       Text="{Binding Loc[ApplicationUpdateTitle]}" TextWrapping="Wrap" />
+            <TextBlock Grid.Column="1" Classes="cfp-meta" VerticalAlignment="Center"
+                       Text="{Binding Version, StringFormat='v{0}'}" />
+        </Grid>
+        <ScrollViewer Grid.Row="1"
                       MinHeight="48"
                       MaxHeight="320"
                       VerticalScrollBarVisibility="Auto">
             <mv:MarkdownViewer Markdown="{Binding NotesMarkdown}" />
         </ScrollViewer>
-        <StackPanel Grid.Row="3" Spacing="12">
+        <StackPanel Grid.Row="2" Spacing="12">
             <StackPanel Spacing="6" IsVisible="{Binding IsProgressVisible}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <TextBlock Classes="cfp-row-title" Text="{Binding StatusText}" />

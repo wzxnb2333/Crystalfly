@@ -45,15 +45,17 @@ public sealed class GameConfigViewModelTests : IDisposable
         Assert.False(other.UseDisplaySettings);
     }
 
-    [Fact]
-    public async Task Load_missing_file_defaults_to_zero_sliders()
+    [Theory]
+    [InlineData(GameId.HollowKnight, 1, 1)]
+    [InlineData(GameId.Silksong, 0.2, 0.4)]
+    public async Task Load_missing_file_uses_game_defaults(GameId game, double shake, double rumble)
     {
-        var viewModel = new GameConfigViewModel(ConfigPath);
+        var viewModel = new GameConfigViewModel(ConfigPath, game);
 
         await viewModel.LoadAsync();
 
-        Assert.Equal(0, viewModel.ReducedCameraShake);
-        Assert.Equal(0, viewModel.ReducedControllerRumble);
+        Assert.Equal(shake, viewModel.ReducedCameraShake);
+        Assert.Equal(rumble, viewModel.ReducedControllerRumble);
         Assert.Empty(viewModel.Entries);
     }
 
@@ -74,14 +76,15 @@ public sealed class GameConfigViewModelTests : IDisposable
 
         Assert.False(viewModel.IsDirty);
         var reloaded = await AppConfigService.LoadAsync(ConfigPath);
-        Assert.Equal("0.9", reloaded.GetValue(AppConfigService.AccessibilitySection, AppConfigService.ReducedCameraShakeKey));
+        Assert.Equal("0.9", reloaded.GetValue(AppConfigService.AccessibilitySection, AppConfigService.CameraShakeMultiplierKey));
+        Assert.Null(reloaded.GetValue(AppConfigService.AccessibilitySection, AppConfigService.ReducedCameraShakeKey));
         Assert.Equal("42", reloaded.GetValue("Custom", "Tweak"));
     }
 
     [Fact]
     public async Task Add_and_remove_entry_round_trip_through_save()
     {
-        await WriteConfigAsync("[Accessibility]\nReducedCameraShake=0.2");
+        await WriteConfigAsync("[Accessibility]\nCameraShakeMultiplier=0.2");
         var viewModel = new GameConfigViewModel(ConfigPath);
         await viewModel.LoadAsync();
 
@@ -105,7 +108,7 @@ public sealed class GameConfigViewModelTests : IDisposable
     [Fact]
     public async Task Reset_discards_pending_changes()
     {
-        await WriteConfigAsync("[Accessibility]\nReducedCameraShake=0.2");
+        await WriteConfigAsync("[Accessibility]\nCameraShakeMultiplier=0.2");
         var viewModel = new GameConfigViewModel(ConfigPath);
         await viewModel.LoadAsync();
         viewModel.ReducedCameraShake = 0.9;
@@ -157,7 +160,7 @@ public sealed class GameConfigViewModelTests : IDisposable
         Assert.False(model.IsDirty);
         ini = await AppConfigService.LoadAsync(ConfigPath);
         Assert.Equal(["0", "2"], ini.GetSection("Custom")!.KeyValues.Select(item => item.Value));
-        Assert.Equal("0.75", ini.GetValue("Accessibility", "ReducedCameraShake"));
+        Assert.Equal("0.75", ini.GetValue("Accessibility", "CameraShakeMultiplier"));
     }
 
     [Theory]
@@ -234,6 +237,68 @@ public sealed class GameConfigViewModelTests : IDisposable
         Assert.Equal(1600, (await GameDisplaySettingsStore.LoadAsync(model.DisplaySettingsPath + ".bak", GameId.HollowKnight)).Width);
         Assert.Equal(2560, (await GameDisplaySettingsStore.LoadAsync(model.DisplaySettingsPath, GameId.HollowKnight)).Width);
         Assert.False(File.Exists(ConfigPath));
+    }
+
+    [Fact]
+    public async Task Existing_HK_config_takes_precedence_over_legacy_copy_and_keeps_comments()
+    {
+        await WriteConfigAsync("; keep\n[Accessibility]\nCameraShakeMultiplier=0.8\n[Custom]\nValue=game\n");
+        var legacy = Path.Combine(directory, "local-low", "AppConfig.ini");
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        const string old = "[Accessibility]\nReducedCameraShake=0.2\nReducedControllerRumble=0.4\n[Custom]\nValue=old\nOther=keep\n";
+        await File.WriteAllTextAsync(legacy, old);
+        var model = new GameConfigViewModel(ConfigPath, legacyConfigPath: legacy);
+        await model.LoadAsync();
+        Assert.False(model.IsDirty);
+        Assert.Equal(0.8, model.ReducedCameraShake);
+        Assert.Equal(1, model.ReducedControllerRumble);
+        model.Entries.Single(entry => entry.Key == "CameraShakeMultiplier").Value = "0.3";
+        Assert.Equal(0.3, model.ReducedCameraShake);
+        await model.SaveCommand.ExecuteAsync(null);
+        var saved = await AppConfigService.LoadAsync(ConfigPath);
+        Assert.Equal("0.3", saved.GetValue("Accessibility", "CameraShakeMultiplier"));
+        Assert.Null(saved.GetValue("Accessibility", "ControllerRumbleMultiplier"));
+        Assert.Equal("game", saved.GetValue("Custom", "Value"));
+        Assert.Null(saved.GetValue("Custom", "Other"));
+        Assert.Contains("; keep", await File.ReadAllTextAsync(ConfigPath));
+        Assert.Equal(old, await File.ReadAllTextAsync(legacy));
+        await model.LoadAsync();
+        Assert.False(model.IsDirty);
+    }
+
+    [Fact]
+    public async Task Missing_HK_config_imports_legacy_once_and_does_not_restore_deleted_fields()
+    {
+        var legacy = Path.Combine(directory, "local-low", "AppConfig.ini");
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        const string old = "[Accessibility]\nReducedCameraShake=0.2\nReducedControllerRumble=0.4\n[Custom]\nOther=keep\n";
+        await File.WriteAllTextAsync(legacy, old);
+        var model = new GameConfigViewModel(ConfigPath, legacyConfigPath: legacy);
+        await model.LoadAsync();
+        Assert.True(model.IsDirty);
+        Assert.Equal(0.2, model.ReducedCameraShake);
+        Assert.Equal(0.4, model.ReducedControllerRumble);
+        await model.SaveCommand.ExecuteAsync(null);
+        model.RemoveEntryCommand.Execute(model.Entries.Single(entry => entry.Key == "Other"));
+        await model.SaveCommand.ExecuteAsync(null);
+        await model.LoadAsync();
+        Assert.DoesNotContain(model.Entries, entry => entry.Key == "Other");
+        Assert.Equal(old, await File.ReadAllTextAsync(legacy));
+        Assert.False(model.IsDirty);
+    }
+
+    [Fact]
+    public async Task Silksong_keeps_its_own_accessibility_keys()
+    {
+        var model = new GameConfigViewModel(ConfigPath, GameId.Silksong);
+        await model.LoadAsync();
+        model.ReducedCameraShake = 0.7;
+        model.ReducedControllerRumble = 0.3;
+        await model.SaveCommand.ExecuteAsync(null);
+        var saved = await AppConfigService.LoadAsync(ConfigPath);
+        Assert.Equal("0.7", saved.GetValue("Accessibility", "ReducedCameraShake"));
+        Assert.Equal("0.3", saved.GetValue("Accessibility", "ReducedControllerRumble"));
+        Assert.Null(saved.GetValue("Accessibility", "CameraShakeMultiplier"));
     }
 
     private async Task WriteConfigAsync(string content)

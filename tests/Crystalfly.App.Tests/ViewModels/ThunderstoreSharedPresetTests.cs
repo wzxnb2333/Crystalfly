@@ -102,6 +102,8 @@ public sealed partial class ThunderstoreViewModelTests
             () => selected, () => false, _ => throw new InvalidOperationException("Preview must not install"), () => Task.CompletedTask);
         var loading = vm.EnsureLoadedAsync();
         await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(vm.IsLoading);
+        Assert.Contains(vm.Loc["LoadingCatalogOnline"], vm.Loading.Message);
         var import = vm.ImportSharedPresetAsync(original, new("Practice", GameId.Silksong, "build", [new("Author-Main", "1.0.0", false, true)]));
         Assert.False(import.IsCompleted);
         if (switchTarget)
@@ -111,6 +113,8 @@ public sealed partial class ThunderstoreViewModelTests
         }
         handler.Release.SetResult();
         await Task.WhenAll(loading, import);
+        Assert.False(vm.IsLoading);
+        Assert.Empty(vm.Loading.Message);
         Assert.Equal(!switchTarget, vm.HasPlan);
         Assert.Equal(switchTarget ? vm.Loc["TsTargetChanged"] : null, vm.Error);
     }

@@ -121,7 +121,15 @@ public sealed partial class InstancesViewModel
                 var parentName = item.Record.ParentInstanceId is { } parent && byId.TryGetValue(parent, out var source)
                     ? source.Name : item.Record.ParentInstanceName;
                 item.StorageRelationship = parentName is null ? mode : $"{mode} · {string.Format(loc["InstanceSource"], parentName)}";
-                item.StorageSummary = item.HasChildren ? loc["InstanceOrigin"] : mode;
+                if (item.IsSpeedrun) item.StorageRelationship = $"{loc["SpeedrunNameSuffix"]} · {item.StorageRelationship}";
+                item.StorageSummary = (item.IsChildInstance, item.HasChildren) switch
+                {
+                    (false, true) => loc["InstanceOrigin"],
+                    (true, true) => loc["InstanceBranch"],
+                    (true, false) => $"{loc["InstanceChild"]} · {mode}",
+                    _ when !item.Record.UsesSharedContent && item.Record.ParentInstanceId is null => loc["InstanceStandalone"],
+                    _ => mode
+                };
                 result.Add(item);
                 foreach (var child in items.Where(child => child.Record.ParentInstanceId == item.Id)) AddBranch(child, depth + 1);
             }

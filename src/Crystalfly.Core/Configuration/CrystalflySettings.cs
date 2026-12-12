@@ -121,6 +121,8 @@ public sealed record CrystalflySettings
 
     public bool GameDirectoryDiscoveryCompleted { get; init; }
 
+    public bool UseInstanceTreeView { get; init; }
+
     public bool OnboardingCompleted { get; init; }
 
     public string? CurrentInstanceId { get; init; }

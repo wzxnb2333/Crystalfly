@@ -183,9 +183,33 @@ public sealed partial class ThunderstoreUiTests
             AssertToolsFit();
             Capture("graph");
             var inspector = view.FindControl<Expander>("SilksongGraphDetails")!;
+            var inspectorBounds = UiInteraction.Bounds(view.FindControl<Border>("SilksongGraphInspector")!, window);
+            var toolbar = graph.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("cfp-dependency-toolbar"));
+            var toolbarBounds = UiInteraction.Bounds(toolbar, window);
+            foreach (var card in graph.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("cfp-dependency-node")))
+            {
+                var bounds = new Rect(card.TranslatePoint(default, window)!.Value, card.TranslatePoint(new Point(card.Bounds.Width, card.Bounds.Height), window)!.Value);
+                Assert.True(UiInteraction.Bounds(graph, window).Contains(bounds), $"Node {bounds} outside graph {graph.Bounds}.");
+                Assert.False(bounds.Intersects(toolbarBounds), $"Node {bounds} behind toolbar {toolbarBounds}.");
+                Assert.False(bounds.Intersects(inspectorBounds), $"Node {bounds} behind inspector {inspectorBounds}.");
+            }
             inspector.IsExpanded = true;
             Layout(window);
             Assert.InRange(inspector.Bounds.Height, 36, 300);
+            var details = view.FindControl<ScrollViewer>("SilksongGraphInspectorScroll")!;
+            var tools = details.GetVisualDescendants().OfType<Button>()
+                .Where(button => Visible(button) && button.Classes.Contains("cfp-icon")).ToArray();
+            Assert.Equal(6, tools.Length);
+            var viewport = UiInteraction.Bounds(details, window);
+            var top = UiInteraction.Bounds(tools[0], window).Top;
+            foreach (var tool in tools)
+            {
+                var bounds = UiInteraction.Bounds(tool, window);
+                Assert.InRange(Math.Abs(bounds.Top - top), 0, 1);
+                Assert.True(bounds.Right <= viewport.Right - 10 && bounds.Bottom <= viewport.Bottom);
+                if (tool.IsEffectivelyEnabled)
+                    UiInteraction.Hit(window, tool, bounds.Center);
+            }
             AssertToolsFit();
             Capture("details");
             var scaleBeforeSelection = graph.Scale;

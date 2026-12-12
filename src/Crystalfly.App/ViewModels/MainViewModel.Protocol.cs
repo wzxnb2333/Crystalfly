@@ -62,10 +62,10 @@ public partial class MainViewModel
             DeleteProtocolModSettingsAsync(command, deleteAll: command.Kind == ProtocolCommandKind.DeleteAllModSettings),
         LaunchInstance: async (command, _) =>
         {
-            SelectProtocolInstance(command.InstanceId!);
             // Only the UI lock ends at successful registration. Keep the protocol task
             // serialized and owned by PendingExecution through game exit or shutdown.
-            await LaunchGameCoreAsync(force: false, onProcessRegistered: () => IsExternalCommandRunning = false);
+            await LaunchGameCoreAsync(force: false, onProcessRegistered: () => IsExternalCommandRunning = false,
+                protocolInstanceId: command.InstanceId!);
         },
         OpenModLocation: (command, _) => OpenProtocolModLocationAsync(command),
         ImportPresetShare: async (command, _) =>
@@ -97,16 +97,17 @@ public partial class MainViewModel
     {
         SelectProtocolInstance(command.InstanceId!);
         var repaired = 0;
-        await RunInstanceMutationAsync(async record =>
+        await RunInstanceMutationAsync("LoadingModReinstall", Loc["LoadingCheckMods"], async record =>
         {
             var manager = CreateModManager(record);
             var installed = await manager.GetInstalledAsync(lifetimeCancellation.Token);
             var compatibleMods = ModCatalogCompatibility.ProjectForBuild(catalog.Mods, record.BuildId);
-            foreach (var receipt in installed.Where(receipt =>
-                         receipt.Ownership == ModOwnership.Managed
-                         && !receipt.IsLocal
-                         && !receipt.Pinned))
+            var candidates = installed.Where(receipt =>
+                receipt.Ownership == ModOwnership.Managed && !receipt.IsLocal && !receipt.Pinned).ToArray();
+            for (var i = 0; i < candidates.Length; i++)
             {
+                var receipt = candidates[i];
+                Loading.Step($"{i + 1} / {candidates.Length} · {receipt.Name}");
                 var manifest = compatibleMods.SingleOrDefault(candidate =>
                     string.Equals(candidate.Id, receipt.Id, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(candidate.Version, receipt.Version, StringComparison.OrdinalIgnoreCase)

@@ -26,7 +26,13 @@ public sealed class InstanceCloneServiceTests : IDisposable
             CreatedAt = DateTimeOffset.UtcNow
         });
 
-        var clone = await InstanceCloneService.CloneAsync(source, "Practice Copy", "new-id");
+        var progress = new CloneProgress();
+        var clone = await InstanceCloneService.CloneAsync(source, "Practice Copy", "new-id", progress: progress);
+        var files = progress.Reports.Where(report => report.Stage == InstanceCloneStage.GameFiles).ToArray();
+        Assert.Equal([0, 1, 2], files.Select(report => report.Completed));
+        Assert.Equal(["Assembly-CSharp.dll", "hollow_knight.exe"], files.Select(report => report.FileName)
+            .OfType<string>().Order(StringComparer.Ordinal));
+        Assert.Equal(InstanceCloneStage.Registering, progress.Reports.Last().Stage);
 
         Assert.Equal(Path.Combine(root, "Practice Copy"), clone.RootPath);
         Assert.Equal("new-id", clone.Id);
@@ -39,6 +45,12 @@ public sealed class InstanceCloneServiceTests : IDisposable
             "Managed",
             "Assembly-CSharp.dll")));
         Assert.Equal(clone, await InstanceSidecar.LoadAsync(clone.RootPath));
+    }
+
+    private sealed class CloneProgress : IProgress<InstanceCloneProgress>
+    {
+        public List<InstanceCloneProgress> Reports { get; } = [];
+        public void Report(InstanceCloneProgress value) => Reports.Add(value);
     }
 
     [Fact]

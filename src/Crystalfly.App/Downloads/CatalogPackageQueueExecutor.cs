@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using Crystalfly.App.Services;
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Loaders;
@@ -50,22 +48,7 @@ public sealed class CatalogPackageQueueExecutor : IDownloadQueueExecutor
         or DownloadQueueItemKind.PresetInstall or DownloadQueueItemKind.PresetEnable
         or DownloadQueueItemKind.PresetDisable or DownloadQueueItemKind.PresetPrepare;
 
-    public bool IsTransient(Exception exception)
-    {
-        ArgumentNullException.ThrowIfNull(exception);
-        if (exception is TimeoutException or TaskCanceledException or SocketException)
-        {
-            return true;
-        }
-        if (exception is not HttpRequestException requestException)
-        {
-            return false;
-        }
-        return requestException.StatusCode is null
-            or HttpStatusCode.RequestTimeout
-            or HttpStatusCode.TooManyRequests
-            || (int)requestException.StatusCode is >= 500 and <= 599;
-    }
+    public bool IsTransient(Exception exception) => DownloadRetryPolicy.IsTransient(exception);
 
     public async Task TransferAsync(
         DownloadQueueGroup group,

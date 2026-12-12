@@ -6,6 +6,11 @@ using Crystalfly.Core.Serialization;
 
 namespace Crystalfly.Core.Instances;
 
+public enum GameDirectoryMigrationStage
+{
+    CheckingSource, CopyingGame, VerifyingGame, MigratingState, Publishing, CleaningUp
+}
+
 public sealed class GameDirectoryMigrationService
 {
     private readonly Func<string, string, bool> isSameVolume;
@@ -43,8 +48,10 @@ public sealed class GameDirectoryMigrationService
     public async Task<GameDirectoryMigrationResult> MigrateAsync(
         string sourceRoot,
         string destinationRoot,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<GameDirectoryMigrationStage>? progress = null)
     {
+        progress?.Report(GameDirectoryMigrationStage.CheckingSource);
         var source = Normalize(sourceRoot, nameof(sourceRoot));
         var destination = Normalize(destinationRoot, nameof(destinationRoot));
         var sourceLibrary = Path.GetDirectoryName(source) ?? throw new ArgumentException("Source must have a parent directory.", nameof(source));
@@ -127,7 +134,7 @@ public sealed class GameDirectoryMigrationService
             LocalLowDirectory.DeleteIfExists(work);
             if (copyGame)
             {
-                var hash = await CopyAndVerifyAsync(source, stagedGame, cancellationToken);
+                var hash = await CopyAndVerifyAsync(source, stagedGame, cancellationToken, progress);
                 copiedSources.Add(new("game", source, destination, hash, hash));
             }
             else
@@ -135,6 +142,7 @@ public sealed class GameDirectoryMigrationService
                 // A directory rename would otherwise carry mod junctions into managed storage.
                 _ = LocalLowDirectory.EnumerateRelativeFiles(source);
             }
+            if (states.Count > 0) progress?.Report(GameDirectoryMigrationStage.MigratingState);
             foreach (var state in states)
             {
                 var staged = Path.Combine(work, state.Name);
@@ -154,6 +162,7 @@ public sealed class GameDirectoryMigrationService
                 }
                 checkpoint.StateHashes[state.Name] = preparedHash;
             }
+            progress?.Report(GameDirectoryMigrationStage.Publishing);
             if (sameLibrary && !copyGame) checkpoint = checkpoint with { PendingRename = record };
             await AtomicJsonStore.WriteAsync(checkpointPath, checkpoint, cancellationToken);
             foreach (var state in states)
@@ -201,6 +210,7 @@ public sealed class GameDirectoryMigrationService
             if (!committed && !states.Any(state => Directory.Exists(state.Destination))) TryDeleteStaging(operation);
         }
 
+        progress?.Report(GameDirectoryMigrationStage.CleaningUp);
         var cleanupError = await CleanupVerifiedSourcesAsync(copiedSources, sourceLibrary, key);
         TryDeleteStaging(operation);
         if (!sameLibrary && copyGame && cleanupError is null)
@@ -468,10 +478,13 @@ public sealed class GameDirectoryMigrationService
         }
     }
 
-    private static async Task<string> CopyAndVerifyAsync(string source, string destination, CancellationToken token)
+    private static async Task<string> CopyAndVerifyAsync(string source, string destination, CancellationToken token,
+        IProgress<GameDirectoryMigrationStage>? gameProgress = null)
     {
         var hash = await LocalLowDirectory.HashAsync(source, includeLogs: true, token);
+        gameProgress?.Report(GameDirectoryMigrationStage.CopyingGame);
         await LocalLowDirectory.CopyAsync(source, destination, includeLogs: true, token);
+        gameProgress?.Report(GameDirectoryMigrationStage.VerifyingGame);
         if (await LocalLowDirectory.HashAsync(destination, includeLogs: true, token) != hash)
             throw new InvalidDataException("Migrated directory failed file-list or SHA-256 verification.");
         return hash;

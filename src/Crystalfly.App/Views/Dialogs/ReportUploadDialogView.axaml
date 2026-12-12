@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Crystalfly.App.ViewModels.Dialogs"
+             xmlns:u="https://irihi.tech/ursa"
+             x:Class="Crystalfly.App.Views.Dialogs.ReportUploadDialogView"
+             x:DataType="vm:ReportUploadDialogViewModel"
+             Width="616" MaxHeight="484">
+    <UserControl.KeyBindings>
+        <KeyBinding Gesture="Escape" Command="{Binding CloseCommand}" />
+    </UserControl.KeyBindings>
+    <Grid Margin="16" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12">
+        <TextBlock Classes="cfp-section-title" Margin="0,0,32,0" Text="{Binding Loc[ReportPreview]}" />
+        <ComboBox Grid.Row="1" Classes="cfp-input" HorizontalAlignment="Stretch"
+                  ItemsSource="{Binding Items}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                  IsVisible="{Binding HasReports}" IsEnabled="{Binding !UploadCommand.IsRunning}"
+                  SelectionChanged="ResetPreview" AutomationProperties.Name="{Binding Loc[ReportTitle]}">
+            <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:ReportUploadItem">
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="520" />
+                </DataTemplate>
+            </ComboBox.ItemTemplate>
+        </ComboBox>
+        <Border Grid.Row="2" Classes="cfp-card" Padding="12">
+            <ScrollViewer Name="PreviewScroll" MaxHeight="224" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <SelectableTextBlock Name="ReportPreviewText" Text="{Binding Preview}" TextWrapping="Wrap"
+                                     FontSize="13" LineHeight="19" Margin="0,0,14,0" />
+            </ScrollViewer>
+        </Border>
+        <StackPanel Grid.Row="3" Spacing="4" IsVisible="{Binding HasReports}">
+            <TextBlock Classes="cfp-caption" Text="{Binding Destination}" TextWrapping="Wrap" />
+            <TextBlock Classes="cfp-meta" Text="{Binding Loc[ReportConsent]}" TextWrapping="Wrap" />
+        </StackPanel>
+        <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <TextBlock Name="UploadStatus" Text="{Binding Status}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="cfp-secondary" Command="{Binding CloseCommand}" MinWidth="84"
+                    u:FocusHelper.DialogFocusHint="True" Content="{Binding Loc[WindowClose]}" />
+            <Button Name="UploadSelectedReport" Grid.Column="2" Classes="cfp-accent" MinWidth="112"
+                    IsVisible="{Binding HasReports}" Command="{Binding UploadCommand}" Content="{Binding Loc[ReportConfirm]}" />
+        </Grid>
+    </Grid>
+</UserControl>

@@ -76,11 +76,14 @@ public sealed partial class InstancesViewModel
             return;
 
         var deleted = 0;
-        dependencies.SetIsBusy(true);
+        var loc = dependencies.Loc();
         try
         {
             foreach (var instance in confirmedInstances)
             {
+                dependencies.Loading.Start(loc["LoadingDelete"], instance.Name,
+                    string.Format(loc.Culture, loc["LoadingBatch"], deleted, confirmedInstances.Length));
+                if (deleted == 0) dependencies.SetIsBusy(true);
                 await DeleteInstanceAsync(instance, batch: true);
                 if (Instances.Contains(instance)) break;
                 deleted++;

@@ -3,7 +3,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
+using Avalonia.Rendering.Composition;
+using Avalonia.Rendering.SceneGraph;
 using Crystalfly.App.Appearance;
 using Crystalfly.Core.Models;
 
@@ -22,10 +23,8 @@ public sealed partial class GameMenuBackdrop : Control
     private static readonly RenderOptions Additive = new() { BitmapBlendingMode = BitmapBlendingMode.Plus };
     private static readonly RenderOptions Multiply = new() { BitmapBlendingMode = BitmapBlendingMode.Multiply };
     private readonly Stopwatch elapsed = new();
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(1000d / 24) };
+    private CompositionCustomVisual? frameClock;
     private Window? window;
-
-    public GameMenuBackdrop() => timer.Tick += (_, _) => InvalidateVisual();
 
     public GameMenuScene? Scene
     {
@@ -39,7 +38,7 @@ public sealed partial class GameMenuBackdrop : Control
         set => SetValue(MotionEnabledProperty, value);
     }
 
-    internal bool IsPlaybackRunning => timer.IsEnabled;
+    internal bool IsPlaybackRunning => elapsed.IsRunning;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -54,6 +53,11 @@ public sealed partial class GameMenuBackdrop : Control
         if (window is not null) window.PropertyChanged -= WindowPropertyChanged;
         window = null;
         UpdatePlayback();
+        if (frameClock is not null)
+        {
+            ElementComposition.SetElementChildVisual(this, null);
+            frameClock = null;
+        }
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -71,7 +75,13 @@ public sealed partial class GameMenuBackdrop : Control
     {
         base.OnPropertyChanged(change);
         var artworkChanged = change.Property == SceneProperty || change.Property == AmethystSunlightProperty;
-        if (artworkChanged) elapsed.Reset();
+        if (change.Property == BoundsProperty && frameClock is not null)
+            frameClock.Size = new Vector(Bounds.Width, Bounds.Height);
+        if (artworkChanged)
+        {
+            if (elapsed.IsRunning) elapsed.Restart();
+            else elapsed.Reset();
+        }
         if (artworkChanged || change.Property == MotionEnabledProperty || change.Property == IsVisibleProperty)
         {
             UpdatePlayback();
@@ -83,16 +93,47 @@ public sealed partial class GameMenuBackdrop : Control
     {
         var activeForPlayback = window is { IsVisible: true, WindowState: not WindowState.Minimized }
             && (window.IsActive || window.TryGetPlatformHandle()?.HandleDescriptor != "HWND");
-        if ((AmethystSunlight is not null || Scene is not null) && MotionEnabled && IsEffectivelyVisible && activeForPlayback)
+        var play = (AmethystSunlight is not null || Scene is not null) && MotionEnabled
+            && IsEffectivelyVisible && activeForPlayback;
+        if (play && frameClock is null && ElementComposition.GetElementVisual(this) is { } visual)
         {
-            elapsed.Start();
-            timer.Start();
+            frameClock = visual.Compositor.CreateCustomVisual(new FrameClock());
+            frameClock.Size = new Vector(Bounds.Width, Bounds.Height);
+            ElementComposition.SetElementChildVisual(this, frameClock);
         }
-        else
+        if (play == elapsed.IsRunning) return;
+        if (play) elapsed.Start();
+        else elapsed.Stop();
+        frameClock?.SendHandlerMessage(play);
+        InvalidateVisual();
+    }
+
+    // The clock only requests a repaint. Retained layers draw in the original blend order
+    // on the render thread, including when the UI thread is busy switching pages.
+    private sealed class FrameClock : CompositionCustomVisualHandler
+    {
+        private bool playing;
+        private bool scheduled;
+
+        public override void OnMessage(object message)
         {
-            timer.Stop();
-            elapsed.Stop();
+            playing = (bool)message;
+            if (playing && !scheduled)
+            {
+                scheduled = true;
+                RegisterForNextAnimationFrameUpdate();
+            }
         }
+
+        public override void OnAnimationFrameUpdate()
+        {
+            scheduled = playing;
+            if (!playing) return;
+            Invalidate();
+            RegisterForNextAnimationFrameUpdate();
+        }
+
+        public override void OnRender(ImmediateDrawingContext context) { }
     }
 
     public override void Render(DrawingContext context)
@@ -104,71 +145,123 @@ public sealed partial class GameMenuBackdrop : Control
         var scale = Math.Max(Bounds.Width / size.Width, Bounds.Height / size.Height);
         var frame = new Rect((Bounds.Width - size.Width * scale) / 2, (Bounds.Height - size.Height * scale) / 2,
             size.Width * scale, size.Height * scale);
-        var time = elapsed.Elapsed.TotalSeconds;
-        using var clip = context.PushClip(new Rect(Bounds.Size));
+        var bounds = new Rect(Bounds.Size);
+        var time = new PlaybackTime(elapsed.Elapsed.TotalSeconds, elapsed.IsRunning ? Stopwatch.GetTimestamp() : null);
+        using var clip = context.PushClip(bounds);
         if (sunlight is not null)
         {
-            DrawAmethyst(context, sunlight, frame, time);
+            context.Custom(new Layer(bounds, frame, time, null, sunlight, DrawAmethyst));
+            return;
         }
-        else if (scene is not null)
-        {
-            DrawGameScene(context, scene, frame, time, MotionEnabled);
-        }
-    }
-
-    private static void DrawGameScene(DrawingContext context, GameMenuScene scene, Rect frame, double time, bool motionEnabled)
-    {
+        if (scene is null) return;
         var silk = scene.Game == GameId.Silksong;
-        var lightOpacity = motionEnabled ? .975 + .025 * Math.Cos(time * .42) : 1;
         context.DrawImage(scene.Background, frame);
-        if (!silk) DrawLight(context, scene.Light, frame, lightOpacity);
+        if (!silk && scene.Light is { } moon) DrawLighting(moon);
         if (scene.Mist is { } mist)
         {
             using var multiply = context.PushRenderOptions(Multiply);
-            for (var i = 0; i < 5; i++)
-            {
-                var mote = Particles[i];
-                var x = Wrap(mote.X - time * .006) * 1.4 - .2;
-                var y = mote.Y + .035 * Math.Sin(mote.Phase + time * .1);
-                using var opacity = context.PushOpacity(.22);
-                DrawAt(context, mist, frame, x, y, frame.Height * (.22 + .22 * mote.Depth));
-            }
+            context.Custom(new Layer(bounds, frame, time, scene, mist, DrawMist));
         }
         if (scene.Particle is { } sprite)
         {
             using var additive = context.PushRenderOptions(Additive);
-            var count = silk ? Particles.Length : 55;
-            for (var i = 0; i < count; i++)
-            {
-                var p = Particles[i];
-                // The Voidheart motes drift down and sideways. Hornet's three ember
-                // emitters rise towards the right, with larger embers moving faster.
-                var xSpeed = silk ? .012 + p.Depth * .065 : p.Drift * .004;
-                var ySpeed = silk ? -(.075 + p.Depth * p.Depth * .24) : .0004 + p.Depth * .0015;
-                var x = Wrap(p.X + time * xSpeed);
-                var y = Wrap(p.Y + time * ySpeed);
-                var diameter = silk ? 13 + p.Depth * p.Depth * 38 : 8 + p.Depth * 12;
-                var fade = .65 + .35 * Math.Sin(p.Phase + time * (silk ? 1.1 : .85));
-                using var opacity = context.PushOpacity(fade * (silk ? .63 : .34));
-                DrawAt(context, sprite, frame, x, y, frame.Height * diameter / 1080);
-            }
+            context.Custom(new Layer(bounds, frame, time, scene, sprite,
+                silk ? DrawEmbers : DrawMotes));
         }
         if (scene.Foreground is { } foreground) context.DrawImage(foreground, frame);
-        if (silk) DrawLight(context, scene.Light, frame, lightOpacity);
+        if (silk && scene.Light is { } sun) DrawLighting(sun);
+
+        void DrawLighting(Bitmap light)
+        {
+            if (MotionEnabled) context.Custom(new Layer(bounds, frame, time, scene, light, DrawGameLight));
+            else context.DrawImage(light, frame);
+        }
     }
 
-    private static void DrawLight(DrawingContext context, Bitmap? light, Rect frame, double strength)
+    private readonly record struct PlaybackTime(double Offset, long? Started)
     {
-        if (light is null) return;
-        using var opacity = context.PushOpacity(strength);
-        context.DrawImage(light, frame);
+        public double Seconds => Started is { } stamp ? Offset + Stopwatch.GetElapsedTime(stamp).TotalSeconds : Offset;
     }
 
-    private static void DrawAt(DrawingContext context, Bitmap sprite, Rect frame, double x, double y, double height)
+    private delegate void DrawLayer(ImmediateDrawingContext context, Bitmap bitmap, Rect frame, Rect viewport, double seconds);
+
+    private sealed class Layer(Rect bounds, Rect frame, PlaybackTime time, GameMenuScene? scene, Bitmap bitmap,
+        DrawLayer draw) : ICustomDrawOperation
     {
-        var width = height * sprite.Size.Width / sprite.Size.Height;
-        context.DrawImage(sprite, new Rect(frame.X + x * frame.Width - width / 2,
-            frame.Y + y * frame.Height - height / 2, width, height));
+        public Rect Bounds => bounds;
+        public bool HitTest(Point point) => false;
+        public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
+        public void Dispose() { }
+
+        public void Render(ImmediateDrawingContext context)
+        {
+            if (scene is null)
+            {
+                draw(context, bitmap, frame, bounds, time.Seconds);
+                return;
+            }
+            // A theme switch can retire artwork before the compositor drops its last frame.
+            lock (scene.RenderLock)
+            {
+                if (!scene.IsDisposed) draw(context, bitmap, frame, bounds, time.Seconds);
+            }
+        }
+    }
+
+    private static void DrawGameLight(ImmediateDrawingContext context, Bitmap light, Rect frame, Rect viewport, double time) =>
+        DrawLight(context, light, frame, .975 + .025 * Math.Cos(time * .42));
+
+    private static void DrawMist(ImmediateDrawingContext context, Bitmap mist, Rect frame, Rect viewport, double time)
+    {
+        var aspect = mist.Size.AspectRatio;
+        for (var i = 0; i < 5; i++)
+        {
+            var mote = Particles[i];
+            var x = Wrap(mote.X - time * .006) * 1.4 - .2;
+            var y = mote.Y + .035 * Math.Sin(mote.Phase + time * .1);
+            DrawAt(context, mist, aspect, frame, viewport, x, y, frame.Height * (.22 + .22 * mote.Depth), .22);
+        }
+    }
+
+    private static void DrawEmbers(ImmediateDrawingContext context, Bitmap sprite, Rect frame, Rect viewport, double time) =>
+        DrawParticles(context, sprite, frame, viewport, time, silk: true);
+
+    private static void DrawMotes(ImmediateDrawingContext context, Bitmap sprite, Rect frame, Rect viewport, double time) =>
+        DrawParticles(context, sprite, frame, viewport, time, silk: false);
+
+    private static void DrawParticles(ImmediateDrawingContext context, Bitmap sprite, Rect frame, Rect viewport, double time, bool silk)
+    {
+        var aspect = sprite.Size.AspectRatio;
+        var count = silk ? Particles.Length : 55;
+        for (var i = 0; i < count; i++)
+        {
+            var p = Particles[i];
+            // The Voidheart motes drift down and sideways. Hornet's three ember
+            // emitters rise towards the right, with larger embers moving faster.
+            var xSpeed = silk ? .012 + p.Depth * .065 : p.Drift * .004;
+            var ySpeed = silk ? -(.075 + p.Depth * p.Depth * .24) : .0004 + p.Depth * .0015;
+            var x = Wrap(p.X + time * xSpeed);
+            var y = Wrap(p.Y + time * ySpeed);
+            var diameter = silk ? 13 + p.Depth * p.Depth * 38 : 8 + p.Depth * 12;
+            var fade = .65 + .35 * Math.Sin(p.Phase + time * (silk ? 1.1 : .85));
+            DrawAt(context, sprite, aspect, frame, viewport, x, y, frame.Height * diameter / 1080, fade * (silk ? .63 : .34));
+        }
+    }
+
+    private static void DrawLight(ImmediateDrawingContext context, Bitmap light, Rect frame, double strength)
+    {
+        using var opacity = context.PushOpacity(strength, frame);
+        context.DrawBitmap(light, frame);
+    }
+
+    private static void DrawAt(ImmediateDrawingContext context, Bitmap sprite, double aspect, Rect frame,
+        Rect viewport, double x, double y, double height, double strength)
+    {
+        var width = height * aspect;
+        var rect = new Rect(frame.X + x * frame.Width - width / 2, frame.Y + y * frame.Height - height / 2, width, height);
+        if (!viewport.Intersects(rect)) return;
+        using var opacity = context.PushOpacity(strength, rect);
+        context.DrawBitmap(sprite, rect);
     }
 
     private static double Wrap(double value) => value - Math.Floor(value);

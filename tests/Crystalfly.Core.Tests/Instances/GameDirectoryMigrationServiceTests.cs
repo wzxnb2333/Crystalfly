@@ -12,6 +12,11 @@ namespace Crystalfly.Core.Tests.Instances;
 
 public sealed class GameDirectoryMigrationServiceTests : IDisposable
 {
+    private sealed class MigrationProgress : List<GameDirectoryMigrationStage>, IProgress<GameDirectoryMigrationStage>
+    {
+        public void Report(GameDirectoryMigrationStage stage) => Add(stage);
+    }
+
     private readonly string root = Path.Combine(Path.GetTempPath(), $"crystalfly-game-migrate-{Guid.NewGuid():N}");
 
     [Fact]
@@ -29,7 +34,14 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
                 Directory.Move(from, to);
             });
 
-        var result = await service.MigrateAsync(source, destination);
+        var stages = new MigrationProgress();
+        var result = await service.MigrateAsync(source, destination, progress: stages);
+
+        Assert.Equal([
+            GameDirectoryMigrationStage.CheckingSource,
+            GameDirectoryMigrationStage.Publishing,
+            GameDirectoryMigrationStage.CleaningUp
+        ], stages);
 
         Assert.True(result.SourceCleanupCompleted);
         Assert.Equal((source, destination), Assert.Single(moves));
@@ -46,7 +58,16 @@ public sealed class GameDirectoryMigrationServiceTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         var service = CreateService(sameVolume: false);
 
-        var result = await service.MigrateAsync(source, destination);
+        var stages = new MigrationProgress();
+        var result = await service.MigrateAsync(source, destination, progress: stages);
+
+        Assert.Equal([
+            GameDirectoryMigrationStage.CheckingSource,
+            GameDirectoryMigrationStage.CopyingGame,
+            GameDirectoryMigrationStage.VerifyingGame,
+            GameDirectoryMigrationStage.Publishing,
+            GameDirectoryMigrationStage.CleaningUp
+        ], stages);
 
         Assert.True(result.SourceCleanupCompleted);
         Assert.False(Directory.Exists(source));

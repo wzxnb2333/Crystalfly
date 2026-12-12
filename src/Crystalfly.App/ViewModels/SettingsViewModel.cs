@@ -956,7 +956,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
         catch (Exception exception) when (exception is FormatException or ArgumentException)
         {
-            dependencies.SetErrorMessage(exception.Message);
+            dependencies.SetErrorMessage(dependencies.Loc().ErrorMessageFor(exception));
         }
     }
 

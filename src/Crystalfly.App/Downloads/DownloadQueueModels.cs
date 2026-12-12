@@ -82,6 +82,8 @@ public sealed record DownloadQueueGroup
 
     public DownloadQueueGroupState State { get; set; } = DownloadQueueGroupState.Pending;
 
+    public bool IsUserPaused { get; set; }
+
     public long CompletedBytes { get; set; }
 
     public long TotalBytes { get; set; }

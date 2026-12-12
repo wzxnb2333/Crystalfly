@@ -10,6 +10,7 @@ param(
     [string]$ReleaseNotesPath,
     [string]$PublishedAt,
     [string]$ErrorReportingConfig,
+    [switch]$ManualReportsOnly,
     [switch]$UnsignedLocal,
     [switch]$RunTests
 )
@@ -296,6 +297,10 @@ if ($MyInvocation.InvocationName -eq '.') {
 
 $root = Split-Path -Parent $PSScriptRoot
 $errorReportingProperties = @(Get-ErrorReportingBuildProperties -ConfigPath $ErrorReportingConfig)
+if ($ManualReportsOnly) {
+    if ([string]::IsNullOrWhiteSpace($ErrorReportingConfig)) { throw '-ManualReportsOnly requires -ErrorReportingConfig.' }
+    $errorReportingProperties += '-p:CrystalflyManualReportsOnly=true'
+}
 $artifacts = Join-Path $root 'artifacts'
 $publish = Join-Path $artifacts "publish\$Runtime"
 $updaterPublish = Join-Path $artifacts "updater\$Runtime"

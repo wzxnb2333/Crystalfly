@@ -134,9 +134,11 @@ public sealed class ModManagementViewModelTests
                 CreateModManager = _ => manager,
                 CreateLoaderManager = _ => new LoaderManager(record.RootPath, transactions, loaderReceipt),
                 SetErrorMessage = value => error = value,
-                RunInstanceMutation = async mutation =>
+                RunInstanceMutation = async (loadingKey, detail, mutation, _) =>
                 {
                     started.SetResult();
+                    Assert.Equal("LoadingModImport", loadingKey);
+                    Assert.Equal(Path.GetFileName(submittedPath), detail);
                     await released.Task;
                     await mutation(record);
                 }
@@ -250,9 +252,11 @@ public sealed class ModManagementViewModelTests
                     Assert.Equal(record, target);
                     return manager;
                 },
-                RunInstanceMutation = _ => throw new InvalidOperationException("Must use the confirmed instance."),
-                RunTargetedInstanceMutation = async (target, mutation) =>
+                RunInstanceMutation = async (loadingKey, detail, mutation, target) =>
                 {
+                    Assert.Equal("LoadingModRemove", loadingKey);
+                    Assert.NotEmpty(detail);
+                    Assert.NotNull(target);
                     Assert.Equal(record, target);
                     mutationCalls++;
                     started.SetResult();
@@ -327,7 +331,7 @@ public sealed class ModManagementViewModelTests
             () => new LocalizationViewModel(),
             _ => { },
             CancellationToken.None,
-            operation => operation(NewInstance()),
+            (_, _, operation, target) => operation(target ?? NewInstance()),
             _ => throw new InvalidOperationException("Not used in this test"),
             _ => throw new InvalidOperationException("Not used in this test"),
             _ => throw new InvalidOperationException("Not used in this test"),
@@ -342,7 +346,7 @@ public sealed class ModManagementViewModelTests
             _ => { },
             () => NewInstance(),
             _ => Task.CompletedTask,
-            (record, operation) => operation(record));
+            _ => { });
     }
 
     private static InstanceRecord NewInstance() => new()

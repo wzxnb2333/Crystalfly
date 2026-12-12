@@ -512,7 +512,9 @@ public sealed class DownloadQueueServiceTests : IDisposable
         var executor = new ControlledExecutor(
             transferFailure: _ => new HttpRequestException(
                 "temporary", null, HttpStatusCode.ServiceUnavailable));
-        await using var queue = CreateQueue(executor);
+        var waits = new List<TimeSpan>();
+        await using var queue = CreateQueue(executor, retryPolicy: new DownloadRetryPolicy(
+            (delay, _) => { waits.Add(delay); return Task.CompletedTask; }, () => true));
         await queue.InitializeAsync();
 
         await queue.EnqueueAsync(Group("retry", "feature"));
@@ -522,7 +524,95 @@ public sealed class DownloadQueueServiceTests : IDisposable
         var item = Assert.Single(group.Items);
         Assert.Equal(4, executor.StartedTransfers);
         Assert.Equal(3, item.RetryCount);
+        Assert.Equal([2d, 10d, 30d], waits.Select(delay => delay.TotalSeconds));
         Assert.Equal(DownloadQueueItemState.Failed, item.State);
+    }
+
+    [Fact]
+    public async Task Interrupted_stream_waits_for_connectivity_and_resumes_only_the_unfinished_item()
+    {
+        var executor = new ControlledExecutor(transferFailure: attempt => attempt == 2
+            ? new HttpIOException(HttpRequestError.ResponseEnded, "partial response") : null);
+        var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waits = 0;
+        var retryPolicy = new DownloadRetryPolicy(
+            (_, token) => ++waits == 1 ? Task.CompletedTask : connected.Task.WaitAsync(token),
+            () => connected.Task.IsCompleted);
+        await using var queue = CreateQueue(executor, retryPolicy: retryPolicy);
+        await queue.InitializeAsync();
+        await queue.EnqueueAsync(Group("recover", "feature",
+            Item("library", DownloadQueueItemKind.Dependency), Item("feature", DownloadQueueItemKind.Mod)));
+        await WaitUntilAsync(() => queue.Groups.Single().Stage == "Waiting for network");
+        var waiting = Assert.Single(queue.Groups);
+        Assert.Equal(0, waiting.BytesPerSecond);
+        Assert.Null(waiting.Error);
+        Assert.Equal(2, executor.StartedTransfers);
+        connected.SetResult();
+        await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(DownloadQueueGroupState.Completed, queue.Groups.Single().State);
+        Assert.Equal(["transfer:library", "install:library", "transfer:feature", "transfer:feature", "install:feature"],
+            executor.Events.ToArray());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cancel_or_offline_interrupts_retry_wait_and_only_offline_resumes(bool cancel)
+    {
+        using var policy = new NetworkPolicy();
+        var executor = new ControlledExecutor(transferFailure: attempt => attempt == 1
+            ? new HttpRequestException("rate limited", null, HttpStatusCode.TooManyRequests) : null);
+        var waiting = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retryPolicy = new DownloadRetryPolicy((delay, token) =>
+        {
+            waiting.TrySetResult(delay);
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        });
+        await using var queue = CreateQueue(executor, networkPolicy: policy, retryPolicy: retryPolicy);
+        await queue.InitializeAsync();
+        await queue.EnqueueAsync(Group("interrupted", "feature"));
+        Assert.Equal(TimeSpan.FromMinutes(1), await waiting.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal("Waiting to retry", queue.Groups.Single().Stage);
+        if (cancel)
+            await queue.CancelAsync("interrupted");
+        else
+            policy.SetOffline(true);
+        await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(cancel ? DownloadQueueGroupState.Canceled : DownloadQueueGroupState.WaitingForNetwork,
+            queue.Groups.Single().State);
+        policy.SetOffline(false);
+        if (!cancel)
+            await WaitUntilAsync(() => queue.Groups.Single().State == DownloadQueueGroupState.Completed);
+        Assert.Equal(cancel ? 1 : 2, executor.StartedTransfers);
+        Assert.Equal(cancel ? 0 : 1, executor.StartedInstalls);
+    }
+
+    [Fact]
+    public async Task Manual_pause_during_retry_survives_restart_and_Steam_reconnect_until_user_resumes()
+    {
+        var executor = new ControlledExecutor(transferFailure: _ => new TimeoutException());
+        await using (var queue = CreateQueue(executor))
+        {
+            await queue.InitializeAsync();
+            await queue.EnqueueAsync(SteamDownloadQueueGroupFactory.Create("public", "Public", null, root, "manual"));
+            await WaitUntilAsync(() => queue.Groups.Single().Stage == "Waiting to retry");
+            await queue.PauseSteamDownloadsAsync(userInitiated: true);
+            Assert.Equal(1, executor.StartedTransfers);
+        }
+
+        var resumed = new ControlledExecutor();
+        await using var restored = CreateQueue(resumed);
+        await restored.InitializeAsync();
+        await restored.PauseSteamDownloadsAsync();
+        await restored.ResumeSteamDownloadsAsync();
+        Assert.True(restored.GetSummary().CanResumeAll);
+        Assert.Equal("Paused", restored.Groups.Single().Stage);
+        Assert.Equal(0, resumed.StartedTransfers);
+        await restored.ResumeSteamDownloadsAsync(userInitiated: true);
+        await restored.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(DownloadQueueGroupState.Completed, restored.Groups.Single().State);
+        Assert.Equal(1, resumed.StartedTransfers);
     }
 
     [Fact]
@@ -1233,14 +1323,16 @@ public sealed class DownloadQueueServiceTests : IDisposable
         Func<bool>? isGameRunning = null,
         Func<IReadOnlyList<DownloadQueueGroup>, CancellationToken, Task>? persistOverride = null,
         INetworkPolicy? networkPolicy = null,
-        InstanceOperationCoordinator? operationCoordinator = null) => new(
+        InstanceOperationCoordinator? operationCoordinator = null,
+        DownloadRetryPolicy? retryPolicy = null) => new(
         Path.Combine(root, "download-queue.json"),
         executor,
         isGameRunning ?? (static () => false),
         gameExitPollInterval: TimeSpan.FromMilliseconds(10),
         persistOverride,
         networkPolicy,
-        operationCoordinator);
+        operationCoordinator,
+        retryPolicy: retryPolicy);
 
     private Task WriteStoredGroupsAsync(
         IReadOnlyList<DownloadQueueGroup> groups,
@@ -1347,7 +1439,7 @@ public sealed class DownloadQueueServiceTests : IDisposable
 
         public bool RequiresGameExit(DownloadQueueItem item) => requiresGameExit;
 
-        public bool IsTransient(Exception exception) => exception is HttpRequestException;
+        public bool IsTransient(Exception exception) => DownloadRetryPolicy.IsTransient(exception);
 
         public async Task TransferAsync(
             DownloadQueueGroup group,

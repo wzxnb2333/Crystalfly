@@ -58,6 +58,18 @@ public sealed partial class InstancesViewModel : ViewModelBase
     public bool IsGameDirectoryDiscoveryRequired =>
         GameDirectories.Count == 0 && !dependencies.GetSettings().GameDirectoryDiscoveryCompleted;
 
+    public bool IsTreeView => dependencies.GetSettings().UseInstanceTreeView;
+
+    [RelayCommand]
+    private void SetInstanceView(string view)
+    {
+        var tree = view == "Tree";
+        if (tree == IsTreeView) return;
+        dependencies.SetSettings(dependencies.GetSettings() with { UseInstanceTreeView = tree });
+        OnPropertyChanged(nameof(IsTreeView));
+        dependencies.QueueSettingsSave();
+    }
+
     internal void ApplyInstanceFilter()
     {
         ClearInstanceSelection();
@@ -134,6 +146,10 @@ public sealed partial class InstancesViewModel : ViewModelBase
     private async Task ChangeSelectedStorageAsync(bool materialize)
     {
         if (dependencies.GetSelectedInstance() is not { } selected || dependencies.IsMutationBlocked()) return;
+        var loc = dependencies.Loc();
+        dependencies.Loading.Start(loc[materialize ? "LoadingDetach" : "LoadingOptimize"], selected.Name, loc["LoadingResources"]);
+        var progress = dependencies.Loading.Track<(int Completed, int Total)>(value =>
+            string.Format(loc.Culture, loc[materialize ? "LoadingDetached" : "SharedContentProgress"], value.Completed, value.Total));
         dependencies.SetIsBusy(true);
         dependencies.SetErrorMessage(null);
         try
@@ -149,10 +165,8 @@ public sealed partial class InstancesViewModel : ViewModelBase
                 if (conditions.HasBlockingQueueTasks || !conditions.TransactionsHealthy)
                     throw new InvalidOperationException(dependencies.Loc()["SharedContentBusy"]);
                 var store = new SharedGameContentStore(Path.GetDirectoryName(selected.RootPath)!);
-                if (materialize) await store.MaterializeAsync(selected.Record, token);
-                else await store.OptimizeAsync(selected.Record, token,
-                    new Progress<(int Completed, int Total)>(progress => dependencies.SetStatusMessage(
-                        string.Format(dependencies.Loc()["SharedContentProgress"], progress.Completed, progress.Total))));
+                if (materialize) await store.MaterializeAsync(selected.Record, token, progress);
+                else await store.OptimizeAsync(selected.Record, token, progress);
             }, dependencies.LifetimeCancellation);
             await dependencies.RefreshInstancesQuietly();
             dependencies.SetSelectedInstance(Instances.FirstOrDefault(item => item.Id == selected.Id));
@@ -187,6 +201,10 @@ public sealed partial class InstancesViewModel : ViewModelBase
             return;
         }
 
+        var loc = dependencies.Loc();
+        var name = dependencies.GetCloneInstanceName().Trim();
+        dependencies.Loading.Start(loc[shareContent ? "LoadingCloneShared" : "LoadingCloneIndependent"], name, loc["LoadingSource"]);
+        var progress = dependencies.Loading.TrackClone(loc);
         dependencies.SetIsBusy(true);
         dependencies.SetErrorMessage(null);
         try
@@ -207,8 +225,8 @@ public sealed partial class InstancesViewModel : ViewModelBase
                     }
                     clone = await InstanceCloneService.CloneAsync(
                         source.RootPath,
-                        dependencies.GetCloneInstanceName().Trim(),
-                        Guid.NewGuid().ToString("N"), token, shareContent);
+                        name,
+                        Guid.NewGuid().ToString("N"), token, shareContent, progress: progress);
                 },
                 dependencies.LifetimeCancellation);
             var createdClone = clone
@@ -249,6 +267,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
             return;
         }
 
+        dependencies.Loading.Start(dependencies.Loc()["LoadingRename"], selected.Name, dependencies.Loc()["LoadingChecks"]);
         dependencies.SetIsBusy(true);
         dependencies.SetErrorMessage(null);
         try
@@ -271,6 +290,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
                     {
                         throw new InvalidOperationException(dependencies.Loc()["RenameBlockedTransactions"]);
                     }
+                    dependencies.Loading.Step(dependencies.Loc()["LoadingRegister"]);
                     await InstanceRenameService.RenameAsync(selected.Record, newName, cancellationToken);
                 },
                 dependencies.LifetimeCancellation);
@@ -278,7 +298,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
             await dependencies.RefreshInstancesQuietly();
             var renamed = Instances.FirstOrDefault(instance => instance.Id == instanceId);
             dependencies.SetSelectedInstance(renamed);
-            if (selected.Record.Purpose is InstancePurpose.OfficialSpeedrun or InstancePurpose.CustomSpeedrun)
+            if (selected.IsSpeedrun)
             {
                 dependencies.SetSelectedSpeedrunInstance(renamed);
                 dependencies.SetCurrentPage("Speedrun");
@@ -315,12 +335,15 @@ public sealed partial class InstancesViewModel : ViewModelBase
         }
 
         var originalIndex = Instances.IndexOf(instance);
-        bool wasSpeedrunInstance = instance.Record.Purpose is InstancePurpose.OfficialSpeedrun or InstancePurpose.CustomSpeedrun;
         var nextId = Instances
             .Where(candidate => !string.Equals(candidate.Id, instance.Id, StringComparison.Ordinal))
             .ElementAtOrDefault(Math.Min(Math.Max(originalIndex, 0), Math.Max(Instances.Count - 2, 0)))
             ?.Id;
-        if (!batch) dependencies.SetIsBusy(true);
+        if (!batch)
+        {
+            dependencies.Loading.Start(dependencies.Loc()["LoadingDelete"], instance.Name, dependencies.Loc()["LoadingDeleteFiles"]);
+            dependencies.SetIsBusy(true);
+        }
         dependencies.SetErrorMessage(null);
         try
         {
@@ -344,8 +367,10 @@ public sealed partial class InstancesViewModel : ViewModelBase
                 dependencies.LifetimeCancellation);
 
             Instances.Remove(instance);
+            dependencies.InstanceDeleted?.Invoke(instance.Id);
             ApplyInstanceFilter();
             SpeedrunInstances.Remove(instance);
+            UpdateActiveDirectoryScanStatus();
             if (dependencies.GetSelectedInstance()?.Id == instance.Id)
             {
                 dependencies.SetSelectedInstance(nextId is null
@@ -366,7 +391,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
                     .ToArray()
             });
             dependencies.QueueSettingsSave();
-            if (!batch) dependencies.SetCurrentPage(wasSpeedrunInstance ? "Speedrun" : "Launch");
+            if (!batch) dependencies.SetCurrentPage("Versions");
             if (result is { CleanupCompleted: false })
             {
                 var status = dependencies.Loc()["DeleteCleanupPending"];
@@ -398,6 +423,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
         Interlocked.Increment(ref gameDirectorySelectionVersion);
         GameDirectoryCandidates.Clear();
         var settings = dependencies.GetSettings();
+        OnPropertyChanged(nameof(IsTreeView));
         var registrations = settings.GameDirectories.Where(item => item.GameId == settings.SelectedGameId).ToList();
         if (registrations.Count == 0 && Directory.Exists(dependencies.GetVersionRoot()))
         {
@@ -519,6 +545,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
         {
             return;
         }
+        GameDirectoryScanProgress = dependencies.Loc()["Scanning"];
         IsScanningGameDirectories = true;
         var scanGame = dependencies.GetSettings().SelectedGameId;
         dependencies.SetErrorMessage(null);
@@ -754,6 +781,8 @@ public sealed partial class InstancesViewModel : ViewModelBase
         var sourceLibrary = Path.GetDirectoryName(source)!;
         var storage = dependencies.GetVersionDataRoot(sourceLibrary);
         GameDirectoryMigrationResult? result = null;
+        var loc = dependencies.Loc();
+        dependencies.Loading.Start(loc["MigrationInProgress"], Path.GetFileName(source), loc["LoadingChecks"]);
         dependencies.SetIsBusy(true);
         dependencies.SetErrorMessage(null);
         dependencies.SetStatusMessage(dependencies.Loc()["MigrationInProgress"]);
@@ -769,7 +798,16 @@ public sealed partial class InstancesViewModel : ViewModelBase
                 var recoveries = await FileTransaction.RecoverPendingAsync(Path.Combine(storage, "transactions"), token);
                 if (recoveries.Any(entry => entry.State == TransactionState.NeedsAttention))
                     throw new InvalidOperationException(dependencies.Loc()["RecoveryNeedsAttention"]);
-                result = await Task.Run(() => new GameDirectoryMigrationService().MigrateAsync(source, destination, token), token);
+                var progress = dependencies.Loading.Track<GameDirectoryMigrationStage>(stage => loc[stage switch
+                {
+                    GameDirectoryMigrationStage.CopyingGame => "LoadingMigrationCopy",
+                    GameDirectoryMigrationStage.VerifyingGame => "LoadingMigrationVerify",
+                    GameDirectoryMigrationStage.MigratingState => "LoadingMigrationState",
+                    GameDirectoryMigrationStage.Publishing => "LoadingMigrationPublish",
+                    GameDirectoryMigrationStage.CleaningUp => "LoadingMigrationCleanup",
+                    _ => "LoadingMigrationSource"
+                }]);
+                result = await Task.Run(() => new GameDirectoryMigrationService().MigrateAsync(source, destination, token, progress), token);
             }, dependencies.LifetimeCancellation);
         }
         finally
@@ -796,7 +834,7 @@ public sealed partial class InstancesViewModel : ViewModelBase
         if (!result.SourceCleanupCompleted) dependencies.SetErrorMessage(CleanupMessage());
 
         string CleanupMessage() => string.Format(dependencies.Loc().Culture, dependencies.Loc()["MigrationCleanupIncomplete"],
-            result.DestinationPath, result.SourcePath, result.SourceCleanupError);
+            result.DestinationPath, result.SourcePath, dependencies.Loc().ErrorTextFor(result.SourceCleanupError ?? string.Empty));
     }
 
     internal async Task UseDownloadDirectoryAsync(string path)
@@ -909,7 +947,12 @@ public sealed partial class InstancesViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsGameDirectoryDiscoveryRequired));
     }
 
-    internal Task UnregisterCurrentSteamDirectoryAsync() => RemoveSelectedGameDirectoryAsync();
+    internal async Task UnregisterCurrentSteamDirectoryAsync()
+    {
+        if (SelectedGameDirectory?.IsSteam != true) return;
+        await RemoveSelectedGameDirectoryAsync();
+        dependencies.SetCurrentPage("Versions");
+    }
 
     [RelayCommand]
     private async Task RefreshGameDirectoriesAsync()

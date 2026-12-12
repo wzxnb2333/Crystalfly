@@ -8,6 +8,12 @@ public sealed class GitHubDownloadRouteHandlerTests
     [Theory]
     [InlineData("https://github.com/owner/repo/releases/download/v1/package.zip")]
     [InlineData("https://raw.githubusercontent.com/owner/repo/main/catalog.json")]
+    [InlineData("https://api.github.com/repos/owner/repo/readme?ref=main")]
+    [InlineData("https://api.github.com/repos/owner/repo/releases/latest")]
+    [InlineData("https://codeload.github.com/owner/repo/zip/refs/heads/main")]
+    [InlineData("https://gist.githubusercontent.com/owner/id/raw/ModLinks.xml")]
+    [InlineData("https://owner.github.io/catalog.json")]
+    [InlineData("https://avatars.githubusercontent.com/u/123?v=4")]
     public void Rewrite_mirrors_supported_GitHub_urls(string value)
     {
         var result = GitHubDownloadRouteHandler.Rewrite(new Uri(value), GitHubDownloadRoute.Mirror);
@@ -18,7 +24,13 @@ public sealed class GitHubDownloadRouteHandlerTests
     [Theory]
     [InlineData("https://example.com/package.zip")]
     [InlineData("https://github.example.com/package.zip")]
-    public void Rewrite_keeps_non_GitHub_urls_unchanged(string value)
+    [InlineData("https://api.github.com.example.com/repos/example/test/readme")]
+    [InlineData("https://fakegithubusercontent.com/package.zip")]
+    [InlineData("https://user:example@github.com/owner/repo")]
+    [InlineData("https://raw.githubusercontent.com/owner/repo/main/ModLinks.xml?token=test")]
+    [InlineData("https://release-assets.githubusercontent.com/file?X-Amz-Signature=test")]
+    [InlineData("https://gh-proxy.org/https://github.com/owner/repo")]
+    public void Rewrite_keeps_unrelated_private_and_already_mirrored_urls_unchanged(string value)
     {
         var original = new Uri(value);
 
@@ -43,13 +55,16 @@ public sealed class GitHubDownloadRouteHandlerTests
             capture.Requests[1]);
     }
 
-    [Fact]
-    public async Task Handler_with_network_policy_blocks_offline_requests_before_transport()
+    [Theory]
+    [InlineData(GitHubDownloadRoute.Direct)]
+    [InlineData(GitHubDownloadRoute.Auto)]
+    [InlineData(GitHubDownloadRoute.Mirror)]
+    public async Task Handler_with_network_policy_blocks_offline_requests_before_transport(GitHubDownloadRoute route)
     {
         var policy = new NetworkPolicy(isOffline: true);
         var capture = new CaptureHandler();
         using var client = new HttpClient(new GitHubDownloadRouteHandler(
-            () => GitHubDownloadRoute.Direct,
+            () => route,
             policy,
             capture));
 
@@ -57,6 +72,72 @@ public sealed class GitHubDownloadRouteHandlerTests
             client.GetAsync("https://github.com/owner/repo/releases/download/v1/package.zip"));
 
         Assert.Empty(capture.Requests);
+    }
+
+    [Theory]
+    [InlineData(GitHubDownloadRoute.Mirror)]
+    [InlineData(GitHubDownloadRoute.Auto)]
+    public async Task Private_and_write_requests_never_go_to_mirrors(GitHubDownloadRoute route)
+    {
+        const string url = "https://api.github.com/repos/owner/repo/readme";
+        var capture = new CaptureHandler();
+        using var client = new HttpClient(new GitHubDownloadRouteHandler(() => route, capture));
+        foreach (var header in new[] { "Authorization", "Cookie", "X-Api-Key" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation(header, "test");
+            using var response = await client.SendAsync(request);
+        }
+        using var post = await client.PostAsync(url, new StringContent("test"));
+        Assert.Equal([url, url, url, url], capture.Requests);
+    }
+
+    [Theory]
+    [InlineData("text/html")]
+    [InlineData("application/json")]
+    public async Task Auto_skips_mirror_landing_pages_and_non_raw_readmes(string contentType)
+    {
+        const string url = "https://api.github.com/repos/owner/repo/readme";
+        var capture = new StatusSequenceHandler(
+            new HttpResponseMessage { Content = new StringContent("not markdown", null, contentType) },
+            new HttpResponseMessage { Content = new StringContent("# README") });
+        using var client = new HttpClient(new GitHubDownloadRouteHandler(() => GitHubDownloadRoute.Auto, capture));
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github.raw+json");
+        Assert.Equal("# README", await client.GetStringAsync(url));
+        Assert.Equal(["https://gh-proxy.org/" + url, "https://ghproxy.net/" + url], capture.Requests);
+    }
+
+    [Fact]
+    public async Task Slow_mirror_retries_direct_but_caller_cancellation_stops_the_request()
+    {
+        const string url = "https://api.github.com/repos/owner/repo/releases/latest";
+        var handler = new SlowMirrorHandler();
+        using var client = new HttpClient(new GitHubDownloadRouteHandler(() => GitHubDownloadRoute.Mirror, handler)
+        {
+            AttemptTimeout = TimeSpan.FromMilliseconds(50)
+        });
+        using var response = await client.GetAsync(url);
+        Assert.Equal(["gh-proxy.com", "api.github.com"], handler.Hosts);
+        handler.Hosts.Clear();
+        using var cancel = new CancellationTokenSource();
+        var pending = client.GetAsync(url, cancel.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        Assert.Equal(["gh-proxy.com"], handler.Hosts);
+    }
+
+    private sealed class SlowMirrorHandler : HttpMessageHandler
+    {
+        public List<string> Hosts { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Hosts.Add(request.RequestUri!.Host);
+            if (request.RequestUri.Host == "gh-proxy.com")
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new HttpResponseMessage();
+        }
     }
 
     [Theory]

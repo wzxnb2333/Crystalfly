@@ -8,21 +8,38 @@ public partial class MainViewModel
 {
     internal bool CanRepairLaunchDependencies(InstanceRecord? target, IReadOnlyList<LaunchPreflightIssue> issues)
     {
-        if (target is null || SelectedInstance?.Record != target || IsBusy || IsInstanceInspectionPending
+        if (target is null || SelectedInstance?.Record != target || !CanNavigate || IsInstanceInspectionPending
             || IsSelectedInstanceRunning || target.Purpose == InstancePurpose.OfficialSpeedrun)
             return false;
         var installed = ModManagement.InstalledMods.Where(item => item.Receipt is not null)
             .Select(item => item.Receipt!).ToArray();
-        if (LaunchDependencyRepair.AffectedRoots(installed, issues).Count == 0) return false;
-        if (target.GameId == GameId.Silksong) return !Thunderstore.IsLoading;
+        return LaunchDependencyRepair.AffectedRoots(installed, issues).Count > 0;
+    }
+
+    internal async Task CompleteLaunchDependenciesAsync(InstanceRecord target, IReadOnlyList<LaunchPreflightIssue> issues)
+    {
+        if (target.GameId == GameId.Silksong)
+        {
+            await Thunderstore.EnqueueRequiredModsAsync(target, issues,
+                () => !lifetimeCancellation.IsCancellationRequested && CanRepairLaunchDependencies(target, issues)
+                    && issues.SequenceEqual(LaunchPreflight.Issues),
+                message => NotifyToast(message));
+            return;
+        }
+
         try
         {
-            return ModManagement.CreateModDependencyRepairPlan().Items
-                .Any(item => item.Action != ModDependencyRepairAction.Unresolved);
+            var plan = ModManagement.CreateModDependencyRepairPlan();
+            if (plan.Items.Any(item => item.Action != ModDependencyRepairAction.Unresolved))
+                await EnqueueModDependencyRepairAsync(plan, target);
+            if (plan.HasUnresolved && SelectedInstance?.Record == target)
+                ErrorMessage = string.Format(Loc.Culture, Loc["DependencyRepairUnavailable"],
+                    string.Join(", ", plan.Items.Where(item => item.Action == ModDependencyRepairAction.Unresolved)
+                        .Select(item => item.Name)));
         }
-        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException)
+        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException or ArgumentException)
         {
-            return false;
+            ErrorMessage = Loc.ErrorMessageFor(exception);
         }
     }
 }

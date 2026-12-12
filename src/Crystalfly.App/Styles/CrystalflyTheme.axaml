@@ -1,6 +1,7 @@
 ﻿<Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="using:Crystalfly.App.Views.Controls"
+        xmlns:vm="using:Crystalfly.App.ViewModels"
         xmlns:u="https://irihi.tech/ursa">
     <Styles.Resources>
         <ResourceDictionary>
@@ -30,6 +31,9 @@
                     <SolidColorBrush x:Key="CfGraphNodeBorderBrush" Color="#7C899C" />
                     <SolidColorBrush x:Key="CfTextBrush" Color="#12151A" />
                     <SolidColorBrush x:Key="CfMutedTextBrush" Color="#4A5361" />
+                    <SolidColorBrush x:Key="CfInstanceParentBrush" Color="#935300" />
+                    <SolidColorBrush x:Key="CfInstanceChildBrush" Color="#105DA8" />
+                    <SolidColorBrush x:Key="CfInstanceBranchBrush" Color="#6937AC" />
                     <SolidColorBrush x:Key="CfSuccessBrush" Color="#157347" />
                     <SolidColorBrush x:Key="CfSuccessSoftBrush" Color="#E6F5EC" />
                     <SolidColorBrush x:Key="CfAccentBrush" Color="#0F6CBD" />
@@ -89,6 +93,9 @@
                     <SolidColorBrush x:Key="CfGraphNodeBorderBrush" Color="#2C3442" />
                     <SolidColorBrush x:Key="CfTextBrush" Color="#E9EDF3" />
                     <SolidColorBrush x:Key="CfMutedTextBrush" Color="#8C96A8" />
+                    <SolidColorBrush x:Key="CfInstanceParentBrush" Color="#FFCB70" />
+                    <SolidColorBrush x:Key="CfInstanceChildBrush" Color="#85C9FF" />
+                    <SolidColorBrush x:Key="CfInstanceBranchBrush" Color="#D3ACFF" />
                     <SolidColorBrush x:Key="CfSuccessBrush" Color="#4CC38A" />
                     <SolidColorBrush x:Key="CfSuccessSoftBrush" Color="#11281E" />
                     <SolidColorBrush x:Key="CfAccentBrush" Color="#0F6CBD" />
@@ -288,8 +295,8 @@
 
     <Style Selector="TextBlock.cfp-caption">
         <Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}" />
-        <Setter Property="FontSize" Value="11" />
-        <Setter Property="LineHeight" Value="15" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="LineHeight" Value="16" />
     </Style>
 
     <Style Selector="Border.cfp-icon-tile">
@@ -1338,7 +1345,14 @@
         <Setter Property="Background" Value="{DynamicResource CfErrorSurfaceBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource CfErrorBrush}" />
     </Style>
+    <Style Selector="LucideIcon.cfp-instance-role">
+        <Setter Property="Foreground" Value="{DynamicResource CfTextBrush}" />
+        <Style Selector="^.parent"><Setter Property="Foreground" Value="{DynamicResource CfInstanceParentBrush}" /></Style>
+        <Style Selector="^.child"><Setter Property="Foreground" Value="{DynamicResource CfInstanceChildBrush}" /></Style>
+        <Style Selector="^.parent.child"><Setter Property="Foreground" Value="{DynamicResource CfInstanceBranchBrush}" /></Style>
+    </Style>
     <Style Selector="ListBox.cfp-instance-list">
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="BorderThickness" Value="0" />
@@ -1360,7 +1374,15 @@
         <Setter Property="Background" Value="{DynamicResource CfSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CfAccentBrush}" />
     </Style>
+    <Style Selector="Grid.cfp-instance-row">
+        <Setter Property="Height" Value="64" />
+    </Style>
+    <Style Selector="Grid.cfp-instance-summary" x:DataType="vm:InstanceItemViewModel">
+        <Setter Property="Margin" Value="{Binding HierarchyContentMargin}" />
+    </Style>
     <Style Selector="Border.cfp-instance-action-frame">
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="0,0,12,0" />
         <Setter Property="Opacity" Value="0" />
         <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
@@ -1370,6 +1392,50 @@
     </Style>
     <Style Selector="Button.cfp-instance-action, Button.cfp-mod-action, Button.cfp-quick-action"><Setter Property="Width" Value="30"/><Setter Property="Height" Value="30"/><Setter Property="Padding" Value="0"/><Setter Property="Background" Value="Transparent"/></Style>
     <Style Selector="Button.cfp-instance-action"><Setter Property="CornerRadius" Value="6"/></Style>
+    <Style Selector="ListBox.cfp-instance-list.tree">
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
+        <Setter Property="ItemsPanel">
+            <ItemsPanelTemplate>
+                <controls:InstanceTreePanel Background="Transparent" LineBrush="{DynamicResource CfEdgeBrush}" />
+            </ItemsPanelTemplate>
+        </Setter>
+        <Style Selector="^ Grid.cfp-instance-row">
+            <Setter Property="Height" Value="96" />
+        </Style>
+        <Style Selector="^ Border.cfp-instance-surface">
+            <Setter Property="Background" Value="{DynamicResource CfSurfaceRaisedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CfBorderBrush}" />
+        </Style>
+        <Style Selector="^ ListBoxItem:selected Border.cfp-instance-surface">
+            <Setter Property="Background" Value="{DynamicResource CfSurfaceSelectedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
+        </Style>
+        <Style Selector="^ ListBoxItem:pointerover Border.cfp-instance-surface">
+            <Setter Property="BorderBrush" Value="{DynamicResource CfAccentTextBrush}" />
+        </Style>
+        <Style Selector="^ Path.cfp-list-connector, ^ TextBlock.cfp-list-version">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="^ Ellipse.cfp-list-connector">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="^ Grid.cfp-instance-summary">
+            <Setter Property="Margin" Value="12,6,12,42" />
+        </Style>
+        <Style Selector="^ Border.cfp-instance-action-frame">
+            <Setter Property="VerticalAlignment" Value="Bottom" />
+            <Setter Property="Margin" Value="0,0,8,10" />
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="IsHitTestVisible" Value="True" />
+        </Style>
+        <Style Selector="^ Button.cfp-instance-action">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+        </Style>
+        <Style Selector="^ ListBoxItem:not(:pointerover) Button.cfp-instance-action">
+            <Setter Property="Foreground" Value="{DynamicResource CfMutedTextBrush}" />
+        </Style>
+    </Style>
     <Style Selector="Button.cfp-instance-menu-item">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />

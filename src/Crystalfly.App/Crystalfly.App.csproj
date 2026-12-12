@@ -9,6 +9,8 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <Compile Include="..\Shared\Localization\ErrorTextLocalizer.cs" Link="Localization\ErrorTextLocalizer.cs" />
+    <EmbeddedResource Include="..\Shared\Localization\errors.zh-CN.json" LogicalName="Crystalfly.Localization.errors.zh-CN.json" WithCulture="false" />
     <EmbeddedResource Include="Services\SaveArt\classdata.tpk" LogicalName="Crystalfly.SaveArt.ClassDatabase" />
     <EmbeddedResource Include="Services\SaveFields\zh-CN\*.json" LogicalName="Crystalfly.SaveFields.%(Filename)%(Extension)" />
     <None Update="Services\SaveArt\classdata.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" TargetPath="licenses\Unity-classdata.txt" />
@@ -49,6 +51,7 @@
 
   <ItemGroup Condition="'$(CrystalflyErrorReportingDsn)' != ''">
     <AssemblyMetadata Include="ErrorReportingDsn" Value="$(CrystalflyErrorReportingDsn)" />
+    <AssemblyMetadata Include="ErrorReportingManualOnly" Value="true" Condition="'$(CrystalflyManualReportsOnly)' == 'true'" />
     <AssemblyMetadata Include="ErrorReportingRegion" Value="$(CrystalflyErrorReportingRegion)" />
     <AssemblyMetadata Include="ErrorReportingRetention" Value="$(CrystalflyErrorReportingRetention)" />
   </ItemGroup>

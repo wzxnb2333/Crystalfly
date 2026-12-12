@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Crystalfly.App.Diagnostics;
 using Crystalfly.Core.Diagnostics;
 
@@ -24,8 +25,86 @@ public sealed class ErrorReportingServiceTests : IDisposable
         Assert.True(ReportingWirePolicy.IsAllowed(bytes), Encoding.UTF8.GetString(bytes));
         AssertSanitized(Encoding.UTF8.GetString(bytes));
         AssertSanitized(Encoding.UTF8.GetString(service.Export()));
+        var delivered = Assert.Single(service.ReadReports());
+        Assert.Equal(ReportUploadResult.AlreadySent, await service.UploadAsync(delivered, CancellationToken.None));
+        Assert.Single(handler.Requests);
         foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
             AssertSanitized(await File.ReadAllTextAsync(file));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Manual_upload_sends_only_the_previewed_report_and_remembers_acknowledgement(bool manualOnly)
+    {
+        var handler = new Recorder();
+        using var service = new ErrorReportingService(root, TestDsn, "1.2.3+abc", () => handler, manualOnly);
+        service.Configure(enabled: manualOnly, offline: false);
+        service.Capture(SensitiveException(), ErrorOperation.SaveWrite);
+        service.Capture(new IOException(), ErrorOperation.Install);
+        var chosen = service.ReadReports().Single(item => item.Operation == ErrorOperation.SaveWrite);
+        Assert.Empty(handler.Requests);
+        Assert.Equal(ReportUploadResult.Accepted, await service.UploadAsync(chosen, CancellationToken.None));
+        var wire = Assert.Single(handler.Requests);
+        Assert.True(ReportingWirePolicy.IsAllowed(wire));
+        AssertSanitized(Encoding.UTF8.GetString(wire));
+        using var payload = JsonDocument.Parse(Encoding.UTF8.GetString(wire).Split('\n')[2]);
+        var body = payload.RootElement;
+        Assert.Equal(chosen.Id.ToString("N"), body.GetProperty("event_id").GetString());
+        Assert.Equal("SaveWrite", body.GetProperty("tags").GetProperty("operation").GetString());
+        Assert.Equal(chosen.Timestamp, body.GetProperty("timestamp").GetDateTimeOffset(), TimeSpan.FromMilliseconds(1));
+        Assert.Empty(Directory.GetFiles(root, "*.envelope", SearchOption.AllDirectories));
+        service.Capture(new IOException(), ErrorOperation.Download);
+        Assert.Single(handler.Requests);
+        using var reopened = new ErrorReportingService(root, TestDsn, "1.2.4", () => handler);
+        reopened.Configure(false, false);
+        Assert.Equal(chosen.Id, Assert.Single(reopened.ReadReports(), item => item.Uploaded).Id);
+        Assert.Equal(ReportUploadResult.AlreadySent, await reopened.UploadAsync(chosen, CancellationToken.None));
+        Assert.Single(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(400, false)]
+    [InlineData(429, true)]
+    [InlineData(503, true)]
+    public async Task Manual_upload_does_not_queue_or_claim_success_after_rejection(int status, bool deferred)
+    {
+        var handler = new Recorder(_ => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)));
+        using var service = new ErrorReportingService(root, TestDsn, "1.0", () => handler);
+        service.Configure(false, false);
+        service.Capture(new IOException(), ErrorOperation.Download);
+        var result = await service.UploadAsync(Assert.Single(service.ReadReports()), CancellationToken.None);
+        Assert.Equal(deferred ? ReportUploadResult.RetryLater : ReportUploadResult.Failed, result);
+        Assert.False(Assert.Single(service.ReadReports()).Uploaded);
+        Assert.Empty(Directory.GetFiles(root, "*.envelope", SearchOption.AllDirectories));
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Manual_upload_rechecks_preview_and_stops_on_offline_transition()
+    {
+        var handler = new Recorder(async token =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        using var service = new ErrorReportingService(root, TestDsn, "1.0", () => handler);
+        service.Capture(new IOException(), ErrorOperation.Download);
+        var chosen = Assert.Single(service.ReadReports());
+        service.Configure(false, false, settingsReady: false);
+        Assert.Equal(ReportUploadResult.Unavailable, await service.UploadAsync(chosen, CancellationToken.None));
+        service.Configure(false, true);
+        Assert.Equal(ReportUploadResult.Unavailable, await service.UploadAsync(chosen, CancellationToken.None));
+        service.Configure(false, false);
+        Assert.Equal(ReportUploadResult.Changed, await service.UploadAsync(chosen with { Release = "2.0" }, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+        var sending = service.UploadAsync(chosen, CancellationToken.None);
+        await handler.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(ReportUploadResult.RetryLater, await service.UploadAsync(chosen, CancellationToken.None));
+        service.Configure(false, true);
+        Assert.Equal(ReportUploadResult.Unavailable, await sending.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Single(handler.Requests);
+        Assert.False(Assert.Single(service.ReadReports()).Uploaded);
     }
 
     [Fact]

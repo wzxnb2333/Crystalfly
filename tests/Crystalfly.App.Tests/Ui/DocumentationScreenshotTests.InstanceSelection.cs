@@ -62,22 +62,25 @@ public sealed partial class DocumentationScreenshotTests
         Capture($"instances-multi-{game}");
 
         Click(Find(model.Loc["DeleteSelectedInstances"]));
-        ConfirmationDialogView? dialog = null;
+        InstanceDeletionDialogView? dialog = null;
         for (var attempt = 0; attempt < 100 && dialog is null; attempt++)
         {
             await Task.Delay(10);
             Dispatcher.UIThread.RunJobs();
-            dialog = fixture.Window.GetVisualDescendants().OfType<ConfirmationDialogView>().SingleOrDefault();
+            dialog = fixture.Window.GetVisualDescendants().OfType<InstanceDeletionDialogView>().SingleOrDefault();
         }
         Assert.NotNull(dialog);
-        var confirmation = Assert.IsType<ConfirmationDialogViewModel>(dialog.DataContext);
-        Assert.True(confirmation.IsDangerous);
+        var confirmation = Assert.IsType<InstanceDeletionDialogViewModel>(dialog.DataContext);
+        var delete = dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Command == confirmation.DeleteCommand);
+        Assert.Contains("cfp-danger", delete.Classes);
+        Assert.False(delete.IsEffectivelyEnabled);
         Assert.Contains(items[0].Name, confirmation.Target);
         Assert.Contains(items[1].Name, confirmation.Target);
         Assert.DoesNotContain(items[2].Name, confirmation.Target);
         Capture($"instances-delete-confirm-{game}");
-        confirmation.CancelCommand.Execute(null);
-        Dispatcher.UIThread.RunJobs();
+        UiInteraction.Click(fixture.Window, dialog.GetVisualDescendants().OfType<Button>()
+            .Single(button => button.Command == confirmation.CancelCommand));
+        await UiInteraction.UntilAsync(() => !dialog.IsAttachedToVisualTree());
         Assert.Equal(3, model.Instances.Instances.Count);
         Assert.Equal(items[..2], model.Instances.SelectedInstances);
 

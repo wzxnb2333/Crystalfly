@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Crystalfly.App.Diagnostics;
+using Crystalfly.App.ViewModels.Dialogs;
 using Crystalfly.Core.Diagnostics;
 
 namespace Crystalfly.App.ViewModels;
@@ -13,6 +14,10 @@ public sealed partial class MainViewModel
 
     [ObservableProperty]
     public partial bool HasErrorReportingNotice { get; set; }
+
+    public bool HasReportDestination => diagnostics?.IsConfigured == true;
+    public bool IsManualReportingOnly => HasReportDestination && diagnostics?.ManualOnly == true;
+    public bool CanConfigureAutomaticReporting => HasReportDestination && diagnostics?.ManualOnly == false;
 
     public bool ErrorReportingEnabled
     {
@@ -27,18 +32,25 @@ public sealed partial class MainViewModel
         }
     }
 
-    public string ErrorReportingDestination => diagnostics?.IsConfigured == true
-        ? string.Format(Loc["ErrorReportingDestinationFormat"], diagnostics.Destination,
-            ErrorReportingRuntime.Region == "US-NewYork" ? Loc["ErrorReportingRegionUs"] : ErrorReportingRuntime.Region,
-            ErrorReportingRuntime.GetMetadata("ErrorReportingRetention") == "90 days"
-                ? Loc["ErrorReportingRetention90"] : ErrorReportingRuntime.GetMetadata("ErrorReportingRetention"))
-        : Loc["ErrorReportingNotConfigured"];
+    public string ErrorReportingDestination
+    {
+        get
+        {
+            if (diagnostics is not { IsConfigured: true }) return Loc["ErrorReportingNotConfigured"];
+            var region = ErrorReportingRuntime.Region;
+            var retention = ErrorReportingRuntime.GetMetadata("ErrorReportingRetention");
+            if (region.Length == 0 || retention.Length == 0) return diagnostics.Destination;
+            return string.Format(Loc["ErrorReportingDestinationFormat"], diagnostics.Destination,
+                region == "US-NewYork" ? Loc["ErrorReportingRegionUs"] : region,
+                retention == "90 days" ? Loc["ErrorReportingRetention90"] : retention);
+        }
+    }
 
     private void InitializeDiagnostics()
     {
         diagnosticSettingsLoaded = true;
         diagnostics?.Configure(settings.ErrorReportingEnabled, settings.OfflineMode);
-        HasErrorReportingNotice = diagnostics?.IsConfigured == true && settings.ErrorReportingNoticeVersion < 1;
+        HasErrorReportingNotice = CanConfigureAutomaticReporting && settings.ErrorReportingNoticeVersion < 1;
         OnPropertyChanged(nameof(ErrorReportingEnabled));
         OnPropertyChanged(nameof(ErrorReportingDestination));
     }
@@ -60,4 +72,12 @@ public sealed partial class MainViewModel
 
     public void ReportError(Exception exception, ErrorOperation operation) => errorReporter.Capture(exception, operation);
     public byte[] ExportErrorReports() => diagnostics?.Export() ?? "[]"u8.ToArray();
+
+    internal async Task<ReportUploadDialogViewModel?> PrepareReportUploadAsync()
+    {
+        if (diagnostics is not { IsConfigured: true }) return null;
+        var reports = await Task.Run(diagnostics.ReadReports, lifetimeCancellation.Token);
+        return new ReportUploadDialogViewModel(Loc, ErrorReportingDestination, reports,
+            IsOfflineMode, diagnostics.UploadAsync);
+    }
 }

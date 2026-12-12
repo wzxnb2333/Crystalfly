@@ -748,6 +748,9 @@ public sealed class CatalogPackageQueueExecutorTests : IDisposable
         Assert.True(executor.IsTransient(new HttpRequestException("network")));
         Assert.True(executor.IsTransient(new TimeoutException()));
         Assert.True(executor.IsTransient(new TaskCanceledException()));
+        Assert.True(executor.IsTransient(new HttpIOException(HttpRequestError.ResponseEnded)));
+        Assert.True(executor.IsTransient(new IOException("read", new System.Net.Sockets.SocketException())));
+        Assert.False(executor.IsTransient(new IOException("disk full")));
         Assert.True(executor.IsTransient(new HttpRequestException(
             "timeout", null, HttpStatusCode.RequestTimeout)));
         Assert.True(executor.IsTransient(new HttpRequestException(

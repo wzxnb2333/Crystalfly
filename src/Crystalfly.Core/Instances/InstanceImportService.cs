@@ -8,6 +8,9 @@ public sealed class InstanceOwnershipConflictException() : InvalidOperationExcep
     "Several folders use the same instance marker. The affected instances were hidden to protect saves. "
     + "Back up the saves and check which folder is the original.");
 
+public sealed class InstanceOwnershipPendingException() : InvalidOperationException(
+    "Some instance markers could not be read. Refresh after access is restored to confirm save ownership.");
+
 public static class InstanceImportService
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> discoveryGates = new(StringComparer.OrdinalIgnoreCase);
@@ -22,7 +25,8 @@ public static class InstanceImportService
         string versionRoot,
         GameCatalog catalog,
         GameId? gameId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<int, int>? reportDirectories = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(versionRoot));
@@ -30,7 +34,7 @@ public static class InstanceImportService
         await gate.WaitAsync(cancellationToken);
         try
         {
-            return await DiscoverCoreAsync(root, catalog, gameId, cancellationToken);
+            return await DiscoverCoreAsync(root, catalog, gameId, cancellationToken, reportDirectories);
         }
         finally
         {
@@ -39,10 +43,13 @@ public static class InstanceImportService
     }
 
     private static async Task<IReadOnlyList<InstanceRecord>> DiscoverCoreAsync(
-        string versionRoot, GameCatalog catalog, GameId? gameId, CancellationToken cancellationToken)
+        string versionRoot, GameCatalog catalog, GameId? gameId, CancellationToken cancellationToken,
+        Action<int, int>? reportDirectories)
     {
         var scannedPaths = VersionDirectoryScanner.Scan(versionRoot).ToArray();
         var inspected = new ScannedInstance[scannedPaths.Length];
+        var completed = 0;
+        if (inspected.Length > 0) reportDirectories?.Invoke(0, inspected.Length);
         var parallelism = Math.Clamp(Environment.ProcessorCount, 2, 4);
         await Parallel.ForEachAsync(
             Enumerable.Range(0, scannedPaths.Length),
@@ -55,12 +62,17 @@ public static class InstanceImportService
             {
                 var path = scannedPaths[index];
                 inspected[index] = await InspectCandidateAsync(path, catalog, gameId, token);
+                if (reportDirectories is not null)
+                {
+                    lock (inspected) reportDirectories(++completed, inspected.Length);
+                }
             });
 
         var instances = new List<InstanceRecord>(scannedPaths.Length);
         var issues = new List<InstanceDiscoveryIssue>();
         // Decide ownership from the entire scan before registering anything. The first folder
         // alphabetically need not be the original, and orphan markers have no sidecar to check.
+        var unknownClaims = inspected.Any(item => item.MarkerUnreadable);
         var duplicateOwners = inspected.Where(item => item.MarkerId is not null)
             .GroupBy(item => item.MarkerId!, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Skip(1).Any())
@@ -92,6 +104,15 @@ public static class InstanceImportService
                         continue;
                     }
                     isCopy = !string.Equals(owner, item.Path, StringComparison.Ordinal);
+                }
+                // A locked sibling may be the renamed owner. Never adopt a stale or orphan
+                // identity on a partial scan. Exact owners and new unmarked games are safe.
+                else if (unknownClaims && item.MarkerId is not null && (existing is null
+                    || !string.Equals(Path.TrimEndingDirectorySeparator(existing.RootPath), item.Path,
+                        StringComparison.OrdinalIgnoreCase)))
+                {
+                    issues.Add(new InstanceDiscoveryIssue(item.Path, new InstanceOwnershipPendingException()));
+                    continue;
                 }
                 if (existing is null)
                 {
@@ -144,6 +165,7 @@ public static class InstanceImportService
     {
         string? markerId = null;
         var skipped = false;
+        var markerRead = false;
         try
         {
             InstanceDirectory.RejectReparseAncestors(path);
@@ -151,15 +173,11 @@ public static class InstanceImportService
             skipped = (gameId is not null && detected != gameId) || !GameDirectoryIntegrityChecker.Inspect(path).IsValid;
             // An incomplete installation or the other game may still own the marker. Do not
             // inspect its metadata or hash its files, but do count its identity claim.
-            var sidecar = skipped ? null : await InstanceSidecar.LoadStoredAsync(path, cancellationToken);
-            markerId = sidecar?.Id;
-            if (markerId is null)
-            {
-                var marker = InstanceSidecar.GetMarkerPath(path);
-                if (File.Exists(marker) || File.Exists(marker + ".bak"))
-                    markerId = await InstanceSidecar.ReadMarkerInstanceIdAsync(path, cancellationToken);
-            }
+            markerId = await InstanceSidecar.ReadMarkerInstanceIdAsync(path, cancellationToken);
+            markerRead = true;
             if (skipped) return ScannedInstance.Skip(path, markerId);
+            var sidecar = markerId is null ? null
+                : await InstanceSidecar.LoadMetadataAsync(path, markerId, cancellationToken);
             var effectiveGameId = detected ?? sidecar?.GameId ?? GameId.HollowKnight;
             var declaredVersion = BuildFingerprintService.ReadDeclaredVersion(path, effectiveGameId);
             BuildFingerprint? fingerprint = null;
@@ -172,8 +190,8 @@ public static class InstanceImportService
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or InvalidDataException or ArgumentException or JsonException)
         {
-            return skipped ? ScannedInstance.Skip(path, markerId)
-                : new ScannedInstance(path, false, markerId, null, null, null, null, exception);
+            return new ScannedInstance(path, skipped, markerId, null, null, null, null, exception,
+                MarkerUnreadable: !markerRead);
         }
     }
 
@@ -263,7 +281,8 @@ public static class InstanceImportService
         GameId? DetectedGameId,
         BuildFingerprint? Fingerprint,
         string? DeclaredVersion,
-        Exception? Error)
+        Exception? Error,
+        bool MarkerUnreadable = false)
     {
         public static ScannedInstance Skip(string path, string? markerId) =>
             new(path, true, markerId, null, null, null, null, null);

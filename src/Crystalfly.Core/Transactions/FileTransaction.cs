@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Saves;
 using Crystalfly.Core.Serialization;
@@ -30,20 +31,33 @@ public static class FileTransaction
     internal static Task<TransactionJournal> ApplySaveEditAsync(
         string stagingRoot, string targetRoot, string journalRoot, string slot, string expectedSha256, CancellationToken token) =>
         ReplaceDirectoryCoreAsync(stagingRoot, targetRoot, journalRoot, "edit-save", [],
-            new ExpectedSave(NormalizeRelativePath(slot), expectedSha256), token);
+            ExpectedSlot(slot, expectedSha256), token);
 
     internal static Task<TransactionJournal> ApplySaveImportAsync(
         string stagingRoot, string targetRoot, string journalRoot, string slot,
         string? originalSha256, string importedSha256, CancellationToken token) =>
         ReplaceDirectoryCoreAsync(stagingRoot, targetRoot, journalRoot, "import-save", [],
-            new ExpectedSave(NormalizeRelativePath(slot), originalSha256, importedSha256), token);
+            ExpectedSlot(slot, originalSha256, importedSha256), token);
 
-    // A null original hash on a checked import means the slot must still be empty.
-    private sealed record ExpectedSave(string Slot, string? OriginalSha256, string? ImportedSha256 = null);
+    private static Dictionary<string, ExpectedFile> ExpectedSlot(string slot, string? original, string? imported = null) =>
+        new(StringComparer.OrdinalIgnoreCase) { [NormalizeRelativePath(slot)] = new(original, imported) };
+
+    internal static Task<TransactionJournal> ApplyConfigurationAsync(
+        string stagingRoot, string targetRoot, string journalRoot,
+        IReadOnlyDictionary<string, string?> originals, CancellationToken token) =>
+        ReplaceDirectoryCoreAsync(stagingRoot, targetRoot, journalRoot, "game-configuration", [],
+            originals.ToDictionary(pair => NormalizeRelativePath(pair.Key),
+                pair => new ExpectedFile(pair.Value, IsConfiguration: true), StringComparer.OrdinalIgnoreCase), token);
+
+    // A null original hash means that the checked destination must still be absent.
+    private sealed record ExpectedFile(string? OriginalSha256, string? ImportedSha256 = null, bool IsConfiguration = false)
+    {
+        public IOException Changed() => IsConfiguration ? new GameConfigurationChangedException() : new SaveChangedException();
+    }
 
     private static async Task<TransactionJournal> ReplaceDirectoryCoreAsync(
         string stagingRoot, string targetRoot, string journalRoot, string operation, IEnumerable<string> removeRelativePaths,
-        ExpectedSave? expectedSave, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, ExpectedFile>? expectedFiles, CancellationToken cancellationToken)
     {
         var staging = ExistingDirectory(stagingRoot, nameof(stagingRoot));
         var target = Path.GetFullPath(targetRoot);
@@ -65,10 +79,14 @@ public static class FileTransaction
             .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var stagedPaths = files.Select(file => file.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (expectedSave is not null && !stagedPaths.Contains(expectedSave.Slot))
-            throw new InvalidDataException("The expected save slot is missing from staging.");
-        if (expectedSave is not null && Directory.Exists(ResolveUnderRoot(target, expectedSave.Slot)))
-            throw new SaveChangedException();
+        if (expectedFiles is not null)
+        {
+            if (expectedFiles.Keys.Any(path => !stagedPaths.Contains(path))
+                || operation == "game-configuration" && files.Length != expectedFiles.Count)
+                throw new InvalidDataException("Staged files do not match the expected transaction.");
+            foreach (var (path, expected) in expectedFiles)
+                if (Directory.Exists(ResolveUnderRoot(target, path))) throw expected.Changed();
+        }
         var removals = removeRelativePaths
             .Select(NormalizeRelativePath)
             .Where(path => !stagedPaths.Contains(path))
@@ -126,7 +144,7 @@ public static class FileTransaction
             foreach (var file in files)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var expected = StringComparer.OrdinalIgnoreCase.Equals(expectedSave?.Slot, file.RelativePath) ? expectedSave : null;
+                var expected = expectedFiles?.GetValueOrDefault(file.RelativePath);
                 journal = await ApplyFileAsync(file, target, journal, journalPath, expected, cancellationToken);
             }
 
@@ -230,16 +248,17 @@ public static class FileTransaction
         string targetRoot,
         TransactionJournal journal,
         string journalPath,
-        ExpectedSave? expectedSave,
+        ExpectedFile? expected,
         CancellationToken cancellationToken)
     {
         var targetPath = ResolveUnderRoot(targetRoot, file.RelativePath);
         var appliedHash = await HashFileAsync(file.SourcePath, cancellationToken);
-        if (expectedSave?.ImportedSha256 is { } imported && !StringComparer.OrdinalIgnoreCase.Equals(appliedHash, imported))
+        if (expected?.ImportedSha256 is { } imported && !StringComparer.OrdinalIgnoreCase.Equals(appliedHash, imported))
             throw new InvalidDataException("The staged save differs from the verified import.");
-        var expectedHash = expectedSave?.OriginalSha256;
-        if (expectedSave is { OriginalSha256: null } && File.Exists(targetPath))
-            throw new SaveChangedException();
+        var expectedHash = expected?.OriginalSha256;
+        var beforeWrite = journal;
+        if (expected is { OriginalSha256: null } && File.Exists(targetPath))
+            throw expected.Changed();
         var createdPaths = journal.CreatedPaths.ToList();
         var createdDirectories = journal.CreatedDirectories.ToList();
         var backupPaths = new Dictionary<string, string>(journal.BackupPaths, StringComparer.OrdinalIgnoreCase);
@@ -254,7 +273,7 @@ public static class FileTransaction
 
         string? backupRelativePath = null;
         string? originalHash = null;
-        if (expectedHash is not null || (expectedSave is null && File.Exists(targetPath)))
+        if (expectedHash is not null || (expected is null && File.Exists(targetPath)))
         {
             originalHash = expectedHash ?? await HashFileAsync(targetPath, cancellationToken);
             backupRelativePath = NormalizeRelativePath(Path.Combine("backup", file.RelativePath));
@@ -294,24 +313,35 @@ public static class FileTransaction
         {
             Directory.CreateDirectory(directory);
         }
-        if (expectedHash is not null)
+        if (expected is not null)
         {
-            // Capture the actual directory entry. A cloud replacement between validation and here must survive.
-            var backup = backupPaths[targetPath];
-            try { File.Move(targetPath, backup); }
-            catch (FileNotFoundException) { throw new SaveChangedException(); }
-            using var original = File.OpenRead(backup);
-            var displacedHash = Convert.ToHexString(await SHA256.HashDataAsync(original, cancellationToken));
-            if (!StringComparer.OrdinalIgnoreCase.Equals(displacedHash, expectedHash))
-                throw new SaveChangedException();
-            try { File.Move(file.SourcePath, targetPath, overwrite: false); }
-            catch (IOException) when (File.Exists(targetPath)) { throw new SaveChangedException(); }
-        }
-        else if (expectedSave is not null)
-        {
-            // A newly synced slot must not be removed to make room for the import.
-            try { File.Move(file.SourcePath, targetPath, overwrite: false); }
-            catch (IOException) when (File.Exists(targetPath)) { throw new SaveChangedException(); }
+            var staged = file.SourcePath;
+            // Configuration staging can be on the OS temp drive. Complete any cross-volume
+            // transfer before displacing an original, leaving only a same-volume rename.
+            if (expected.IsConfiguration)
+            {
+                staged = Path.Combine(journal.RestorePointPath, "pending");
+                File.Move(file.SourcePath, staged);
+            }
+            if (expectedHash is not null)
+            {
+                // Verify the actual displaced file, including edits made after the initial check.
+                var backup = backupPaths[targetPath];
+                try { File.Move(targetPath, backup); }
+                catch (FileNotFoundException) { throw expected.Changed(); }
+            }
+            using var original = expectedHash is null ? null : File.OpenRead(backupPaths[targetPath]);
+            if (original is not null && !StringComparer.OrdinalIgnoreCase.Equals(
+                Convert.ToHexString(await SHA256.HashDataAsync(original, cancellationToken)), expectedHash))
+                throw expected.Changed();
+            try { File.Move(staged, targetPath, overwrite: false); }
+            catch (IOException) when (File.Exists(targetPath))
+            {
+                // A newly arrived file was never ours, even if its bytes match the staged file.
+                if (expectedHash is null)
+                    await AtomicJsonStore.WriteAsync(journalPath, beforeWrite, CancellationToken.None);
+                throw expected.Changed();
+            }
         }
         else
         {
@@ -533,7 +563,7 @@ public static class FileTransaction
                         if (!File.Exists(targetPath)) File.Move(backup, targetPath);
                         else if (StringComparer.OrdinalIgnoreCase.Equals(change.AppliedSha256, await HashFileAsync(targetPath, cancellationToken)))
                             File.Replace(backup, targetPath, null);
-                        else throw new IOException($"The save changed during recovery. Its original is preserved at '{backup}'.");
+                        else throw new IOException($"The file changed during recovery. Its original is preserved at '{backup}'.");
                     }
                     continue;
                 }

@@ -141,7 +141,8 @@ public sealed partial class DocumentationScreenshotTests
         if (action == "confirm")
         {
             var refreshed = Assert.Single(viewModel.Instances.Instances, item => item.Record == original);
-            Assert.Equal(LoaderState.Vanilla.ToString(), refreshed.LoaderDisplay);
+            Assert.Equal(viewModel.Loc["Vanilla"], refreshed.LoaderDisplay);
+            Assert.True(refreshed.IsVanilla);
             Assert.Equal(0, refreshed.ModCount);
         }
 

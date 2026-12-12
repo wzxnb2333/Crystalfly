@@ -41,8 +41,12 @@ public sealed class MarketInstallDialogViewModelTests
 
         var firstLoad = dialog.LoadPlanAsync();
         await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(dialog.IsBusy);
+        Assert.Contains(main.Loc["LoadingInstallPlan"], dialog.LoadingMessage);
+        Assert.Contains(firstTarget.DisplayName, dialog.LoadingMessage);
         dialog.Targets[1].IsSelected = true;
         await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains(secondTarget.DisplayName, dialog.LoadingMessage);
         secondPlan.SetResult(Plan("second", "Second loader"));
         await WaitUntilAsync(() => dialog.PlanItems.SingleOrDefault()?.PrimaryName == "Second loader");
 
@@ -51,6 +55,8 @@ public sealed class MarketInstallDialogViewModelTests
 
         Assert.Equal("Second loader", Assert.Single(dialog.PlanItems).PrimaryName);
         Assert.Same(secondTarget, main.SelectedMarketInstallTarget);
+        Assert.False(dialog.IsBusy);
+        Assert.Empty(dialog.LoadingMessage);
 
         if (Directory.Exists(root))
         {

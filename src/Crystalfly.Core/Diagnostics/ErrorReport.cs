@@ -19,6 +19,10 @@ public sealed record ErrorReport(
 {
     public const int MaxBytes = 64 * 1024;
     public const int MaxReports = 20;
+    // Local receipt only. Older reports have no delivery acknowledgement.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Uploaded { get; init; }
+
     public static readonly TimeSpan Retention = TimeSpan.FromDays(7);
     public static JsonSerializerOptions JsonOptions { get; } = new()
     {

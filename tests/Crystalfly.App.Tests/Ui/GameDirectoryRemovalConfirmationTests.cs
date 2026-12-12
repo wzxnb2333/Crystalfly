@@ -17,6 +17,69 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed class GameDirectoryRemovalConfirmationTests
 {
+    [AvaloniaTheory]
+    [InlineData(UiLanguage.SimplifiedChinese)]
+    [InlineData(UiLanguage.English)]
+    public async Task Registered_directory_keeps_discovery_accessible_and_adds_only_confirmed_folders(UiLanguage language)
+    {
+        using var temp = ViewModels.TempDirectory.Create();
+        var root = temp.DirectoryPath;
+        var library = Directory.CreateDirectory(Path.Combine(root, "hk_ver")).FullName;
+        var other = Path.Combine(root, "another");
+        var game = GameDefinition.HollowKnight;
+        var install = Path.Combine(other, "Hollow Knight");
+        Directory.CreateDirectory(Path.Combine(install, game.DataDirectoryName));
+        await File.WriteAllTextAsync(Path.Combine(install, game.ExecutableName), "fixture");
+        await File.WriteAllTextAsync(Path.Combine(install, game.GlobalGameManagersPath), "data");
+        await using var model = new MainViewModel(Path.Combine(root, "app"), sharedLocalLowPathOverride: Path.Combine(root, "saves"))
+        {
+            SelectedLanguage = new(language, language.ToString()), CurrentPage = "Versions"
+        };
+        var registered = new GameDirectoryItemViewModel(new GameDirectoryRegistration
+        {
+            Path = library, DisplayName = "hk_ver", Source = GameDirectorySourceKind.Managed
+        });
+        model.Instances.GameDirectories.Add(registered);
+        model.Instances.SelectedGameDirectory = registered;
+        var window = new MainWindow(_ => Task.FromResult<string?>(other)) { Width = 900, Height = 600 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            UiInteraction.Layout(window);
+            var scan = window.FindControl<Button>("ScanGameDirectoriesButton")!;
+            Assert.Equal(model.Loc["ScanGameDirectories"], AutomationProperties.GetName(scan));
+            var buttons = Assert.IsType<StackPanel>(scan.Parent).Children.OfType<Button>().ToArray();
+            Assert.Equal(3, buttons.Length);
+            foreach (var button in buttons)
+                UiInteraction.Hit(window, button, UiInteraction.Bounds(button, window).Center);
+            UiInteraction.Capture(window, $"directory-scan-{language}");
+
+            UiInteraction.Click(window, scan);
+            GameDirectoryDiscoveryDialogView? Discovery() => window.GetVisualDescendants()
+                .OfType<GameDirectoryDiscoveryDialogView>().SingleOrDefault(view => view.IsEffectivelyVisible);
+            await UiInteraction.UntilAsync(() => Discovery() is not null);
+            var dialog = Discovery()!;
+            var prompt = Assert.IsType<GameDirectoryDiscoveryDialogViewModel>(dialog.DataContext);
+            var search = dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Command == prompt.ScanCommand);
+            Assert.True(search.IsEffectivelyEnabled);
+            UiInteraction.Hit(window, search, UiInteraction.Bounds(search, window).Center);
+            // Exercise discovery only inside this fixture rather than scanning the developer's drives.
+            UiInteraction.Click(window, dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Command == prompt.AddCustomCommand));
+            await UiInteraction.UntilAsync(() => Discovery()?.DataContext is GameDirectoryDiscoveryDialogViewModel { HasCandidates: true });
+            dialog = Discovery()!;
+            prompt = Assert.IsType<GameDirectoryDiscoveryDialogViewModel>(dialog.DataContext);
+            Assert.Same(registered, Assert.Single(model.Instances.GameDirectories));
+            Assert.Equal(install, Assert.Single(prompt.Candidates).Path);
+            UiInteraction.Click(window, dialog.GetVisualDescendants().OfType<CheckBox>().Single());
+            UiInteraction.Click(window, dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Command == prompt.ConfirmCommand));
+            await UiInteraction.UntilAsync(() => model.Instances.GameDirectories.Count == 2);
+            Assert.Contains(registered, model.Instances.GameDirectories);
+            Assert.Equal(other, model.Instances.SelectedGameDirectory?.Path);
+        }
+        finally { Close(window); }
+    }
+
     [AvaloniaFact]
     public async Task Remove_game_directory_shows_dangerous_confirmation_before_removal()
     {

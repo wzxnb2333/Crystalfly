@@ -39,14 +39,22 @@ public sealed class InstanceStorageUsageRegressionTests : IDisposable
         File.WriteAllBytes(Path.Combine(external, "save.dat"), new byte[1024 * 1024]);
         var junction = Path.Combine(game, "saves");
         Link("/J", junction, external);
-        foreach (var path in new[] { game, junction })
+        try
         {
-            var usage = InstanceStorageUsage.Measure([path], []);
-            Assert.True(usage.IsPartial);
-            Assert.Equal(0, usage.UnreadableEntries);
-            Assert.Equal(1, usage.SkippedReparsePoints);
-            Assert.Equal(0, usage.AllocatedBytes);
+            foreach (var path in new[] { game, junction })
+            {
+                var usage = InstanceStorageUsage.Measure([path], []);
+                Assert.True(usage.IsPartial);
+                Assert.Equal(0, usage.UnreadableEntries);
+                Assert.Equal(1, usage.SkippedReparsePoints);
+                Assert.Equal(0, usage.AllocatedBytes);
+            }
         }
+        finally
+        {
+            Directory.Delete(junction, recursive: false);
+        }
+        Assert.True(File.Exists(Path.Combine(external, "save.dat")));
     }
 
     [Fact]

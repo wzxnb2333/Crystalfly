@@ -179,7 +179,7 @@ public sealed partial class DocumentationScreenshotTests
         }
         else if (action == "io-error")
         {
-            Assert.Contains("Picker unavailable", viewModel.ErrorMessage);
+            Assert.Equal(viewModel.Loc.ErrorMessageFor(new IOException("Picker unavailable")), viewModel.ErrorMessage);
         }
         else
         {

@@ -9,6 +9,8 @@ namespace Crystalfly.Core.Speedrun;
 
 public sealed record SpeedrunReinstall(string InstanceId, RuntimePatchesConfiguration Configuration);
 
+public readonly record struct SpeedrunAssetProgress(int Index, int Total, string Name);
+
 public sealed record SpeedrunProvisioningRequest
 {
     public required GameCatalog Catalog { get; init; }
@@ -59,7 +61,8 @@ public sealed class SpeedrunEnvironmentProvisioner
 
     public async Task<TransactionJournal> ProvisionAsync(
         SpeedrunProvisioningRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<SpeedrunAssetProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         var template = SingleById(request.Catalog.SpeedrunTemplates, request.TemplateId, "speedrun template");
@@ -91,11 +94,11 @@ public sealed class SpeedrunEnvironmentProvisioner
                 InstanceDirectory.ResolveUnderRoot(staging, Path.GetFileName(instanceRoot));
             Directory.CreateDirectory(gameStage);
             var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string assetId in RuntimePatchesPolicy.GetRequiredAssetIds(
-                         template.BuildId,
-                         template.RequiredAssetIds,
-                         request.SaveStatesMode))
+            var requiredAssets = RuntimePatchesPolicy.GetRequiredAssetIds(
+                template.BuildId, template.RequiredAssetIds, request.SaveStatesMode);
+            for (var i = 0; i < requiredAssets.Count; i++)
             {
+                var assetId = requiredAssets[i];
                 cancellationToken.ThrowIfCancellationRequested();
                 var asset = SingleById(request.Catalog.SpeedrunAssets, assetId, "speedrun asset");
                 if (!asset.SupportedBuildIds.Contains(template.BuildId, StringComparer.Ordinal))
@@ -116,6 +119,7 @@ public sealed class SpeedrunEnvironmentProvisioner
                         $"Speedrun file manifest version does not match asset '{asset.Id}'.");
                 }
 
+                progress?.Report(new(i + 1, requiredAssets.Count, asset.Name));
                 string packagePath = await AcquireAsync(
                     asset,
                     request,

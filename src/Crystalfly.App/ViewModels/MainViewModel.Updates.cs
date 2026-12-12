@@ -185,6 +185,16 @@ public partial class MainViewModel
             ? UpdateAssetKind.Portable
             : UpdateAssetKind.Installer;
         UpdateAsset asset = update.Assets.Single(candidate => candidate.Kind == requiredKind);
+        var package = $"Crystalfly {update.Version} · {asset.Runtime}";
+        Loading.Start(package, detail: Loc["DownloadingApplicationUpdate"]);
+        var download = Loading.Track<ApplicationUpdateProgress>(value =>
+        {
+            if (value.Stage == ApplicationUpdateProgressStage.Verifying)
+                return Loc["VerifyingApplicationUpdate"];
+            var size = string.Format(Loc.Culture, Loc["ApplicationUpdateProgressFormat"],
+                QueueDisplayText.Size(value.BytesReceived), QueueDisplayText.Size(value.TotalBytes));
+            return $"{Loc["DownloadingApplicationUpdate"]} {size}";
+        }, progress);
         IsBusy = true;
         try
         {
@@ -192,7 +202,7 @@ public partial class MainViewModel
             string assetPath = await GetApplicationUpdateService().DownloadAssetAsync(
                 asset,
                 Path.Combine(paths.ApplicationDataRoot, "updates"),
-                progress,
+                download,
                 cancellationToken);
             string target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
             string restart = Path.Combine(target, "Crystalfly.App.exe");
@@ -205,6 +215,7 @@ public partial class MainViewModel
                 asset.Sha256,
                 target,
                 restart);
+            Loading.Step(Loc["ApplicationUpdateStarting"]);
             using Process updater = ApplicationUpdateLauncher.LaunchFromTemporaryCopy(
                 bundledUpdater,
                 Path.Combine(Path.GetTempPath(), "Crystalfly"),

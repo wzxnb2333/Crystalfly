@@ -85,9 +85,10 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
             throw new InvalidOperationException("Confirm unverified game compatibility before installing.");
         // Downloads finish before acquiring the write gate; cancellation cannot leave half an installation.
         var archives = new System.Collections.Concurrent.ConcurrentDictionary<string, ThunderstoreCachedPackage>(StringComparer.OrdinalIgnoreCase);
-        if (plan.Packages.Count <= 1)
+        var packagesToFetch = plan.PackagesToFetch;
+        if (packagesToFetch.Count <= 1)
         {
-            foreach (var package in plan.Packages)
+            foreach (var package in packagesToFetch)
             {
                 token.ThrowIfCancellationRequested();
                 var name = package.Package.FullName;
@@ -98,7 +99,7 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
         else
         {
             await Parallel.ForEachAsync(
-                plan.Packages,
+                packagesToFetch,
                 new ParallelOptions
                 {
                     MaxDegreeOfParallelism = 3,
@@ -162,6 +163,13 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                         throw new InvalidDataException($"Unsatisfied dependency: {name} → {raw}");
                     dependencies[i] = resolved.Package.FullName + "-" + minimum;
                 }
+                if (package.KeepInstalled)
+                {
+                    if (old is not { Enabled: true } || old.Version != package.Version.VersionNumber
+                        || !old.Dependencies.SequenceEqual(dependencies, StringComparer.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Installed packages changed after preview. Create a new preview.");
+                    continue;
+                }
                 var archiveInfo = archives[name];
                 var unchanged = !repair && old?.Version == package.Version.VersionNumber && old.Enabled == enabled ? old : null;
                 if (unchanged is null || !unchanged.Dependencies.SequenceEqual(dependencies))
@@ -176,6 +184,12 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                 {
                     result[name] = unchanged with { Pinned = package.DesiredPinned ?? unchanged.Pinned, Dependencies = dependencies };
                     continue;
+                }
+                if (plan.IsDependencyRepair && old is not null)
+                {
+                    var health = await AssessPackageHealthAsync(old, token);
+                    if (health.ModifiedFiles.FirstOrDefault() is { } modified)
+                        throw new InvalidDataException($"Dependency file was modified; back up your changes before repair: {modified}");
                 }
                 var loader = SilksongLoaderAdapter.IsLoader(name);
                 if (loader && (archiveInfo.Sha256 != SilksongLoaderAdapter.Sha256 || package.Version.VersionNumber != SilksongLoaderAdapter.PackageVersion))
@@ -240,7 +254,8 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                     var legacyOwned = loader && legacyLoaderFiles?.Contains(relative) == true;
                     var backedUpMetadata = loader && relative.Equals(DoorstopVersionPath, StringComparison.OrdinalIgnoreCase)
                         && migrationBackupPaths.Contains(relative);
-                    if (File.Exists(target) && oldFilesByPath?.ContainsKey(relative) != true
+                    if (File.Exists(target) && (oldFilesByPath?.ContainsKey(relative) != true
+                            || plan.IsDependencyRepair && old?.Enabled == false)
                         && !legacyOwned && !backedUpMetadata)
                         throw new InvalidDataException($"Refusing to overwrite an unmanaged file: {relative}");
                     var staged = Path.Combine(staging, enabled || configuration ? relative : DisabledPath(name, relative));
@@ -349,7 +364,9 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
                         if (File.Exists(source))
                         {
                             if (await ThunderstorePackageStore.HashAsync(source, token) != file.Sha256)
-                                throw new InvalidDataException($"Managed file was changed; export it or repair before removing: {file.Path}");
+                                throw new InvalidDataException(uninstall
+                                    ? $"Managed file was changed; export it or repair before removing: {file.Path}"
+                                    : $"Managed file was changed; back it up or repair it before changing the mod state: {file.Path}");
                             if (!uninstall)
                             {
                                 var nextPath = enabled == true ? file.Path : DisabledPath(name, file.Path);
@@ -389,7 +406,8 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
     public async Task<IReadOnlyList<ModHealthReport>> AssessHealthAsync(CancellationToken token = default) =>
         await AssessHealthAsync(await ReadStateAsync(token), token);
 
-    public async Task<IReadOnlyList<ModHealthReport>> AssessHealthAsync(ThunderstoreInstallState state, CancellationToken token = default)
+    public async Task<IReadOnlyList<ModHealthReport>> AssessHealthAsync(ThunderstoreInstallState state,
+        CancellationToken token = default, Action? packageChecked = null)
     {
         ValidateTarget(checkRunning: false);
         state = ValidateState(state);
@@ -400,6 +418,7 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
             for (var i = 0; i < packages.Length; i++)
             {
                 reports[i] = await AssessPackageHealthAsync(packages[i], token);
+                packageChecked?.Invoke();
             }
             return reports;
         }
@@ -413,6 +432,7 @@ public sealed class ThunderstoreInstallService(InstanceRecord instance, Thunders
             async (index, ct) =>
             {
                 reports[index] = await AssessPackageHealthAsync(packages[index], ct);
+                packageChecked?.Invoke();
             });
         return reports;
     }

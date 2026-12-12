@@ -75,6 +75,36 @@ public sealed partial class DocumentationScreenshotTests
     }
 
     [AvaloniaFact]
+    public async Task Logs_show_only_the_empty_message_until_a_file_is_available()
+    {
+        await using var fixture = CreateFixture();
+        await fixture.PrepareAsync(ScreenshotState.InstanceDetail);
+        var model = fixture.ViewModel;
+        model.CurrentManageTab = "Logs";
+        var window = fixture.Window;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        window.Show();
+        window.DataContext = model;
+        UiInteraction.Layout(window);
+
+        var empty = Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(),
+            text => text.IsEffectivelyVisible && text.Text == model.Loc["NoLogs"]);
+        var reader = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(),
+            box => box.IsReadOnly && AutomationProperties.GetName(box) == model.Loc["Logs"]);
+        Assert.False(reader.IsEffectivelyVisible);
+
+        model.InstanceLogs.Add(new("Player.log", Path.Combine(fixture.Instance.RootPath, "Player.log"), 32, DateTimeOffset.UtcNow));
+        UiInteraction.Layout(window);
+        Assert.False(empty.IsEffectivelyVisible);
+        Assert.True(reader.IsEffectivelyVisible);
+        var list = Assert.Single(window.GetVisualDescendants().OfType<ListBox>(),
+            box => box.IsEffectivelyVisible && box.ItemsSource == model.InstanceLogs);
+        Assert.InRange(Math.Abs(UiInteraction.Bounds(list, window).Bottom - UiInteraction.Bounds(reader, window).Bottom), 0, 8);
+        Assert.True(reader.Bounds.Height > list.Bounds.Height * 0.8);
+    }
+
+    [AvaloniaFact]
     public async Task Instance_search_empty_actions_match_the_current_directory()
     {
         await using var fixture = CreateFixture();
@@ -162,6 +192,7 @@ public sealed partial class DocumentationScreenshotTests
         var original = model.SelectedSpeedrunInstance!;
         var bound = original with { Record = original.Record with { SpeedrunLiveSplitPath = @"D:\LiveSplit\练习分段 Any Percent.lss" } };
         model.SelectedSpeedrunInstance = bound;
+        model.SpeedrunReportPath = Path.Combine(bound.RootPath, "verification.json");
         fixture.Window.Width = 1100;
         fixture.Window.Height = 720;
         fixture.Window.Show();
@@ -173,12 +204,27 @@ public sealed partial class DocumentationScreenshotTests
         Assert.True(binding.IsEffectivelyVisible);
         Assert.Equal("练习分段 Any Percent.lss", model.SpeedrunLiveSplitName);
         Assert.True(model.HasSpeedrunLiveSplitBinding);
-        foreach (var button in binding.Children.OfType<Button>())
+        var window = fixture.Window;
+        var summary = window.FindControl<Border>("SpeedrunEnvironmentSummary")!;
+        Rect ActionBounds(Button button)
         {
             Assert.True(button.IsEffectivelyVisible);
-            var point = button.TranslatePoint(default, binding)!.Value;
-            Assert.InRange(point.X, 0, binding.Bounds.Width - button.Bounds.Width);
+            var bounds = UiInteraction.Bounds(button, window);
+            UiInteraction.Hit(window, button, bounds.Center);
+            return bounds;
         }
+        var folder = window.FindControl<Button>("SpeedrunOpenFolderButton")!;
+        var delete = window.FindControl<Button>("SpeedrunDeleteButton")!;
+        var actions = binding.Children.OfType<Button>().ToArray();
+        Assert.Equal(2, actions.Length);
+        var reportButtons = summary.GetVisualDescendants().OfType<Button>().Where(button =>
+            AutomationProperties.GetName(button) == model.Loc["SpeedrunOpenReport"]
+            || AutomationProperties.GetName(button) == model.Loc["SpeedrunCopyReportPath"]).ToArray();
+        Assert.Equal(2, reportButtons.Length);
+        Assert.Equal(ActionBounds(folder).Right, ActionBounds(actions[0]).Right);
+        Assert.Equal(ActionBounds(delete).Right, ActionBounds(actions[1]).Right);
+        Assert.Equal(ActionBounds(folder).Right, ActionBounds(reportButtons[0]).Right);
+        Assert.Equal(ActionBounds(delete).Right, ActionBounds(reportButtons[1]).Right);
         if (Environment.GetEnvironmentVariable("CRYSTALFLY_UI_SCAN_DIR") is { Length: > 0 } output)
         {
             Directory.CreateDirectory(output);
@@ -191,7 +237,12 @@ public sealed partial class DocumentationScreenshotTests
         Dispatcher.UIThread.RunJobs();
         Assert.False(model.HasSpeedrunLiveSplitBinding);
         Assert.Equal(model.Loc["SpeedrunLiveSplitChoose"], model.SpeedrunLiveSplitName);
-        Assert.False(binding.Children.OfType<Button>().Last().IsVisible);
+        Assert.False(actions[1].IsVisible);
+        model.SpeedrunReportPath = Path.Combine(original.RootPath, "verification.json");
+        UiInteraction.Layout(window);
+        Assert.Equal(ActionBounds(delete).Right, ActionBounds(actions[0]).Right);
+        Assert.Equal(ActionBounds(reportButtons[1]).Right, ActionBounds(actions[0]).Right);
+        UiInteraction.Capture(window, "speedrun-livesplit-unbound");
     }
 
     [AvaloniaFact]

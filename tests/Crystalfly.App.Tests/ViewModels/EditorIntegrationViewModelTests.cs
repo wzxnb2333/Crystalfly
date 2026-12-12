@@ -32,7 +32,7 @@ public sealed class EditorIntegrationViewModelTests : IDisposable
         Assert.NotNull(viewModel.GameConfig);
         Assert.Equal(0.25, viewModel.GameConfig.ReducedCameraShake);
         Assert.Contains(
-            Path.Combine("instances", selected.Id, "local-low", AppConfigService.FileName),
+            Path.Combine(selected.RootPath, "hollow_knight_Data", "Config.ini"),
             viewModel.GameConfig.ConfigPath,
             StringComparison.OrdinalIgnoreCase);
     }
@@ -174,7 +174,7 @@ public sealed class EditorIntegrationViewModelTests : IDisposable
         Assert.Null(viewModel.ErrorMessage);
         Assert.False(editor.IsDirty);
         var saved = await AppConfigService.LoadAsync(editor.ConfigPath);
-        Assert.Equal(reset ? "0.25" : "0.75", saved.GetValue("Accessibility", "ReducedCameraShake"));
+        Assert.Equal(reset ? "0.25" : "0.75", saved.GetValue("Accessibility", "CameraShakeMultiplier"));
     }
 
     private async Task<MainViewModel> CreateSaveEditorAsync(string json)
@@ -208,15 +208,13 @@ public sealed class EditorIntegrationViewModelTests : IDisposable
     {
         var path = Path.Combine(
             versionRoot,
-            ".crystalfly",
-            "instances",
             instanceId,
-            "local-low",
-            AppConfigService.FileName);
+            "hollow_knight_Data",
+            "Config.ini");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         return File.WriteAllTextAsync(
             path,
-            $"[Accessibility]{Environment.NewLine}ReducedCameraShake={shake}");
+            $"[Accessibility]{Environment.NewLine}CameraShakeMultiplier={shake}");
     }
 
     private static Task WriteSaveAsync(

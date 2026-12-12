@@ -54,14 +54,20 @@ public static class InstanceSidecar
         {
             return null;
         }
-        var metadataPath = GetMetadataPath(instanceRoot, marker.InstanceId);
+        return await LoadMetadataAsync(instanceRoot, marker.InstanceId, cancellationToken);
+    }
+
+    internal static async Task<InstanceRecord?> LoadMetadataAsync(
+        string instanceRoot, string instanceId, CancellationToken cancellationToken)
+    {
+        var metadataPath = GetMetadataPath(instanceRoot, instanceId);
         ValidatePath(metadataPath);
-        if (!File.Exists(metadataPath) && !File.Exists(metadataPath + ".bak"))
+        if (!Exists(metadataPath) && !Exists(metadataPath + ".bak"))
         {
             return null;
         }
         var record = await AtomicJsonStore.ReadAsync<InstanceRecord>(metadataPath, cancellationToken);
-        if (!string.Equals(record.Id, marker.InstanceId, StringComparison.Ordinal))
+        if (!string.Equals(record.Id, instanceId, StringComparison.Ordinal))
         {
             throw new InvalidDataException("Instance marker and metadata IDs do not match.");
         }
@@ -86,7 +92,7 @@ public static class InstanceSidecar
     {
         var markerPath = GetMarkerPath(instanceRoot);
         ValidatePath(markerPath);
-        if (!File.Exists(markerPath) && !File.Exists(markerPath + ".bak"))
+        if (!Exists(markerPath) && !Exists(markerPath + ".bak"))
         {
             return null;
         }
@@ -96,6 +102,13 @@ public static class InstanceSidecar
             throw new InvalidDataException("Unsupported instance marker schema version.");
         }
         return marker;
+    }
+
+    // File.Exists also returns false on access errors. Only a missing file is an absent claim.
+    private static bool Exists(string path)
+    {
+        try { _ = File.GetAttributes(path); return true; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
     }
 
     private static void ValidatePath(string path)

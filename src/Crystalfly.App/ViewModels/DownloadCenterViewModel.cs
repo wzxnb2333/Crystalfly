@@ -531,7 +531,7 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
     {
         try
         {
-            await downloadQueue.PauseSteamDownloadsAsync(lifetimeCancellation);
+            await downloadQueue.PauseSteamDownloadsAsync(lifetimeCancellation, userInitiated: true);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException)
         {
@@ -544,7 +544,7 @@ public sealed partial class DownloadCenterViewModel : ViewModelBase
     {
         try
         {
-            await downloadQueue.ResumeSteamDownloadsAsync(lifetimeCancellation);
+            await downloadQueue.ResumeSteamDownloadsAsync(lifetimeCancellation, userInitiated: true);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException)
         {

@@ -28,6 +28,15 @@ public partial class MainViewModel
 
     private string InstanceProjectionCacheKey => $"{SelectedGameId}:{VersionRoot}";
 
+    private void ForgetDeletedInstance(string id)
+    {
+        Interlocked.Increment(ref instanceRefreshVersion);
+        gameSwitchRefreshCancellation?.Cancel();
+        lastInstanceProjection = lastInstanceProjection?.Where(item => item.Record.Id != id).ToArray();
+        if (instanceProjectionCache.TryGetValue(InstanceProjectionCacheKey, out var cached))
+            instanceProjectionCache[InstanceProjectionCacheKey] = cached.Where(item => item.Record.Id != id).ToArray();
+    }
+
     private void RememberInstanceProjection()
     {
         if (lastInstanceProjection is not null)

@@ -21,15 +21,16 @@ internal static class ErrorReportingRuntime
         {
             var paths = CrystalflyPaths.Resolve(AppContext.BaseDirectory,
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
-            Start(paths.ApplicationDataRoot, GetMetadata("ErrorReportingDsn"));
+            Start(paths.ApplicationDataRoot, GetMetadata("ErrorReportingDsn"),
+                manualOnly: GetMetadata("ErrorReportingManualOnly") == "true");
         }
         catch { Stop(); }
     }
 
-    internal static void Start(string dataRoot, string? dsn)
+    internal static void Start(string dataRoot, string? dsn, bool manualOnly = false)
     {
         if (Service is not null) return;
-        Service = new ErrorReportingService(dataRoot, dsn, ErrorReportingService.BuildRelease);
+        Service = new ErrorReportingService(dataRoot, dsn, ErrorReportingService.BuildRelease, manualOnly: manualOnly);
         AppDomain.CurrentDomain.UnhandledException += OnUnhandled;
         TaskScheduler.UnobservedTaskException += OnUnobserved;
         Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandled;

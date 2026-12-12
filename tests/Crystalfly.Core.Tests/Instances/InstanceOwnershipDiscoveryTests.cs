@@ -37,7 +37,10 @@ public sealed class InstanceOwnershipDiscoveryTests : IDisposable
 
         var copy = CreateGame("A-copy", game);
         File.Copy(InstanceSidecar.GetMarkerPath(renamed), InstanceSidecar.GetMarkerPath(copy));
-        var next = await InstanceImportService.DiscoverAsync(Library, new GameCatalog(), game);
+        var scanned = new List<(int, int)>();
+        var next = await InstanceImportService.DiscoverAsync(Library, new GameCatalog(), game,
+            reportDirectories: (completed, total) => scanned.Add((completed, total)));
+        Assert.Equal([(0, 2), (1, 2), (2, 2)], scanned);
         Assert.Equal(2, next.Count);
         Assert.Empty(Assert.IsType<InstanceDiscoveryResult>(next).Issues);
         Assert.Equal(first, next.Single(item => item.RootPath == renamed));
@@ -96,11 +99,65 @@ public sealed class InstanceOwnershipDiscoveryTests : IDisposable
             : Directory.CreateDirectory(Path.Combine(Library, "Incomplete")).FullName;
         await WriteMarkerAsync(active, "shared-id");
         await WriteMarkerAsync(sibling, "shared-id");
+        using (File.Open(InstanceSidecar.GetMarkerPath(sibling), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var blocked = Assert.IsType<InstanceDiscoveryResult>(
+                await InstanceImportService.DiscoverAsync(Library, new GameCatalog(), GameId.HollowKnight));
+            Assert.Empty(blocked);
+            Assert.IsType<InstanceOwnershipPendingException>(Assert.Single(blocked.Issues).Error);
+            Assert.False(File.Exists(InstanceSidecar.GetMetadataPath(active, "shared-id")));
+        }
         var scan = Assert.IsType<InstanceDiscoveryResult>(
             await InstanceImportService.DiscoverAsync(Library, new GameCatalog(), GameId.HollowKnight));
         Assert.Empty(scan);
         Assert.IsType<InstanceOwnershipConflictException>(Assert.Single(scan.Issues).Error);
         Assert.False(File.Exists(InstanceSidecar.GetMetadataPath(active, "shared-id")));
+    }
+
+    [Theory]
+    [InlineData(GameId.HollowKnight, "A-Renamed", "Z-Copy")]
+    [InlineData(GameId.HollowKnight, "Z-Renamed", "A-Copy")]
+    [InlineData(GameId.Silksong, "A-Renamed", "Z-Copy")]
+    [InlineData(GameId.Silksong, "Z-Renamed", "A-Copy")]
+    public async Task Unreadable_owner_must_not_give_progress_to_a_copy(GameId game, string renamed, string duplicate)
+    {
+        var source = CreateGame("Original", game);
+        var original = new InstanceRecord
+        {
+            Id = "practice", Name = "Original", RootPath = source,
+            GameId = game, BuildId = "unknown"
+        };
+        await InstanceSidecar.SaveAsync(original);
+        var save = WriteTestProgress(NewIsolation(game), original.Id);
+        var moved = Path.Combine(Library, renamed);
+        Directory.Move(source, moved);
+        var copy = CreateGame(duplicate, game);
+        File.Copy(InstanceSidecar.GetMarkerPath(moved), InstanceSidecar.GetMarkerPath(copy));
+
+        using (File.Open(InstanceSidecar.GetMarkerPath(moved), FileMode.Open,
+            FileAccess.Read, FileShare.None))
+        {
+            var blocked = Assert.IsType<InstanceDiscoveryResult>(
+                await InstanceImportService.DiscoverAsync(Library, new GameCatalog(), game));
+            Assert.Empty(blocked);
+            Assert.Contains(blocked.Issues, issue => issue.Path == moved && issue.Error is IOException);
+            Assert.Contains(blocked.Issues, issue => issue.Path == copy && issue.Error is InstanceOwnershipPendingException);
+        }
+
+        var conflict = Assert.IsType<InstanceDiscoveryResult>(
+            await InstanceImportService.DiscoverAsync(Library, new GameCatalog(), game));
+        Assert.Empty(conflict);
+        Assert.Equal(2, conflict.Issues.Count);
+        Assert.All(conflict.Issues, issue => Assert.IsType<InstanceOwnershipConflictException>(issue.Error));
+        Assert.Equal(original.Id, await InstanceSidecar.ReadMarkerInstanceIdAsync(moved));
+        Assert.Equal(original.Id, await InstanceSidecar.ReadMarkerInstanceIdAsync(copy));
+        Assert.False(File.Exists(InstanceSidecar.GetMetadataPath(moved, original.Id) + ".bak"));
+        Assert.False(File.Exists(InstanceSidecar.GetMarkerPath(copy) + ".bak"));
+
+        File.Delete(InstanceSidecar.GetMarkerPath(copy));
+        var recovered = await InstanceImportService.DiscoverAsync(Library, new GameCatalog(), game);
+        Assert.Equal(moved, Assert.Single(recovered, item => item.Id == original.Id).RootPath);
+        Assert.Equal("progress", await File.ReadAllTextAsync(save));
     }
 
     private string CreateGame(string name, GameId id)

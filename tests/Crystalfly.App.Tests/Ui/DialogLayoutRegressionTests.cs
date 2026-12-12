@@ -207,9 +207,12 @@ public sealed class DialogLayoutRegressionTests
                     var notes = kind == "update-notes-error"
                         ? string.Join("\n\n", Enumerable.Repeat("## Release notes\nImproves application reliability and compatibility.", 30))
                         : "Release notes";
+                    // Use localized text so exception translation cannot condense the scrolling fixture to one line.
+                    var detail = language == UiLanguage.SimplifiedChinese
+                        ? "更新下载失败。请检查网络连接后重试。"
+                        : "The update download failed. Retry after checking the network connection.";
                     var update = new ApplicationUpdateDialogViewModel(loc, "1.1.6", notes,
-                        (_, _) => throw new IOException(string.Join(Environment.NewLine,
-                            Enumerable.Repeat("The update download failed. Retry after checking the network connection.", 24))));
+                        (_, _) => throw new IOException(string.Join(Environment.NewLine, Enumerable.Repeat(detail, 24))));
                     if (kind != "update-available") await update.UpdateCommand.ExecuteAsync(null);
                     updateResult = OverlayDialog.ShowCustomAsync<ApplicationUpdateDialogView, ApplicationUpdateDialogViewModel, ApplicationUpdateDialogResult>(
                         update, MainWindow.OverlayHostId, options);
@@ -374,7 +377,7 @@ public sealed class DialogLayoutRegressionTests
             new SteamDeviceConfirmationDialogView(),
             new SteamDirectoryRiskDialogView(),
             new SteamGuardDialogView(),
-            new SteamInstanceDeletionDialogView(),
+            new InstanceDeletionDialogView(),
             new TextInputDialogView(),
             new ThunderstoreConfirmationDialogView()
         ];

@@ -390,31 +390,54 @@ public partial class DependencyGraphView : UserControl
         ApplyTransform();
     }
 
+    internal Border? FloatingInspector { get; set; }
+
     private void ShowInitialView()
     {
-        if (!needsInitialView || DataContext is not DependencyGraphModel { HasNodes: true }
+        if (!needsInitialView || DataContext is not DependencyGraphModel { HasNodes: true } graph
             || Viewport.Bounds.Width <= 0 || Viewport.Bounds.Height <= 0) return;
-        // Resizing the viewport only changes its crop; it must preserve the user's framing.
-        needsInitialView = false;
+
+        // Only frame a new graph. Selection changes and resizes must preserve manual pan and zoom.
         FitToView();
-        if (scale >= 0.7 || DataContext is not DependencyGraphModel { SelectedNode: { } node }) return;
-        scale = 0.75;
-        var graph = (DependencyGraphModel)DataContext;
-        var centerX = graph.Width * scale <= Viewport.Bounds.Width
-            ? graph.Left + graph.Width / 2 : node.X + DependencyGraphModel.NodeWidth / 2;
-        var centerY = graph.Height * scale <= Viewport.Bounds.Height
-            ? graph.Top + graph.Height / 2 : node.Y + DependencyGraphModel.NodeHeight / 2;
-        translation = new Vector(
-            Viewport.Bounds.Width / 2 - centerX * scale,
-            Viewport.Bounds.Height / 2 - centerY * scale);
-        // Keep initial framing on the graph; free dragging remains unrestricted.
-        if (graph.Width * scale > Viewport.Bounds.Width)
-            translation = translation.WithX(Math.Clamp(translation.X,
-                Viewport.Bounds.Width - (graph.Left + graph.Width) * scale, -graph.Left * scale));
-        if (graph.Height * scale > Viewport.Bounds.Height)
-            translation = translation.WithY(Math.Clamp(translation.Y,
-                Viewport.Bounds.Height - (graph.Top + graph.Height) * scale, -graph.Top * scale));
-        ApplyTransform();
+        if (scale < 0.7 && graph.SelectedNode is { } node)
+        {
+            // Fit the actual cards, without counting the model's canvas padding a second time.
+            var cards = new Rect(graph.Left, graph.Top, graph.Width, graph.Height)
+                .Deflate(DependencyGraphModel.CanvasPadding);
+            var width = Math.Max(1, Viewport.Bounds.Width - 2 * ViewportInset);
+            var height = Math.Max(1, Viewport.Bounds.Height - TopToolbarInset - ViewportInset);
+            scale = Math.Clamp(Math.Min(width / cards.Width, height / cards.Height), 0.7, 0.75);
+            translation = new Vector(
+                ViewportInset + FrameAxis(cards.Left, cards.Width, width, node.X + DependencyGraphModel.NodeWidth / 2),
+                TopToolbarInset + FrameAxis(cards.Top, cards.Height, height, node.Y + DependencyGraphModel.NodeHeight / 2));
+            ApplyTransform();
+        }
+
+        PositionInitialInspector(graph);
+    }
+
+    private double FrameAxis(double start, double length, double available, double focus)
+    {
+        var spare = available - length * scale;
+        if (spare >= 0) return spare / 2 - start * scale;
+        return Math.Clamp(available / 2 - focus * scale, spare - start * scale, -start * scale);
+    }
+
+    private void PositionInitialInspector(DependencyGraphModel graph)
+    {
+        if (FloatingInspector is not { } inspector) return;
+        var inset = inspector.Margin.Right - Margin.Right;
+        var size = inspector.Bounds.Size;
+        var bottom = Viewport.Bounds.Height - size.Height - inset;
+        var left = new Rect(new Point(inset, bottom), size);
+        var right = new Rect(new Point(Viewport.Bounds.Width - size.Width - inset, bottom), size);
+        bool Occupied(Rect corner) => graph.Nodes.Any(node => corner.Intersects(new Rect(
+            translation.X + node.X * scale, translation.Y + node.Y * scale,
+            DependencyGraphModel.NodeWidth * scale, DependencyGraphModel.NodeHeight * scale)));
+
+        inspector.HorizontalAlignment = Occupied(right) && !Occupied(left)
+            ? Avalonia.Layout.HorizontalAlignment.Left
+            : Avalonia.Layout.HorizontalAlignment.Right;
     }
 
     private void OnZoomOut(object? sender, Avalonia.Interactivity.RoutedEventArgs eventArgs) =>

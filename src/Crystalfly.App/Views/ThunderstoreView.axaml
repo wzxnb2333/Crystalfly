@@ -3,25 +3,29 @@
         <Style Selector="ContentControl.cfp-installed-graph-inspector TextBlock.cfp-installed-detail-title">
             <Setter Property="IsVisible" Value="False"/>
         </Style>
+        <Style Selector="Grid.cfp-mod-detail-actions > Button">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+        </Style>
     </UserControl.Styles>
     <UserControl.Resources>
         <x:Int32 x:Key="TsZero">0</x:Int32>
         <DataTemplate x:Key="InstalledDetailsBodyTemplate" x:DataType="vm:ThunderstoreViewModel">
-            <StackPanel Spacing="10">
+            <StackPanel Spacing="8" Margin="0,0,12,0">
                 <StackPanel Spacing="3">
                     <TextBlock Classes="cfp-installed-detail-title" Text="{Binding SelectedInstalledName}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                     <TextBlock Text="{Binding SelectedInstalled.FullName}" Classes="cfp-caption" TextWrapping="Wrap"/>
                     <TextBlock Text="{Binding InstalledVersionText}" Classes="cfp-meta"/>
                     <TextBlock Text="{Binding InstalledAuthor}" Classes="cfp-meta"/>
                 </StackPanel>
-                <WrapPanel ItemSpacing="4" LineSpacing="4">
-                    <Button Classes="cfp-icon" Content="{LucideIconContent Power, 15}" Command="{Binding ToggleEnabledCommand}" ToolTip.Tip="{Binding EnableActionLabel}" AutomationProperties.Name="{Binding EnableActionLabel}"/>
-                    <Button Classes="cfp-icon" Content="{LucideIconContent Pin, 15}" Command="{Binding TogglePinnedCommand}" ToolTip.Tip="{Binding PinActionLabel}" AutomationProperties.Name="{Binding PinActionLabel}"/>
-                    <Button Classes="cfp-icon" Content="{LucideIconContent RefreshCw, 15}" Command="{Binding PreviewInstalledUpdateCommand}" ToolTip.Tip="{Binding Loc[TsUpdate]}" AutomationProperties.Name="{Binding Loc[TsUpdate]}"/>
-                    <Button Classes="cfp-icon" Content="{LucideIconContent Wrench, 15}" Command="{Binding PreviewRepairCommand}" ToolTip.Tip="{Binding Loc[TsRepair]}" AutomationProperties.Name="{Binding Loc[TsRepair]}"/>
-                    <Button Classes="cfp-icon" Content="{LucideIconContent FolderOpen, 15}" Click="OpenInstalledFolder" IsEnabled="{Binding CanManage}" ToolTip.Tip="{Binding Loc[OpenFolder]}" AutomationProperties.Name="{Binding Loc[OpenFolder]}"/>
-                    <Button Classes="cfp-icon danger" Content="{LucideIconContent Trash2, 15}" Command="{Binding RequestUninstallCommand}" ToolTip.Tip="{Binding Loc[Uninstall]}" AutomationProperties.Name="{Binding Loc[Uninstall]}"/>
-                </WrapPanel>
+                <Grid ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="4" Classes="cfp-mod-detail-actions">
+                    <Button Grid.Column="0" Classes="cfp-icon" Content="{LucideIconContent Power, 15}" Command="{Binding ToggleEnabledCommand}" ToolTip.Tip="{Binding EnableActionLabel}" AutomationProperties.Name="{Binding EnableActionLabel}"/>
+                    <Button Grid.Column="1" Classes="cfp-icon" Content="{LucideIconContent Pin, 15}" Command="{Binding TogglePinnedCommand}" ToolTip.Tip="{Binding PinActionLabel}" AutomationProperties.Name="{Binding PinActionLabel}"/>
+                    <Button Grid.Column="2" Classes="cfp-icon" Content="{LucideIconContent RefreshCw, 15}" Command="{Binding PreviewInstalledUpdateCommand}" ToolTip.Tip="{Binding Loc[TsUpdate]}" AutomationProperties.Name="{Binding Loc[TsUpdate]}"/>
+                    <Button Grid.Column="3" Classes="cfp-icon" Content="{LucideIconContent Wrench, 15}" Command="{Binding PreviewRepairCommand}" ToolTip.Tip="{Binding Loc[TsRepair]}" AutomationProperties.Name="{Binding Loc[TsRepair]}"/>
+                    <Button Grid.Column="4" Classes="cfp-icon" Content="{LucideIconContent FolderOpen, 15}" Click="OpenInstalledFolder" IsEnabled="{Binding CanManage}" ToolTip.Tip="{Binding Loc[OpenFolder]}" AutomationProperties.Name="{Binding Loc[OpenFolder]}"/>
+                    <Button Grid.Column="5" Classes="cfp-icon danger" Content="{LucideIconContent Trash2, 15}" Command="{Binding RequestUninstallCommand}" ToolTip.Tip="{Binding Loc[Uninstall]}" AutomationProperties.Name="{Binding Loc[Uninstall]}"/>
+                </Grid>
                 <TextBlock Text="{Binding InstalledHealthText}" Classes="cfp-meta" TextWrapping="Wrap"/>
                 <TextBlock Text="{Binding InstalledHealthDetails}" Classes="cfp-caption" TextWrapping="Wrap" IsVisible="{Binding InstalledHealthDetails, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
                 <StackPanel Spacing="3" IsVisible="{Binding InstalledDependenciesText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
@@ -39,7 +43,7 @@
         </DataTemplate>
         <DataTemplate x:Key="InstalledDetailsTemplate" x:DataType="vm:ThunderstoreViewModel">
             <ScrollViewer MaxHeight="420" HorizontalScrollBarVisibility="Disabled">
-                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource InstalledDetailsBodyTemplate}" />
+                <ContentControl HorizontalContentAlignment="Stretch" Content="{Binding}" ContentTemplate="{StaticResource InstalledDetailsBodyTemplate}" />
             </ScrollViewer>
         </DataTemplate>
     </UserControl.Resources>
@@ -183,6 +187,13 @@
                 </ScrollViewer>
             </Grid>
             <Grid Name="InstalledWorkspace" Classes="cfp-subpage" RowDefinitions="Auto,Auto,*,Auto" ColumnDefinitions="*,Auto" RowSpacing="0" ColumnSpacing="12">
+                <Border Grid.ColumnSpan="2" Classes="cfp-error cfp-state-motion" Margin="0,0,0,8" IsVisible="{Binding HasRequiredModIssues}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <TextBlock Text="{Binding Loc[DependencyProblem]}" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Name="RepairInstalledDependenciesButton" Classes="cfp-secondary"
+                                Content="{Binding Loc[RepairDependencies]}" Command="{Binding PreviewRequiredModsCommand}"/>
+                    </Grid>
+                </Border>
                 <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,0,0,8" IsVisible="{Binding IsInstalledListVisible}">
                     <TextBox Classes="cfp-input" Text="{Binding InstalledSearchText}" PlaceholderText="{Binding Loc[SearchMods]}" AutomationProperties.Name="{Binding Loc[SearchMods]}"/>
                     <ComboBox Grid.Column="1" Width="150" Classes="cfp-input" ItemsSource="{Binding InstalledStatusOptions}" SelectedItem="{Binding InstalledStatus}" PlaceholderText="{Binding Loc[FilterAll]}" AutomationProperties.Name="{Binding Loc[FilterAll]}">
@@ -227,7 +238,7 @@
                 </Border>
                 <Border Name="InstalledDetails" Grid.Row="2" Grid.Column="1" Classes="cfp-card cfp-state-motion" Padding="12" Width="276" VerticalAlignment="Top">
                     <Border.IsVisible><MultiBinding Converter="{x:Static converters:BoolConverters.And}"><Binding Path="HasInstalledSelection"/><Binding Path="IsInstalledListVisible"/></MultiBinding></Border.IsVisible>
-                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource InstalledDetailsTemplate}"/>
+                    <ContentControl HorizontalContentAlignment="Stretch" Content="{Binding}" ContentTemplate="{StaticResource InstalledDetailsTemplate}"/>
                 </Border>
                 <Border Grid.Row="2" Grid.ColumnSpan="2" Classes="cfp-list-frame cfp-dependency-graph-frame cfp-graph-selection-viewport cfp-state-motion" Classes.has-selection="{Binding HasInstalledBatchSelection}" IsVisible="{Binding IsInstalledGraphVisible}">
                     <Grid Name="InstalledGraphHost">
@@ -237,7 +248,7 @@
                                 <Expander.Header><TextBlock Text="{Binding InstalledGraph.SelectedNode.PrimaryName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/></Expander.Header>
                                 <ScrollViewer Name="SilksongGraphInspectorScroll" MaxHeight="180" HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel Spacing="8">
-                                        <ContentControl Classes="cfp-installed-graph-inspector" IsVisible="{Binding HasInstalledSelection}" Content="{Binding}" ContentTemplate="{StaticResource InstalledDetailsBodyTemplate}"/>
+                                        <ContentControl Classes="cfp-installed-graph-inspector" HorizontalContentAlignment="Stretch" IsVisible="{Binding HasInstalledSelection}" Content="{Binding}" ContentTemplate="{StaticResource InstalledDetailsBodyTemplate}"/>
                                         <TextBlock Text="{Binding InstalledGraph.SelectedNode.Status}" Classes="cfp-meta" IsVisible="{Binding !HasInstalledSelection}"/>
                                         <StackPanel Spacing="3" IsVisible="{Binding !HasInstalledSelection}">
                                             <TextBlock Text="{Binding Loc[DependencyRequiredBy]}" FontWeight="SemiBold"/>
@@ -325,7 +336,6 @@
                                 <TextBlock Grid.Row="2" Classes="cfp-caption" Text="{Binding Loc[ModCount]}"/>
                                 <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding InstalledCount}"/>
                             </Grid>
-                            <TextBlock Classes="cfp-caption" Text="{Binding Loc[TsPresetsHint]}" TextWrapping="Wrap"/>
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding LastSharedPresetUrl, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
                                 <TextBox Classes="cfp-input" IsReadOnly="True" Text="{Binding LastSharedPresetUrl}" AutomationProperties.Name="{Binding Loc[PresetShareLink]}" />
                                 <Button Grid.Column="1" Classes="cfp-icon" Click="CopyPresetLink" Content="{LucideIconContent Copy, 16}" ToolTip.Tip="{Binding Loc[CopyPresetLink]}" AutomationProperties.Name="{Binding Loc[CopyPresetLink]}" />
@@ -337,7 +347,11 @@
         </Grid>
         <StackPanel Grid.Row="2" Spacing="2">
             <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsLoading}" Height="3"/>
-            <TextBlock Text="{Binding Status}" Classes="cfp-meta cfp-state-motion" TextWrapping="Wrap" MaxLines="2" IsVisible="{Binding Status, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
+            <TextBlock Name="ThunderstoreLoadingMessage" Text="{Binding Loading.Message}" IsVisible="{Binding IsLoading}"
+                       Classes="cfp-meta" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+            <Grid IsVisible="{Binding !IsLoading}">
+                <TextBlock Text="{Binding Status}" Classes="cfp-meta cfp-state-motion" TextWrapping="Wrap" MaxLines="2" IsVisible="{Binding Status, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
+            </Grid>
         </StackPanel>
     </Grid>
 </UserControl>

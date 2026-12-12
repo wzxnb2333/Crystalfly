@@ -772,7 +772,16 @@ public sealed class ModMarketRenderingTests
             var cancel = dialog.GetVisualDescendants()
                 .OfType<Button>()
                 .Single(button => AutomationProperties.GetName(button) == viewModel.Loc["Cancel"]);
+            viewModel.Loading.Start(viewModel.Loc["LoadingModInstall"], "Practice", "Example Mod");
             viewModel.IsBusy = true;
+            UiInteraction.Layout(window);
+            var progress = dialog.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Name == "MarketSelectionStatus");
+            Assert.True(progress.IsEffectivelyVisible);
+            Assert.Equal(viewModel.Loading.Message, progress.Text);
+            viewModel.Loading.Step("2 / 3 · Another Mod");
+            UiInteraction.Layout(window);
+            Assert.Contains("2 / 3 · Another Mod", progress.Text);
+            Assert.True(UiInteraction.Bounds(dialog, window).Contains(UiInteraction.Bounds(progress, window).Center));
 
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Dispatcher.UIThread.RunJobs();

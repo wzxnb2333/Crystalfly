@@ -1,11 +1,13 @@
 using System.Globalization;
+using Crystalfly.Core.Instances;
+using Crystalfly.Core.Models;
 
 namespace Crystalfly.Core.Configuration;
 
 /// <summary>
-/// Reads and writes the Hollow Knight <c>AppConfig.ini</c> file. The game stores only its
-/// accessibility settings here as INI text; video, audio, language, and key bindings live in
-/// the registry and binary saves and are intentionally out of scope. Writes are atomic
+/// Reads and writes game INI configuration. Hollow Knight uses Data/Config.ini with a
+/// LocalLow/AppConfig.ini fallback, while Silksong always uses LocalLow/AppConfig.ini.
+/// Writes are atomic
 /// (temporary file plus <c>File.Replace</c> with a <c>.bak</c> fallback) mirroring
 /// <see cref="Serialization.AtomicJsonStore"/>.
 /// </summary>
@@ -22,6 +24,38 @@ public static class AppConfigService
 
     /// <summary>Key for the reduced controller rumble strength (0–1).</summary>
     public const string ReducedControllerRumbleKey = "ReducedControllerRumble";
+
+    public const string CameraShakeMultiplierKey = "CameraShakeMultiplier";
+
+    public const string ControllerRumbleMultiplierKey = "ControllerRumbleMultiplier";
+
+    public static Task<string> ResolvePathAsync(string gameRoot, string localLowPath, GameId gameId,
+        CancellationToken cancellationToken = default) => Task.Run(() =>
+    {
+        var fallback = Path.Combine(localLowPath, FileName);
+        if (gameId != GameId.HollowKnight) return fallback;
+        var primary = Path.Combine(gameRoot, GameDefinition.HollowKnight.DataDirectoryName, "Config.ini");
+        InstanceDirectory.RejectReparseAncestors(primary);
+        try
+        {
+            // Match the game's writeability check without rewriting its configuration on page entry.
+            if (File.Exists(primary))
+            {
+                using var stream = new FileStream(primary, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+            }
+            else if (Directory.Exists(Path.GetDirectoryName(primary)))
+            {
+                using var probe = new FileStream(Path.Combine(Path.GetDirectoryName(primary)!,
+                    $".crystalfly-config-{Guid.NewGuid():N}.tmp"), FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            }
+            return primary;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return fallback;
+        }
+    }, cancellationToken);
 
     /// <summary>
     /// Loads the document at <paramref name="path"/>. A missing or empty file yields an empty

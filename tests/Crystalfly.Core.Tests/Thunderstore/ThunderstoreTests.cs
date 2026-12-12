@@ -63,6 +63,10 @@ public sealed partial class ThunderstoreTests : IDisposable
         Assert.Equal("1.0.0", resolver.Resolve(GameId.Silksong, "test", [(first.FullName, null)])
             .Packages.Single(item => item.Package.FullName == dependency.FullName).Version.VersionNumber);
         Assert.Throws<InvalidDataException>(() => resolver.Resolve(GameId.Silksong, "test", [(first.FullName, null), (second.FullName, null)]));
+        var installedPack = new ThunderstoreInstalledPackage
+            { FullName = first.FullName, Version = "1.0.0", Dependencies = first.Latest!.Dependencies };
+        Assert.Throws<InvalidDataException>(() => resolver.Resolve(GameId.Silksong, "test", [(second.FullName, null)],
+            [installedPack], dependencyRepair: true));
     }
 
     [Theory]

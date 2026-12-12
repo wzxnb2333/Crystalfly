@@ -154,22 +154,27 @@ public sealed class IsolatedGameLaunchTests
         }
     }
 
-    [Fact]
-    public async Task Unsupported_player_is_stopped_before_entry_and_does_not_fall_back_to_shared_saves()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unsupported_player_is_stopped_before_entry_and_does_not_fall_back_to_shared_saves(bool legacy)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) return;
         var root = Path.Combine(Path.GetTempPath(), "Crystalfly.Tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var executable = Path.Combine(root, "probe.exe");
-        File.Copy(Path.Combine(Environment.SystemDirectory, "where.exe"), executable);
+        var executable = Path.Combine(root, GameDefinition.HollowKnight.ExecutableName);
+        var system = legacy ? Environment.GetFolderPath(Environment.SpecialFolder.SystemX86) : Environment.SystemDirectory;
+        File.Copy(Path.Combine(system, "where.exe"), executable);
         var save = Path.Combine(root, "save");
         Directory.CreateDirectory(save);
         File.WriteAllText(Path.Combine(save, "user1.dat"), "unchanged");
         try
         {
-            await Assert.ThrowsAnyAsync<NotSupportedException>(() => WindowsIsolatedGameLauncher.StartAsync(
+            var error = await Assert.ThrowsAnyAsync<NotSupportedException>(() => WindowsIsolatedGameLauncher.StartAsync(
                 new System.Diagnostics.ProcessStartInfo(executable) { WorkingDirectory = root }, save,
                 Path.Combine(root, "profile"), GameId.HollowKnight));
+            // A WOW64 player must reach Win32 import validation, not fail in the x64 loader.
+            if (legacy) Assert.Contains("No supported Unity save-path imports", error.Message);
             Assert.False(new InstanceProcessProbe(executable).IsRunning());
             Assert.Equal("unchanged", File.ReadAllText(Path.Combine(save, "user1.dat")));
         }

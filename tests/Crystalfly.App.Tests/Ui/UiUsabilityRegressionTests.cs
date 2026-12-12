@@ -47,7 +47,9 @@ public sealed class UiUsabilityRegressionTests
             else if (kind == "steam-risk")
                 _ = OverlayDialog.ShowCustomAsync<SteamDirectoryRiskDialogView, ThreeChoiceDialogViewModel, ThreeChoiceDialogResult>(choices, MainWindow.OverlayHostId, options);
             else
-                _ = OverlayDialog.ShowCustomAsync<SteamInstanceDeletionDialogView, ThreeChoiceDialogViewModel, ThreeChoiceDialogResult>(choices, MainWindow.OverlayHostId, options);
+                _ = OverlayDialog.ShowCustomAsync<InstanceDeletionDialogView, InstanceDeletionDialogViewModel, InstanceDeletionChoice>(
+                    new(new LocalizationViewModel(), string.Join("\n\n", Enumerable.Repeat(target, 30)), isSteam: true, bulk: false),
+                    MainWindow.OverlayHostId, options);
             CustomDialogControl? dialog = null;
             for (var i = 0; i < 50 && dialog is null; i++)
             {

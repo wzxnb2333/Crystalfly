@@ -12,7 +12,7 @@ namespace Crystalfly.App.Downloads;
 
 public sealed class DownloadQueueService : IAsyncDisposable
 {
-    private const int MaxTransferRetries = 3;
+    private readonly DownloadRetryPolicy retryPolicy;
     private readonly IErrorReporter errorReporter;
     private readonly string storePath;
     private readonly IDownloadQueueExecutor executor;
@@ -81,7 +81,8 @@ public sealed class DownloadQueueService : IAsyncDisposable
         Func<IReadOnlyList<DownloadQueueGroup>, CancellationToken, Task>? persistOverride,
         INetworkPolicy? networkPolicy = null,
         InstanceOperationCoordinator? operationCoordinator = null,
-        IErrorReporter? errorReporter = null)
+        IErrorReporter? errorReporter = null,
+        DownloadRetryPolicy? retryPolicy = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(storePath);
         ArgumentNullException.ThrowIfNull(executor);
@@ -95,6 +96,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
         this.isGameRunning = isGameRunning;
         this.gameExitPollInterval = gameExitPollInterval;
         this.persistOverride = persistOverride;
+        this.retryPolicy = retryPolicy ?? new DownloadRetryPolicy();
         this.networkPolicy = networkPolicy;
         this.operationCoordinator = operationCoordinator;
         this.errorReporter = errorReporter ?? NullErrorReporter.Instance;
@@ -153,7 +155,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 }
                 if (!canPauseAll
                     && state is DownloadQueueGroupState.Pending or DownloadQueueGroupState.Running
-                    && group.Stage != "Waiting for Steam login")
+                    && !steamLoginWaitingGroups.Contains(group.Id))
                 {
                     for (var j = 0; j < group.Items.Count; j++)
                     {
@@ -164,7 +166,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
                         }
                     }
                 }
-                if (state == DownloadQueueGroupState.Pending && group.Stage == "Waiting for Steam login")
+                if (state == DownloadQueueGroupState.Pending && steamLoginWaitingGroups.Contains(group.Id))
                 {
                     canResumeAll = true;
                 }
@@ -231,6 +233,10 @@ public sealed class DownloadQueueService : IAsyncDisposable
             lock (sync)
             {
                 groups.AddRange(loaded);
+                foreach (var group in loaded.Where(group => group.IsUserPaused && group.State == DownloadQueueGroupState.Pending))
+                {
+                    steamLoginWaitingGroups.Add(group.Id);
+                }
                 if (!isOffline && resumable.Length > 0)
                 {
                     pendingGroups = resumable.Length;
@@ -483,7 +489,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
         }
     }
 
-    public async Task PauseSteamDownloadsAsync(CancellationToken cancellationToken = default)
+    public async Task PauseSteamDownloadsAsync(CancellationToken cancellationToken = default, bool userInitiated = false)
     {
         var cancellations = new List<CancellationTokenSource>();
         var activeTasks = new List<Task>();
@@ -497,6 +503,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
                              (group.State is DownloadQueueGroupState.Pending or DownloadQueueGroupState.Running)
                              && group.Items.Any(SteamDownloadQueueGroupFactory.IsSteamItem)))
                 {
+                    group.IsUserPaused |= userInitiated;
                     steamLoginWaitingGroups.Add(group.Id);
                     if (activeGroupTasks.TryGetValue(group.Id, out var active))
                     {
@@ -509,6 +516,10 @@ public sealed class DownloadQueueService : IAsyncDisposable
                         queued.Dispose();
                         PauseForSteamLogin(group);
                         CompletePendingGroup();
+                    }
+                    else if (userInitiated)
+                    {
+                        PauseForSteamLogin(group);
                     }
                 }
             }
@@ -529,9 +540,10 @@ public sealed class DownloadQueueService : IAsyncDisposable
         NotifyChanged();
     }
 
-    public async Task ResumeSteamDownloadsAsync(CancellationToken cancellationToken = default)
+    public async Task ResumeSteamDownloadsAsync(CancellationToken cancellationToken = default, bool userInitiated = false)
     {
         var resume = new List<DownloadQueueGroup>();
+        var changed = false;
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
@@ -546,14 +558,22 @@ public sealed class DownloadQueueService : IAsyncDisposable
                         steamLoginWaitingGroups.Remove(groupId);
                         continue;
                     }
-                    if (activeGroupTasks.ContainsKey(groupId))
+                    if (activeGroupTasks.ContainsKey(groupId) || (group.IsUserPaused && !userInitiated))
                     {
+                        continue;
+                    }
+                    changed = true;
+                    group.IsUserPaused = false;
+                    steamLoginWaitingGroups.Remove(group.Id);
+                    if (networkPolicy?.IsOffline == true)
+                    {
+                        PauseForNetwork(group);
+                        networkWaitingGroups.Add(group.Id);
                         continue;
                     }
                     ResetInterruptedGroup(group);
                     groupCancellations[group.Id] =
                         CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                    steamLoginWaitingGroups.Remove(group.Id);
                     if (pendingGroups++ == 0)
                     {
                         idle = NewSource();
@@ -566,7 +586,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
             {
                 Schedule(group);
             }
-            if (resume.Count != 0)
+            if (changed)
             {
                 await PersistAsync(cancellationToken);
             }
@@ -575,7 +595,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
         {
             mutationGate.Release();
         }
-        if (resume.Count != 0)
+        if (changed)
         {
             NotifyChanged();
         }
@@ -1147,8 +1167,10 @@ public sealed class DownloadQueueService : IAsyncDisposable
         DownloadQueueItem item,
         CancellationToken cancellationToken)
     {
-        while (true)
+        // RetryCount is persisted for display. A resumed transfer gets a fresh retry budget.
+        for (var retry = 0; ; retry++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 _ = networkPolicy?.GetOnlineCancellationToken();
@@ -1177,15 +1199,19 @@ public sealed class DownloadQueueService : IAsyncDisposable
             }
             catch (Exception exception)
             {
-                if (executor.IsTransient(exception) && item.RetryCount < MaxTransferRetries)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (executor.IsTransient(exception) && retry < DownloadRetryPolicy.MaxRetries)
                 {
                     Update(group, item, () =>
                     {
                         item.RetryCount++;
-                        item.Stage = "Retrying";
-                        item.Error = exception.Message;
+                        item.BytesPerSecond = 0;
+                        item.Stage = "Waiting to retry";
                     });
                     await PersistAsync(cancellationToken);
+                    await retryPolicy.WaitAsync(retry, exception, networkPolicy,
+                        () => Update(group, item, () => item.Stage = "Waiting for network"),
+                        cancellationToken);
                     continue;
                 }
                 Update(group, item, () => FailItem(item, exception));
@@ -1358,6 +1384,12 @@ public sealed class DownloadQueueService : IAsyncDisposable
 
     private static bool NormalizeLoadedGroup(DownloadQueueGroup group)
     {
+        if (group.IsUserPaused && group.State is DownloadQueueGroupState.Pending or DownloadQueueGroupState.Running
+            && group.Items.Any(SteamDownloadQueueGroupFactory.IsSteamItem))
+        {
+            PauseForSteamLogin(group);
+            return false;
+        }
         if (group.Kind == DownloadQueueGroupKind.ModDependencyRepair
             && group.State is DownloadQueueGroupState.Pending or DownloadQueueGroupState.Running
             && !group.Items.Any(item => item.State == DownloadQueueItemState.Failed))
@@ -1507,15 +1539,16 @@ public sealed class DownloadQueueService : IAsyncDisposable
     private static void PauseForSteamLogin(DownloadQueueGroup group)
     {
         ResetInterruptedGroup(group);
+        var stage = group.IsUserPaused ? "Paused" : "Waiting for Steam login";
         foreach (var item in group.Items.Where(item => !IsTerminal(item.State)))
         {
             item.State = DownloadQueueItemState.Pending;
-            item.Stage = "Waiting for Steam login";
+            item.Stage = stage;
             item.BytesPerSecond = 0;
             item.Error = null;
         }
         group.State = DownloadQueueGroupState.Pending;
-        group.Stage = "Waiting for Steam login";
+        group.Stage = stage;
         group.Error = null;
         group.CompletedAt = null;
         UpdateGroupProgress(group);
@@ -1656,6 +1689,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
 
     private static void CancelGroup(DownloadQueueGroup group)
     {
+        group.IsUserPaused = false;
         foreach (var item in group.Items.Where(item => item.State != DownloadQueueItemState.Completed))
         {
             item.State = DownloadQueueItemState.Canceled;

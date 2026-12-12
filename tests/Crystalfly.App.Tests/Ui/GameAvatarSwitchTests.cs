@@ -66,6 +66,7 @@ public sealed class GameAvatarSwitchTests
             Assert.False(model.CanAttemptLaunch);
             Assert.True(model.IsInstanceInspectionPending);
             Assert.Equal(model.Loc["StatusChecking"], model.LaunchReadinessTitle);
+            Assert.Equal(model.Loc["LoadingDiscovery"], model.LaunchReadinessHint);
             Assert.False(fixture.Window.FindControl<StackPanel>("LaunchChecks")!.IsVisible);
             Assert.All(fixture.Window.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("cfp-nav")),
                 button => Assert.True(button.IsEffectivelyEnabled));
@@ -348,6 +349,56 @@ public sealed class GameAvatarSwitchTests
     }
 
     [AvaloniaFact]
+    public async Task Walking_overlay_tracks_real_scan_steps_and_ignores_late_file_progress()
+    {
+        await using var fixture = await Fixture.CreateAsync(UiMotionPreference.Off);
+        var model = fixture.Model;
+        var window = fixture.Window;
+        model.VersionRoot = Directory.CreateDirectory(Path.Combine(fixture.Root, "versions")).FullName;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Func<string, GameCatalog, CancellationToken, Task<IReadOnlyList<InstanceRecord>>> discover = async (_, _, token) =>
+        {
+            await release.Task.WaitAsync(token);
+            return [];
+        };
+        typeof(MainViewModel).GetField("instanceDiscovery", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(model, discover);
+        var title = window.FindControl<TextBlock>("GlobalLoadingMessage")!;
+        var detail = window.FindControl<TextBlock>("GlobalLoadingDetail")!;
+        var scan = model.RefreshCommand.ExecuteAsync(null);
+        try
+        {
+            await UiInteraction.UntilAsync(() => detail.IsEffectivelyVisible && detail.Text == model.Loc["LoadingDiscovery"]);
+            UiInteraction.Layout(window);
+            Assert.Contains(model.SelectedGameName, title.Text);
+            Assert.Contains(model.Loc["LoadingScan"], title.Text);
+            Assert.Equal(model.Loc["StatusChecking"], model.StatusMessage);
+            var sprite = window.FindControl<Border>("GlobalKnightLoadingViewport")!;
+            Assert.True(UiInteraction.Bounds(sprite, window).Bottom < UiInteraction.Bounds(title, window).Top);
+            Assert.True(UiInteraction.Bounds(title, window).Bottom <= UiInteraction.Bounds(detail, window).Top);
+            UiInteraction.Capture(window, "loading-discovery");
+        }
+        finally { release.TrySetResult(); }
+        await scan;
+        Assert.False(model.IsBusy);
+        Assert.Empty(model.Loading.Detail);
+        Assert.Equal(model.Loc["StatusReady"], model.StatusMessage);
+
+        model.Loading.Start(model.Loc["LoadingLaunch"], "Practice");
+        model.IsBusy = true;
+        var checks = model.Loading.TrackChecks(model.Loc);
+        checks.Report(("LoadingMods", 12, 38));
+        await UiInteraction.UntilAsync(() => detail.Text?.Contains("12 / 38") == true);
+        Assert.Contains("Practice", title.Text);
+        Assert.Equal(model.Loc["StatusReady"], model.StatusMessage);
+        UiInteraction.Capture(window, "loading-mods");
+        checks.Report(("LoadingMods", 38, 38));
+        model.Loading.Step(model.Loc["LoadingSaves"]);
+        UiInteraction.Layout(window);
+        Assert.Equal(model.Loc["LoadingSaves"], detail.Text);
+        model.IsBusy = false;
+    }
+
+    [AvaloniaFact]
     public async Task Loading_walk_animation_switches_between_knight_and_hornet_by_selected_game()
     {
         var previousOverride = MainWindow.ClientAreaAnimationsOverride;
@@ -492,7 +543,7 @@ public sealed class GameAvatarSwitchTests
                     ? [new() { GameId = GameId.HollowKnight, VersionRoot = library },
                         new() { GameId = GameId.Silksong, VersionRoot = library }] : []
             });
-            var model = new MainViewModel(root);
+            var model = new MainViewModel(root, sharedLocalLowPathOverride: Path.Combine(root, "shared-saves"));
             await model.InitializeAsync();
             await ((Task)typeof(MainViewModel).GetField("catalogRefreshTask", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(model)!)
                 .WaitAsync(TimeSpan.FromSeconds(10));

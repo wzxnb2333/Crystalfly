@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Input;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.ViewModels.Dialogs;
 using Crystalfly.App.Views.Dialogs;
@@ -210,9 +211,14 @@ public partial class MainWindow
             return;
         }
         viewModel.SelectedInstance = instance;
+        var hint = viewModel.Loc[shareContent ? "CloneSharedHint" : "CloneIndependentHint"];
+        if (shareContent && instance.IsSpeedrun)
+        {
+            hint = $"{viewModel.Loc["CloneSpeedrunHint"]}\n{hint}";
+        }
         var dialog = new TextInputDialogViewModel(
             viewModel.Loc[shareContent ? "CloneSharedInstance" : "CloneIndependentInstance"],
-            viewModel.Loc[shareContent ? "CloneSharedHint" : "CloneIndependentHint"],
+            hint,
             $"{instance.Name} {viewModel.Loc["CopySuffix"]}",
             viewModel.Loc["CloneInstanceName"],
             viewModel.Loc["Confirm"],
@@ -260,6 +266,9 @@ public partial class MainWindow
         {
             return;
         }
+        foreach (var button in this.GetVisualDescendants().OfType<Button>()
+            .Where(button => ReferenceEquals(button.DataContext, instance)).ToArray())
+            button.Flyout?.Hide();
         await ConfirmDeleteInstanceAsync(viewModel, instance);
     }
 
@@ -273,11 +282,7 @@ public partial class MainWindow
             await ConfirmDeleteInstanceAsync(viewModel, instances[0]);
             return;
         }
-        if (await ShowConfirmationAsync(
-            viewModel.Loc["DeleteSelectedInstances"], viewModel.Loc["DeleteInstanceMessage"],
-            string.Join("\n\n", instances.Select(instance => $"{instance.Name} · {instance.DisplayVersion}\n{instance.RootPath}")),
-            viewModel, isDangerous: true))
-            await viewModel.Instances.DeleteSelectedInstancesCommand.ExecuteAsync(instances);
+        await ConfirmDeleteInstancesAsync(viewModel, instances, bulk: true);
     }
 
     private void OnInstancesKeyDown(object? sender, KeyEventArgs eventArgs)
@@ -295,7 +300,8 @@ public partial class MainWindow
     {
         if (DataContext is MainViewModel { SelectedInstance: { } instance } viewModel)
         {
-            await ConfirmDeleteInstanceAsync(viewModel, instance);
+            await ConfirmDeleteInstancesAsync(viewModel, [instance],
+                targetStillCurrent: () => ReferenceEquals(viewModel.SelectedInstance, instance));
         }
     }
 
@@ -305,52 +311,58 @@ public partial class MainWindow
             || sender is not Button { CommandParameter: InstanceItemViewModel target }
             || viewModel.ResolveSpeedrunActionTarget(target) is not { } instance) return;
         var directory = viewModel.Instances.SelectedGameDirectory?.Registration;
-        await ConfirmDeleteInstanceAsync(viewModel, instance, () =>
+        await ConfirmDeleteInstancesAsync(viewModel, [instance], targetStillCurrent: () =>
             ReferenceEquals(DataContext, viewModel) && viewModel.CanNavigate && !viewModel.IsGameRunning
             && viewModel.Instances.SelectedGameDirectory?.Registration == directory
             && ReferenceEquals(viewModel.ResolveSpeedrunActionTarget(target), instance));
     }
 
-    private async Task ConfirmDeleteInstanceAsync(MainViewModel viewModel, InstanceItemViewModel instance,
-        Func<bool>? targetStillCurrent = null)
+    private Task ConfirmDeleteInstanceAsync(MainViewModel viewModel, InstanceItemViewModel instance) =>
+        ConfirmDeleteInstancesAsync(viewModel, [instance]);
+
+    private bool instanceDeletionConfirmationOpen;
+
+    private async Task ConfirmDeleteInstancesAsync(
+        MainViewModel viewModel, InstanceItemViewModel[] instances, bool bulk = false, Func<bool>? targetStillCurrent = null)
     {
-        if (viewModel.Instances.SelectedGameDirectory?.IsSteam == true)
+        if (instanceDeletionConfirmationOpen || instances.Length == 0 || !viewModel.CanNavigate) return;
+        var directory = viewModel.Instances.SelectedGameDirectory;
+        var versionRoot = viewModel.VersionRoot;
+        var game = viewModel.SelectedGameId;
+        var target = string.Join("\n\n", instances.Select(instance =>
+            $"{instance.Name} · {instance.DisplayVersion}\n{instance.RootPath}"));
+        bool TargetsAreCurrent() => !closeRequested && IsVisible && DataContext == viewModel
+            && viewModel.CanNavigate && viewModel.SelectedGameId == game && viewModel.VersionRoot == versionRoot
+            && ReferenceEquals(viewModel.Instances.SelectedGameDirectory, directory)
+            && instances.All(viewModel.Instances.Instances.Contains) && targetStillCurrent?.Invoke() != false;
+
+        if (!TargetsAreCurrent()) return;
+        var dialog = new InstanceDeletionDialogViewModel(viewModel.Loc, target, directory?.IsSteam == true, bulk);
+        void CancelOldPrompt(object? sender, EventArgs args) => dialog.Close();
+        instanceDeletionConfirmationOpen = true;
+        DataContextChanged += CancelOldPrompt;
+        try
         {
-            var directory = viewModel.Instances.SelectedGameDirectory.Registration;
-            var dialog = new ThreeChoiceDialogViewModel(
-                viewModel.Loc["DeleteSteamInstanceTitle"],
-                viewModel.Loc["DeleteSteamInstanceHint"],
-                instance.RootPath,
-                viewModel.Loc["PermanentlyDeleteDirectory"],
-                viewModel.Loc["UnregisterOnly"],
-                viewModel.Loc["Cancel"],
-                primaryDangerous: true);
-            var result = await OverlayDialog.ShowCustomAsync<SteamInstanceDeletionDialogView,
-                ThreeChoiceDialogViewModel, ThreeChoiceDialogResult>(dialog, OverlayHostId, CreateOverlayOptions());
-            if (targetStillCurrent?.Invoke() == false) return;
-            if (result == ThreeChoiceDialogResult.Secondary)
+            var result = await OverlayDialog.ShowCustomAsync<InstanceDeletionDialogView,
+                InstanceDeletionDialogViewModel, InstanceDeletionChoice>(dialog, OverlayHostId, CreateOverlayOptions());
+            if (!dialog.CanConfirm || !TargetsAreCurrent()) return;
+            switch (result)
             {
-                await viewModel.Instances.UnregisterCurrentSteamDirectoryAsync();
-            }
-            else if (result == ThreeChoiceDialogResult.Primary)
-            {
-                await viewModel.Instances.DeleteInstanceCommand.ExecuteAsync(instance);
-                if (!Directory.Exists(instance.RootPath) && viewModel.Instances.SelectedGameDirectory?.Registration == directory)
-                {
+                case InstanceDeletionChoice.Unregister when directory?.IsSteam == true:
                     await viewModel.Instances.UnregisterCurrentSteamDirectoryAsync();
-                }
+                    break;
+                case InstanceDeletionChoice.Delete when bulk:
+                    await viewModel.Instances.DeleteSelectedInstancesCommand.ExecuteAsync(instances);
+                    break;
+                case InstanceDeletionChoice.Delete:
+                    await viewModel.Instances.DeleteInstanceCommand.ExecuteAsync(instances[0]);
+                    break;
             }
-            return;
         }
-        var confirmed = await ShowConfirmationAsync(
-            viewModel.Loc["DeleteInstance"],
-            viewModel.Loc["PermanentDeleteWarning"],
-            instance.Name,
-            viewModel,
-            isDangerous: true);
-        if (confirmed && targetStillCurrent?.Invoke() != false)
+        finally
         {
-            await viewModel.Instances.DeleteInstanceCommand.ExecuteAsync(instance);
+            DataContextChanged -= CancelOldPrompt;
+            instanceDeletionConfirmationOpen = false;
         }
     }
 

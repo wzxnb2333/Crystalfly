@@ -351,7 +351,7 @@ public sealed class DownloadCenterViewModelTests : IDisposable
         policy.SetOffline(false);
 
         Assert.True(center.ResumeAllCommand.CanExecute(null));
-        Assert.Equal("Waiting for Steam login", Assert.Single(queue.Groups).Stage);
+        Assert.Equal("Paused", Assert.Single(queue.Groups).Stage);
         await center.ResumeAllCommand.ExecuteAsync(null);
         await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(DownloadQueueGroupState.Completed, Assert.Single(queue.Groups).State);
@@ -375,7 +375,7 @@ public sealed class DownloadCenterViewModelTests : IDisposable
 
         var paused = Assert.Single(queue.Groups);
         Assert.Equal(DownloadQueueGroupState.Pending, paused.State);
-        Assert.Equal("Waiting for Steam login", paused.Stage);
+        Assert.Equal("Paused", paused.Stage);
         Assert.False(center.CanPauseAll);
         Assert.True(center.CanResumeAll);
 

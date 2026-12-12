@@ -147,7 +147,10 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <ProgressBar Height="3" Width="110" IsIndeterminate="True" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding SaveGallery.IsLoading, FallbackValue=False}" />
+            <StackPanel Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding SaveGallery.IsLoading, FallbackValue=False}">
+                <TextBlock Classes="menuMeta" Text="{Binding SaveGallery.Progress.Message}" TextAlignment="Center" TextWrapping="Wrap" />
+                <ProgressBar Height="3" Width="110" IsIndeterminate="True" HorizontalAlignment="Center" />
+            </StackPanel>
             <TextBlock Classes="menuMeta" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" TextAlignment="Center" TextWrapping="Wrap"
                        IsVisible="{Binding SaveGallery.LoadError, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}, FallbackValue=False}"
                        Text="{Binding SaveGallery.LoadError}" />
@@ -188,7 +191,7 @@
                 <TextBlock Classes="menuMeta" Text="{Binding SaveEditor.ReadOnlyReason}" IsVisible="{Binding SaveEditor.IsReadOnly}" TextWrapping="Wrap" />
             </StackPanel>
             <Grid Grid.Row="3">
-                <ListBox Classes="cfp-save-entry-list" Classes.common="{Binding SaveEditor.IsCommonView}" ItemsSource="{Binding SaveEditor.DisplayedEntries}" IsEnabled="{Binding !SaveEditor.IsReadOnly}">
+                <ListBox Classes="cfp-save-entry-list" IsVisible="{Binding SaveEditor.IsLoaded}" Classes.common="{Binding SaveEditor.IsCommonView}" ItemsSource="{Binding SaveEditor.DisplayedEntries}" IsEnabled="{Binding !SaveEditor.IsReadOnly}">
                     <ListBox.ItemTemplate><DataTemplate x:DataType="vm:SaveEntryViewModel" x:CompileBindings="True">
                         <Grid ColumnDefinitions="Auto,4*,5*,Auto" ColumnSpacing="8" MinHeight="40">
                             <Panel Classes="fieldEmblem" Width="30" Height="24" VerticalAlignment="Center" IsHitTestVisible="False">
@@ -200,7 +203,7 @@
                                         </MultiBinding>
                                     </Image.Source>
                                 </Image>
-                                <TextBlock Text="{Binding CommonGlyph}" Foreground="{DynamicResource CfMutedTextBrush}" FontSize="20"
+                                <TextBlock Text="{Binding CommonGlyph}" Foreground="{DynamicResource CfMutedTextBrush}" FontSize="18" LineHeight="24"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
                                            IsVisible="{Binding #FieldArtwork.Source, Converter={x:Static converters:ObjectConverters.IsNull}}" />
                             </Panel>
@@ -219,7 +222,10 @@
                         </Grid>
                     </DataTemplate></ListBox.ItemTemplate>
                 </ListBox>
-                <ProgressBar IsVisible="{Binding !SaveEditor.IsLoaded}" IsIndeterminate="True" Height="3" Width="110" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <StackPanel Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !SaveEditor.IsLoaded, FallbackValue=False}">
+                    <TextBlock Classes="menuMeta" Text="{Binding SaveEditor.Progress.Message}" TextAlignment="Center" TextWrapping="Wrap" />
+                    <ProgressBar Height="3" Width="110" IsIndeterminate="True" HorizontalAlignment="Center" />
+                </StackPanel>
                 <TextBlock Classes="menuMeta" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding SaveEditor.HasNoSearchResults}" Text="{Binding Loc[SaveFieldNoResults]}" />
             </Grid>
         </Grid>

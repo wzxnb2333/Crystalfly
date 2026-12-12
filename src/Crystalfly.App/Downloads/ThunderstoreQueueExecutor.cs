@@ -24,13 +24,14 @@ public sealed class ThunderstoreQueueExecutor(IDownloadQueueExecutor fallback, T
         }
         var plan = GetPlan(group);
         long completed = 0;
-        var total = plan.Packages.Sum(package => package.Version.FileSize);
-        if (plan.Packages.Count <= 1)
+        var packages = plan.PackagesToFetch;
+        var total = packages.Sum(package => package.Version.FileSize);
+        if (packages.Count <= 1)
         {
             await networkGate.WaitAsync(cancellationToken);
             try
             {
-                foreach (var package in plan.Packages)
+                foreach (var package in packages)
                 {
                     progress.Report(new(completed, total, 0, package.Package.FullName));
                     await store.GetAsync(package, networkPolicy.IsOffline, cancellationToken,
@@ -44,7 +45,7 @@ public sealed class ThunderstoreQueueExecutor(IDownloadQueueExecutor fallback, T
         }
 
         await Parallel.ForEachAsync(
-            plan.Packages,
+            packages,
             new ParallelOptions
             {
                 MaxDegreeOfParallelism = 3,
@@ -103,7 +104,7 @@ public sealed class ThunderstoreQueueExecutor(IDownloadQueueExecutor fallback, T
             Items = [new DownloadQueueItem
             {
                 Id = id + ":closure", Kind = DownloadQueueItemKind.Mod, PackageId = Prefix + id,
-                Name = title, LoaderId = "bepinex-silksong", Version = "", SizeBytes = plan.Packages.Sum(item => item.Version.FileSize)
+                Name = title, LoaderId = "bepinex-silksong", Version = "", SizeBytes = plan.PackagesToFetch.Sum(item => item.Version.FileSize)
             }]
         };
     }

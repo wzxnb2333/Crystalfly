@@ -1,4 +1,5 @@
 using Crystalfly.Core.Configuration;
+using Crystalfly.Core.Models;
 
 namespace Crystalfly.Core.Tests.Configuration;
 
@@ -75,6 +76,28 @@ public sealed class AppConfigServiceTests : IDisposable
         AppConfigService.SetDouble(document, AppConfigService.AccessibilitySection, AppConfigService.ReducedCameraShakeKey, 0.35);
 
         Assert.Equal("0.35", document.GetValue(AppConfigService.AccessibilitySection, AppConfigService.ReducedCameraShakeKey));
+    }
+
+    [Fact]
+    public async Task Config_path_matches_each_game_and_HK_read_only_fallback_without_changing_files()
+    {
+        var data = Path.Combine(directory, "game", "hollow_knight_Data");
+        Directory.CreateDirectory(data);
+        var primary = Path.Combine(data, "Config.ini");
+        const string content = "[Accessibility]\nCameraShakeMultiplier=0.5\n";
+        await File.WriteAllTextAsync(primary, content);
+        var localLow = Path.Combine(directory, "isolated");
+        Assert.Equal(primary, await AppConfigService.ResolvePathAsync(Path.Combine(directory, "game"), localLow, GameId.HollowKnight));
+        Assert.Equal(Path.Combine(localLow, "AppConfig.ini"),
+            await AppConfigService.ResolvePathAsync(Path.Combine(directory, "game"), localLow, GameId.Silksong));
+        File.SetAttributes(primary, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Equal(Path.Combine(localLow, "AppConfig.ini"),
+                await AppConfigService.ResolvePathAsync(Path.Combine(directory, "game"), localLow, GameId.HollowKnight));
+            Assert.Equal(content, await File.ReadAllTextAsync(primary));
+        }
+        finally { File.SetAttributes(primary, FileAttributes.Normal); }
     }
 
     public void Dispose()

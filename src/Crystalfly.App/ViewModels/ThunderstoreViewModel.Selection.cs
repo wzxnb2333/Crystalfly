@@ -37,7 +37,7 @@ public sealed partial class ThunderstoreViewModel
 
     private bool CanPreviewSelected() => !IsLoading && HasSelectedPackages && GetAvailableInstallTargets().Count > 0;
     [RelayCommand(CanExecute = nameof(CanPreviewSelected))]
-    private Task PreviewSelectedAsync() => RunAsync(async () =>
+    private Task PreviewSelectedAsync() => RunAsync("LoadingInstallPlan", ModCount(selectedPackages.Count), async () =>
     {
         var target = GetAvailableInstallTargets().FirstOrDefault(item => item.Id == getTarget()?.Id)
             ?? GetAvailableInstallTargets().FirstOrDefault() ?? throw new InvalidOperationException(loc["NoInstance"]);
@@ -58,7 +58,7 @@ public sealed partial class ThunderstoreViewModel
 
     public async Task SelectInstallTargetAsync(InstanceRecord target)
     {
-        await RunAsync(async () =>
+        await RunAsync("LoadingInstallPlan", target.Name, async () =>
         {
             if (pendingPlan is null || !GetAvailableInstallTargets().Contains(target)
                 || launchRepairTarget is not null && target != launchRepairTarget)
@@ -68,7 +68,7 @@ public sealed partial class ThunderstoreViewModel
             var state = await new ThunderstoreInstallService(target, store).ReadStateAsync();
             if (expected != generation || pendingPlan is null) return;
             var plan = new ThunderstoreDependencyResolver(catalog ?? throw new InvalidOperationException(loc["TsCatalogRequired"]))
-                .Resolve(target.GameId, target.BuildId, requests, state.Packages);
+                .Resolve(target.GameId, target.BuildId, requests, state.Packages, dependencyRepair: launchRepairTarget is not null);
             pendingPlan = WithPresetState(plan, installPreset);
             installTarget = target;
             pendingTarget = target.Id;

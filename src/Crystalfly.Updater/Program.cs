@@ -25,7 +25,9 @@ internal static class Program
             or InvalidOperationException
             or System.ComponentModel.Win32Exception)
         {
-            Console.Error.WriteLine(exception.Message);
+            Console.Error.WriteLine(System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                ? Crystalfly.Localization.ErrorTextLocalizer.ForException(exception)
+                : exception.Message);
             return 1;
         }
     }

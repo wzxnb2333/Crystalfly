@@ -3,6 +3,13 @@ namespace Crystalfly.Updater.Tests;
 public sealed class UpdaterOptionsTests
 {
     [Fact]
+    public void Invalid_options_resolve_chinese_errors_from_the_updater_resource()
+    {
+        var error = Assert.Throws<ArgumentException>(() => UpdaterOptions.Parse(["--parent-pid", "0"]));
+        Assert.Equal("--parent-pid 必须是正整数。", Crystalfly.Localization.ErrorTextLocalizer.ForException(error));
+    }
+
+    [Fact]
     public void Parse_accepts_required_arguments_and_optional_restart()
     {
         string[] args =

@@ -137,7 +137,11 @@ public sealed class SharedGameContentStoreTests : IDisposable
         Assert.False(target.UsesSharedContent);
         Assert.True(store.HasManagedLinks(target.RootPath, default));
         using (File.Open(moved, FileMode.Open, FileAccess.Read, FileShare.None))
-            await Assert.ThrowsAnyAsync<IOException>(() => store.MaterializeAsync(target));
+        {
+            // Windows can report a sharing violation or access denied for replacement of a protected link.
+            var failure = await Record.ExceptionAsync(() => store.MaterializeAsync(target));
+            Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
+        }
         Assert.True((await InstanceSidecar.LoadAsync(target.RootPath))!.UsesSharedContent);
         Assert.Equal(SharedGameContentStore.Identity(Resource(source)), SharedGameContentStore.Identity(moved));
         using var canceled = new CancellationTokenSource();
@@ -168,7 +172,10 @@ public sealed class SharedGameContentStoreTests : IDisposable
         var clone = await InstanceCloneService.CloneAsync(source.RootPath, "clone", "clone");
         Assert.NotEqual(SharedGameContentStore.Identity(Resource(source)), SharedGameContentStore.Identity(Resource(clone)));
         Assert.False(clone.UsesSharedContent);
+        Assert.Equal(1u, SharedGameContentStore.LinkCount(Resource(clone)));
+        var originalHash = await HashAsync(Resource(source));
         await File.WriteAllTextAsync(Resource(clone), "private");
+        Assert.Equal(originalHash, await HashAsync(Resource(source)));
         Assert.Equal(SharedGameContentStore.Identity(external), SharedGameContentStore.Identity(Resource(source)));
     }
 

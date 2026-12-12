@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
 using Crystalfly.Core.Saves;
 using Crystalfly.Core.Serialization;
@@ -8,6 +9,37 @@ namespace Crystalfly.Core.Tests.Transactions;
 
 public sealed class FileTransactionTests
 {
+    [Theory]
+    [InlineData("local-low/AppConfig.ini", true)]
+    [InlineData("local-low/AppConfig.ini", false)]
+    [InlineData("local-low/AppConfig.ini.bak", true)]
+    [InlineData("local-low/AppConfig.ini.bak", false)]
+    public async Task Configuration_commit_preserves_late_changes_and_rolls_back_earlier_files(
+        string changed, bool existed)
+    {
+        using var test = new TestDirectory();
+        var staging = test.CreateDirectory("staging");
+        var target = test.CreateDirectory("target");
+        var journals = test.CreateDirectory("journals");
+        test.CreateDirectory("staging", "local-low");
+        test.CreateDirectory("target", "local-low");
+        var originals = new Dictionary<string, string?>();
+        foreach (var file in new[] { "display-settings.json", "display-settings.json.bak",
+            "local-low/AppConfig.ini", "local-low/AppConfig.ini.bak" })
+        {
+            await File.WriteAllTextAsync(Path.Combine(staging, file), "editor-" + file);
+            originals[file] = file == changed && !existed ? null : Sha256("old-" + file);
+            await File.WriteAllTextAsync(Path.Combine(target, file), file == changed ? "external" : "old-" + file);
+        }
+
+        await Assert.ThrowsAsync<GameConfigurationChangedException>(() =>
+            FileTransaction.ApplyConfigurationAsync(staging, target, journals, originals, default));
+
+        foreach (var file in originals.Keys)
+            Assert.Equal(file == changed ? "external" : "old-" + file, await File.ReadAllTextAsync(Path.Combine(target, file)));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(journals));
+    }
+
     [Fact]
     public async Task Save_commit_detects_a_cloud_replacement_after_staging_and_restores_its_exact_bytes()
     {

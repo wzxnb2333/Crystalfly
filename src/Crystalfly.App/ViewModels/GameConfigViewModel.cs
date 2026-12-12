@@ -32,7 +32,7 @@ public sealed partial class ConfigEntryViewModel : ObservableObject
 }
 
 /// <summary>
-/// Edits an instance's <c>AppConfig.ini</c>. Known accessibility settings are exposed as typed
+/// Edits an instance's game INI configuration. Known accessibility settings are exposed as typed
 /// sliders while every section/key/value is also available in an advanced editable list. The
 /// sliders and advanced rows share the same values. Each original row keeps its position in
 /// the loaded INI so comments, empty sections and duplicate keys survive an edit.
@@ -42,9 +42,11 @@ public sealed partial class GameConfigViewModel : ViewModelBase
     private readonly string configPath;
     private GameConfigurationEdit? edit;
     private long revision;
+    private readonly string? legacyConfigPath;
+    private IniDocument document = new();
     private bool suppressDirty;
 
-    /// <summary>Absolute path of the <c>AppConfig.ini</c> being edited.</summary>
+    /// <summary>Absolute path of the game INI file being edited.</summary>
     public string ConfigPath => configPath;
 
     [ObservableProperty]
@@ -63,30 +65,49 @@ public sealed partial class GameConfigViewModel : ViewModelBase
 
     public bool CanSave => IsDirty;
 
-    public GameConfigViewModel(string configPath, GameId gameId = GameId.HollowKnight, string? displaySettingsPath = null)
+    public GameConfigViewModel(string configPath, GameId gameId = GameId.HollowKnight,
+        string? displaySettingsPath = null, string? legacyConfigPath = null)
     {
         this.configPath = configPath;
         this.gameId = gameId;
+        this.legacyConfigPath = legacyConfigPath;
         DisplaySettingsPath = displaySettingsPath ?? Path.ChangeExtension(configPath, ".display.json");
     }
 
     public double ReducedCameraShake
     {
-        get => GetAccessibility(AppConfigService.ReducedCameraShakeKey);
-        set => SetAccessibility(AppConfigService.ReducedCameraShakeKey, value);
+        get => GetAccessibility(CameraShakeKey, IsSilksong ? 0.2 : 1);
+        set => SetAccessibility(CameraShakeKey, value);
     }
 
     public double ReducedControllerRumble
     {
-        get => GetAccessibility(AppConfigService.ReducedControllerRumbleKey);
-        set => SetAccessibility(AppConfigService.ReducedControllerRumbleKey, value);
+        get => GetAccessibility(ControllerRumbleKey, IsSilksong ? 0.4 : 1);
+        set => SetAccessibility(ControllerRumbleKey, value);
     }
+
+    private string CameraShakeKey => IsSilksong
+        ? AppConfigService.ReducedCameraShakeKey : AppConfigService.CameraShakeMultiplierKey;
+
+    private string ControllerRumbleKey => IsSilksong
+        ? AppConfigService.ReducedControllerRumbleKey : AppConfigService.ControllerRumbleMultiplierKey;
 
     /// <summary>Loads (or reloads) the document from disk and rebuilds the editors.</summary>
     public async Task LoadAsync(CancellationToken cancellationToken = default)
     {
         edit = await GameConfigurationEdit.LoadAsync(configPath, DisplaySettingsPath, gameId, cancellationToken);
         var display = edit.Display;
+        document = edit.Document;
+        var original = document.ToString();
+        if (!IsSilksong)
+        {
+            if (!edit.HasIniFile && legacyConfigPath is not null
+                && !string.Equals(configPath, legacyConfigPath, StringComparison.OrdinalIgnoreCase))
+            {
+                document = await AppConfigService.LoadAsync(legacyConfigPath, cancellationToken);
+            }
+            NormalizeHollowKnightAccessibility(document);
+        }
         suppressDirty = true;
         try
         {
@@ -96,9 +117,9 @@ public sealed partial class GameConfigViewModel : ViewModelBase
             WindowModeIndex = (int)display.WindowMode;
             FrameRateModeIndex = (int)display.FrameRateMode;
             FrameRateLimit = display.FrameRateLimit;
-            RebuildEntries(edit.Document);
+            RebuildEntries(document);
             RefreshAccessibilityProperties();
-            IsDirty = false;
+            IsDirty = original != document.ToString();
             IsLoaded = true;
         }
         finally
@@ -107,12 +128,28 @@ public sealed partial class GameConfigViewModel : ViewModelBase
         }
     }
 
+    private static void NormalizeHollowKnightAccessibility(IniDocument config)
+    {
+        foreach (var (oldKey, key) in new[]
+        {
+            (AppConfigService.ReducedCameraShakeKey, AppConfigService.CameraShakeMultiplierKey),
+            (AppConfigService.ReducedControllerRumbleKey, AppConfigService.ControllerRumbleMultiplierKey)
+        })
+        {
+            var value = config.GetValue(AppConfigService.AccessibilitySection, oldKey);
+            if (value is null) continue;
+            if (config.GetValue(AppConfigService.AccessibilitySection, key) is null)
+                config.SetValue(AppConfigService.AccessibilitySection, key, value);
+            config.Remove(AppConfigService.AccessibilitySection, oldKey);
+        }
+    }
+
     [RelayCommand]
     private Task SaveAsync(CancellationToken cancellationToken) => RunCommandAsync(async () =>
     {
         if (edit is not { } current) return;
         var saving = revision;
-        await current.SaveAsync(BuildDocument(current.Document), CreateDisplaySettings(), cancellationToken);
+        await current.SaveAsync(BuildDocument(document), CreateDisplaySettings(), cancellationToken);
         if (ReferenceEquals(edit, current) && revision == saving)
         {
             IsDirty = false;
@@ -169,9 +206,9 @@ public sealed partial class GameConfigViewModel : ViewModelBase
         string.Equals(entry.Section, AppConfigService.AccessibilitySection, StringComparison.OrdinalIgnoreCase)
         && string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase));
 
-    private double GetAccessibility(string key) =>
+    private double GetAccessibility(string key, double fallback) =>
         double.TryParse(AccessibilityRow(key)?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
-            ? value : 0;
+            ? value : fallback;
 
     private void SetAccessibility(string key, double value)
     {

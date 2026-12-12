@@ -46,7 +46,7 @@ public sealed partial class DownloadQueueGroupItemViewModel : ViewModelBase
 
     public string StageText => QueueDisplayText.Stage(localization, group.Stage, StateText);
 
-    public string? Error => group.Error;
+    public string? Error => group.Error is { } error ? localization.ErrorTextFor(error) : null;
 
     private bool HasUnmanagedExternalError
     {
@@ -190,6 +190,7 @@ public sealed class DownloadQueueItemViewModel : ViewModelBase
 {
     private DownloadQueueItem item;
     private LocalizationViewModel localization;
+    private string cultureName;
 
     public DownloadQueueItemViewModel(
         DownloadQueueItem item,
@@ -197,6 +198,7 @@ public sealed class DownloadQueueItemViewModel : ViewModelBase
     {
         this.item = item ?? throw new ArgumentNullException(nameof(item));
         this.localization = localization ?? throw new ArgumentNullException(nameof(localization));
+        cultureName = localization.Culture.Name;
     }
 
     public string Id => item.Id;
@@ -209,7 +211,7 @@ public sealed class DownloadQueueItemViewModel : ViewModelBase
 
     public string StageText => QueueDisplayText.Stage(localization, item.Stage, StateText);
 
-    public string? Error => item.Error;
+    public string? Error => item.Error is { } error ? localization.ErrorTextFor(error) : null;
 
     public double Progress => item.Progress;
 
@@ -245,9 +247,11 @@ public sealed class DownloadQueueItemViewModel : ViewModelBase
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(valueLocalization);
         var previous = item;
-        var sameLocalization = ReferenceEquals(localization, valueLocalization);
+        var sameLocalization = ReferenceEquals(localization, valueLocalization)
+            && cultureName == valueLocalization.Culture.Name;
         item = value;
         localization = valueLocalization;
+        cultureName = valueLocalization.Culture.Name;
         if (sameLocalization
             && string.Equals(previous.Name, value.Name, StringComparison.Ordinal)
             && string.Equals(previous.Version, value.Version, StringComparison.Ordinal)
@@ -291,6 +295,9 @@ internal static class QueueDisplayText
             "Starting" => localization["QueueStageStarting"],
             "Downloading" => localization["QueueStateTransferring"],
             "Retrying" => localization["QueueStageRetrying"],
+            "Waiting to retry" => localization["QueueStageWaitingToRetry"],
+            "Waiting for network" => localization["QueueStateWaitingForNetwork"],
+            "Paused" => localization["QueueStatePaused"],
             "Waiting for game exit" => localization["QueueStateWaitingForGameExit"],
             "Waiting for Steam login" => localization["QueueStateWaitingForSteamLogin"],
             "Installing" => localization["QueueStateInstalling"],

@@ -41,117 +41,95 @@ public sealed class GitHubDownloadRouteHandler : DelegatingHandler
     {
     }
 
+    // Limit the wait for headers only when another route is available.
+    public TimeSpan? AttemptTimeout { get; init; }
+
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
-        if (request.RequestUri is not { } originalUri)
-        {
+        var selected = route();
+        if (selected == GitHubDownloadRoute.Direct || request.RequestUri is not { } original
+            || !IsPublicGitHubUri(original) || !CanMirror(request))
             return await base.SendAsync(request, cancellationToken);
-        }
 
-        GitHubDownloadRoute selectedRoute = route();
-        if (selectedRoute == GitHubDownloadRoute.Auto)
+        var automatic = selected == GitHubDownloadRoute.Auto;
+        GitHubDownloadRoute[] candidates = automatic
+            ? GetAutoRoutes().ToArray() : [selected, GitHubDownloadRoute.Direct];
+        for (var i = 0; i < candidates.Length; i++)
         {
-            return await SendAutoAsync(request, originalUri, cancellationToken);
-        }
-
-        request.RequestUri = Rewrite(originalUri, selectedRoute);
-        bool mirrorRequest = selectedRoute != GitHubDownloadRoute.Direct
-            && request.RequestUri != originalUri;
-
-        if (!mirrorRequest || !CanRetryWithoutMirror(request))
-        {
-            return await base.SendAsync(request, cancellationToken);
-        }
-
-        try
-        {
-            HttpResponseMessage response = await base.SendAsync(request, cancellationToken);
-            if (!ShouldFallbackToDirect(response.StatusCode))
+            cancellationToken.ThrowIfCancellationRequested();
+            var candidate = candidates[i];
+            var canRetry = i + 1 < candidates.Length;
+            using var attempt = canRetry && AttemptTimeout.HasValue
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+            if (AttemptTimeout is { } timeout) attempt?.CancelAfter(timeout);
+            using var outgoing = CloneWithUri(request, Rewrite(original, candidate));
+            try
             {
+                var response = await base.SendAsync(outgoing, attempt?.Token ?? cancellationToken);
+                if ((candidate != GitHubDownloadRoute.Direct && IsMirrorErrorPage(request, response))
+                    || (canRetry && ShouldRetry(response.StatusCode)))
+                {
+                    response.Dispose();
+                    continue;
+                }
+                if (automatic && response.IsSuccessStatusCode)
+                {
+                    preferredAutoRoute = candidate;
+                    routePreference?.SetPreferred(candidate);
+                }
                 return response;
             }
-
-            response.Dispose();
+            catch (HttpRequestException ex) when (canRetry && ex is not OfflineModeException) { }
+            catch (OperationCanceledException ex) when (attempt?.IsCancellationRequested == true
+                && !cancellationToken.IsCancellationRequested && ex is not OfflineTransitionException) { }
         }
-        catch (HttpRequestException)
-        {
-            // A reverse proxy can fail while creating the HTTPS tunnel and never
-            // produce an HTTP response. Retry the original endpoint below.
-        }
-
-        return await base.SendAsync(CloneWithUri(request, originalUri), cancellationToken);
+        throw new HttpRequestException("All GitHub download routes failed.");
     }
 
     public static Uri Rewrite(Uri uri, GitHubDownloadRoute route)
     {
         ArgumentNullException.ThrowIfNull(uri);
-
-        string? prefix = GetMirrorPrefix(route);
-        if (prefix is null || !uri.IsAbsoluteUri || !IsGitHubHost(uri.Host))
-        {
-            return uri;
-        }
-
-        return new Uri(prefix + uri.AbsoluteUri, UriKind.Absolute);
+        var prefix = GetMirrorPrefix(route);
+        return prefix is not null && IsPublicGitHubUri(uri)
+            ? new Uri(prefix + uri.AbsoluteUri, UriKind.Absolute) : uri;
     }
 
-    private static bool IsGitHubHost(string host) =>
-        host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
-        host.Equals("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase);
-
-    private static bool CanRetryWithoutMirror(HttpRequestMessage request) =>
-        (request.Method == HttpMethod.Get || request.Method == HttpMethod.Head)
-        && request.Content is null;
-
-    private async Task<HttpResponseMessage> SendAutoAsync(
-        HttpRequestMessage request,
-        Uri originalUri,
-        CancellationToken cancellationToken)
+    private static bool IsPublicGitHubUri(Uri uri)
     {
-        if (!CanRetryWithoutMirror(request) || !IsGitHubHost(originalUri.Host))
-        {
-            request.RequestUri = originalUri;
-            return await base.SendAsync(request, cancellationToken);
-        }
+        if (!uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort
+            || uri.UserInfo.Length != 0) return false;
+        var host = uri.IdnHost;
+        if (host is not ("github.com" or "www.github.com" or "api.github.com" or "codeload.github.com"
+            or "gist.github.com" or "raw.github.com")
+            && !host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase)
+            && !host.EndsWith(".github.io", StringComparison.OrdinalIgnoreCase)) return false;
 
-        HttpRequestException? lastException = null;
-        HttpResponseMessage? lastFallbackResponse = null;
-        foreach (GitHubDownloadRoute candidate in GetAutoRoutes())
-        {
-            Uri candidateUri = Rewrite(originalUri, candidate);
-            try
-            {
-                HttpResponseMessage response = await base.SendAsync(
-                    CloneWithUri(request, candidateUri),
-                    cancellationToken);
-                if (!ShouldFallbackToDirect(response.StatusCode))
-                {
-                    lastFallbackResponse?.Dispose();
-                    if (response.IsSuccessStatusCode)
-                    {
-                        preferredAutoRoute = candidate;
-                        routePreference?.SetPreferred(candidate);
-                    }
-                    return response;
-                }
+        // Custom sources and release assets can contain tokens or signed query strings.
+        return uri.Query.Length == 0 || uri.Query[1..].Split('&').All(part =>
+            part.Split('=', 2)[0] is "ref" or "raw" or "download" or "page" or "per_page"
+                or "v" or "size" or "s" or "sha" or "path" or "recursive" or "plain");
+    }
 
-                lastFallbackResponse?.Dispose();
-                lastFallbackResponse = response;
-            }
-            catch (HttpRequestException exception)
-            {
-                lastException = exception;
-            }
-        }
+    private static readonly HashSet<string> PublicHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Accept", "Accept-Encoding", "Accept-Language", "User-Agent", "If-None-Match",
+        "If-Modified-Since", "If-Range", "Range", "Cache-Control", "Pragma", "X-GitHub-Api-Version"
+    };
 
-        if (lastFallbackResponse is not null)
-        {
-            return lastFallbackResponse;
-        }
+    private static bool CanMirror(HttpRequestMessage request) =>
+        (request.Method == HttpMethod.Get || request.Method == HttpMethod.Head)
+        && request.Content is null && request.Headers.All(header => PublicHeaders.Contains(header.Key));
 
-        throw lastException ?? new HttpRequestException("All GitHub download routes failed.");
+    private static bool IsMirrorErrorPage(HttpRequestMessage request, HttpResponseMessage response)
+    {
+        if (!response.IsSuccessStatusCode) return false;
+        var type = response.Content.Headers.ContentType?.MediaType;
+        // Some mirrors serve an HTML landing page or ignore the README's raw Accept header.
+        return string.Equals(type, "text/html", StringComparison.OrdinalIgnoreCase)
+            || (string.Equals(type, "application/json", StringComparison.OrdinalIgnoreCase)
+                && request.Headers.Accept.Any(value => value.MediaType == "application/vnd.github.raw+json"));
     }
 
     private IEnumerable<GitHubDownloadRoute> GetAutoRoutes()
@@ -191,9 +169,10 @@ public sealed class GitHubDownloadRouteHandler : DelegatingHandler
         _ => null
     };
 
-    private static bool ShouldFallbackToDirect(System.Net.HttpStatusCode statusCode) =>
+    private static bool ShouldRetry(System.Net.HttpStatusCode statusCode) =>
         statusCode is
             System.Net.HttpStatusCode.BadRequest or
+            System.Net.HttpStatusCode.Unauthorized or
             System.Net.HttpStatusCode.Forbidden or
             System.Net.HttpStatusCode.NotFound or
             System.Net.HttpStatusCode.RequestTimeout or

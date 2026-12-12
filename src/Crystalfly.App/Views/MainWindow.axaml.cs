@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -79,6 +79,7 @@ public partial class MainWindow : Window
             UpdateLaunchLayout(args.NewSize.Width);
             SpeedrunWorkspace.Margin = args.NewSize.Height < 700 ? new Thickness(0, 0, 0, 64) : default;
         };
+        InstalledModGraphView.FloatingInspector = InstalledModGraphInspector;
         InstalledModGraphHost.SizeChanged += (_, args) =>
             UpdateGraphInspectorBounds(InstalledModGraphInspector, InstalledModGraphInspectorScroll, args.NewSize.Height);
         CommunityRail.PropertyChanged += (_, args) =>
@@ -786,7 +787,7 @@ public partial class MainWindow : Window
 
             if (!viewModel.CanExecuteProtocolCommand(command, out string rejectionReason))
             {
-                viewModel.ErrorMessage = $"{viewModel.Loc["InvalidExternalCommand"]}: {rejectionReason}";
+                viewModel.ErrorMessage = $"{viewModel.Loc["InvalidExternalCommand"]}: {viewModel.Loc.ErrorTextFor(rejectionReason)}";
                 return;
             }
 
@@ -813,7 +814,7 @@ public partial class MainWindow : Window
             }
             if (!viewModel.CanExecuteProtocolCommand(command, out rejectionReason))
             {
-                viewModel.ErrorMessage = $"{viewModel.Loc["InvalidExternalCommand"]}: {rejectionReason}";
+                viewModel.ErrorMessage = $"{viewModel.Loc["InvalidExternalCommand"]}: {viewModel.Loc.ErrorTextFor(rejectionReason)}";
                 return;
             }
 
@@ -912,7 +913,7 @@ public partial class MainWindow : Window
             viewModel.Loc[running ? "WindowClose" : "Cancel"],
             viewModel.Loc["DoNotRemindLaunchWarnings"],
             canForce,
-            viewModel.Loc["RepairDependencies"],
+            viewModel.Loc["CompleteDependencies"],
             viewModel.CanRepairLaunchDependencies(repairTarget, repairIssues));
         try
         {
@@ -926,9 +927,11 @@ public partial class MainWindow : Window
             var result = await launchIssuesDialogTask;
             if (result?.RepairDependencies == true)
             {
-                if (DataContext == viewModel && !closeRequested
+                if (DataContext == viewModel && !closeRequested && viewModel.CanNavigate
+                    && string.Equals(launchRoot, viewModel.VersionRoot, StringComparison.OrdinalIgnoreCase)
+                    && repairIssues.SequenceEqual(viewModel.LaunchPreflight.Issues)
                     && viewModel.CanRepairLaunchDependencies(repairTarget, repairIssues))
-                    await PreviewLaunchDependencyRepairAsync(viewModel, repairTarget!, repairIssues);
+                    await viewModel.CompleteLaunchDependenciesAsync(repairTarget!, repairIssues);
                 return;
             }
             if (result is null || !result.ForceLaunch || !canForce || !LaunchTargetStillCurrent()

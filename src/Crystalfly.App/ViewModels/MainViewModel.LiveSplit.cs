@@ -28,7 +28,7 @@ public partial class MainViewModel
             }
             normalized = validPath;
         }
-        return RunInstanceMutationAsync(async record =>
+        return RunInstanceMutationAsync("LoadingSplits", Path.GetFileName(normalized) ?? Loc["LoadingUnbind"], async record =>
         {
             var current = await InstanceSidecar.LoadAsync(record.RootPath, lifetimeCancellation.Token);
             if (current is null || current.Id != record.Id || current.GameId != record.GameId

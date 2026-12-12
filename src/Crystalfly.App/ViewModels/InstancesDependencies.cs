@@ -14,6 +14,7 @@ internal sealed record InstancesDependencies(
     Func<bool> GetCanNavigate,
     Func<bool> GetIsBusy,
     Action<bool> SetIsBusy,
+    LoadingProgress Loading,
     Func<bool> IsMutationBlocked,
     Func<string, Func<CancellationToken, Task>, CancellationToken, Task> RunCoordinated,
     Func<string, CancellationToken, ValueTask<InstanceDeletionConditions>> EvaluateDeletionConditions,
@@ -44,4 +45,5 @@ internal sealed record InstancesDependencies(
     Action NotifyOperationCompleted,
     bool AutoRequestGameDirectoryDiscovery,
     CancellationToken LifetimeCancellation,
-    Func<bool>? IsStoragePageVisible = null);
+    Func<bool>? IsStoragePageVisible = null,
+    Action<string>? InstanceDeleted = null);

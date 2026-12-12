@@ -248,7 +248,7 @@ public sealed partial class ThunderstoreViewModel
         finally { projecting = false; }
     }
 
-    private string PlanText(ThunderstoreInstallPlan plan) => string.Join(Environment.NewLine, plan.Packages.Select(item =>
+    private string PlanText(ThunderstoreInstallPlan plan) => string.Join(Environment.NewLine, plan.PackagesToFetch.Select(item =>
         $"{DisplayName(item.Package.FullName, item.Package.Name)} ({item.Package.FullName})  {PlanVersionChange(item)}"));
 
     private void ResetDocument()

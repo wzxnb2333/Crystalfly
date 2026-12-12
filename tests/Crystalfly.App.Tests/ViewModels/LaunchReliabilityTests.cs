@@ -120,6 +120,59 @@ public sealed class LaunchReliabilityTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Confirmed_protocol_launch_cannot_discard_another_instances_config_draft()
+    {
+        var first = CreateInstance();
+        var second = first with
+        {
+            Id = "second", Name = "Second", RootPath = Path.Combine(Path.GetDirectoryName(first.RootPath)!, "Second")
+        };
+        Directory.CreateDirectory(Path.Combine(second.RootPath, "hollow_knight_Data"));
+        File.WriteAllText(Path.Combine(second.RootPath, "hollow_knight.exe"), "game");
+        File.WriteAllText(Path.Combine(second.RootPath, "hollow_knight_Data", "globalgamemanagers"), "data");
+        Directory.CreateDirectory(Path.Combine(GetStateRoot(second), "local-low"));
+        await InstanceSidecar.SaveAsync(first);
+        await InstanceSidecar.SaveAsync(second);
+        var launches = 0;
+        await using var model = CreateViewModel(first, () => { launches++; return Task.CompletedTask; });
+        model.Instances.Instances.Add(model.SelectedInstance!);
+        model.Instances.Instances.Add(new InstanceItemViewModel(second, second.BuildId, "Vanilla", 0));
+        model.SelectPageCommand.Execute("Manage");
+        model.SelectManageTabCommand.Execute("Config");
+        await UiInteraction.UntilAsync(() => model.GameConfig?.IsLoaded == true);
+        var draft = model.GameConfig!;
+        draft.UseDisplaySettings = true;
+        draft.DisplayWidth = 2560;
+        var window = new MainWindow { Width = 1100, Height = 720 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            window.ResumeExternalCommands();
+            window.EnqueueExternalMessage($"crystalfly://instance/launch?id={second.Id}");
+            await UiInteraction.UntilAsync(() => window.GetVisualDescendants().OfType<ConfirmationDialogView>().Any());
+            var prompt = Assert.Single(window.GetVisualDescendants().OfType<ConfirmationDialogView>());
+            var confirmation = Assert.IsType<ConfirmationDialogViewModel>(prompt.DataContext);
+            Assert.Contains(second.Name, confirmation.Target);
+            UiInteraction.Click(window, prompt.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.Command == confirmation.ConfirmCommand));
+            await UiInteraction.UntilAsync(() => !model.IsExternalCommandRunning && !model.IsBusy
+                && (launches > 0 || !string.IsNullOrEmpty(model.ErrorMessage)) && !prompt.IsAttachedToVisualTree());
+            Assert.Equal(0, launches);
+            Assert.Equal(first.Id, model.SelectedInstance?.Id);
+            Assert.Same(draft, model.GameConfig);
+            Assert.True(draft.IsDirty);
+            Assert.Equal(2560, draft.DisplayWidth);
+            Assert.Equal(model.Loc["ConfigSaveBeforeLaunch"], model.ErrorMessage);
+        }
+        finally
+        {
+            typeof(MainWindow).GetField("closeAfterDispose", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Protocol_launch_unlocks_navigation_after_registration_but_remains_serial_until_exit()
     {
         var record = CreateInstance();
@@ -822,6 +875,58 @@ public sealed class LaunchReliabilityTests : IDisposable
             record.GameId == GameId.Silksong ? "games/silksong/instances" : "instances", record.Id);
 
     [Theory]
+    [InlineData(TransactionState.Applying, false)]
+    [InlineData(TransactionState.Applying, true)]
+    [InlineData(TransactionState.NeedsAttention, true)]
+    public async Task Launch_recovers_interrupted_configuration_or_stops_before_process_creation(
+        TransactionState state, bool movedOriginal)
+    {
+        var record = CreateInstance();
+        var root = GetStateRoot(record);
+        var path = GameDisplaySettingsStore.GetPath(root);
+        await GameDisplaySettingsStore.SaveAsync(path, new() { Enabled = true, Width = 1920, Height = 1080 }, record.GameId);
+        var id = Guid.NewGuid().ToString("N");
+        var restore = Path.Combine(root, ".configuration-transactions", id);
+        var backup = Path.Combine(restore, "backup", Path.GetFileName(path));
+        Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+        File.Move(path, backup);
+        await GameDisplaySettingsStore.SaveAsync(path, new() { Enabled = true, Width = 2560, Height = 1440 }, record.GameId);
+        static string FileHash(string file) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)));
+        var journal = Path.Combine(restore, "journal.json");
+        await AtomicJsonStore.WriteAsync(journal, new TransactionJournal
+        {
+            Id = id, Operation = "game-configuration", State = state, CreatedAt = DateTimeOffset.UtcNow,
+            RootPath = root, RestorePointPath = restore, BackupPaths = new Dictionary<string, string> { [path] = backup },
+            Changes = [new TransactionFileChange
+            {
+                RelativePath = Path.GetFileName(path), BackupRelativePath = "backup/" + Path.GetFileName(path),
+                OriginalSha256 = FileHash(backup), AppliedSha256 = FileHash(path), MovedOriginal = movedOriginal
+            }]
+        });
+        ProcessStartInfo? attempted = null;
+        await using var model = CreateViewModel(record, null, processStarter: info =>
+        {
+            attempted = info;
+            throw new InvalidOperationException("Stopped at the fixture process boundary.");
+        });
+        await model.LaunchGameCommand.ExecuteAsync(null);
+        if (state == TransactionState.NeedsAttention)
+        {
+            Assert.Null(attempted);
+            Assert.False(string.IsNullOrEmpty(model.ErrorMessage));
+            Assert.True(File.Exists(journal));
+            Assert.True(File.Exists(backup));
+            return;
+        }
+        Assert.NotNull(attempted);
+        Assert.Contains("1920", attempted.ArgumentList);
+        Assert.Contains("1080", attempted.ArgumentList);
+        Assert.DoesNotContain("2560", attempted.ArgumentList);
+        Assert.Equal(1920, (await GameDisplaySettingsStore.LoadAsync(path, record.GameId)).Width);
+        Assert.False(File.Exists(journal));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Launch_uses_persisted_instance_display_arguments_without_touching_real_preferences(bool useBackup)
@@ -840,7 +945,18 @@ public sealed class LaunchReliabilityTests : IDisposable
             launched = info;
             throw new InvalidOperationException("Stopped at the fixture process boundary.");
         });
+        var steps = new List<string>();
+        model.Loading.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(LoadingProgress.Detail)) steps.Add(model.Loading.Detail);
+        };
         await model.LaunchGameCommand.ExecuteAsync(null);
+        Assert.Contains(model.Loc["LoadingGameFiles"], steps);
+        Assert.Contains(model.Loc["LoadingSaves"], steps);
+        Assert.Contains(model.Loc["LoadingDisplay"], steps);
+        Assert.Contains(model.Loc["LoadingProcess"], steps);
+        Assert.Empty(model.Loading.Title);
+        Assert.Empty(model.Loading.Detail);
         Assert.NotNull(launched);
         Assert.Equal(["-screen-width", "2560", "-screen-height", "1440", "-screen-fullscreen", "0"], launched.ArgumentList);
         Assert.Equal(record.RootPath, launched.WorkingDirectory);

@@ -30,6 +30,11 @@ public sealed class GameDisplaySettingsUiTests
             });
             model = new MainViewModel(root, sharedLocalLowPathOverride: Path.Combine(root, "saves"));
             await model.InitializeAsync();
+            if (game == GameId.Silksong)
+            {
+                await model.SelectGameCommand.ExecuteAsync(game.ToString());
+                await model.WaitForGameInstanceRefreshAsync();
+            }
             var versionRoot = Path.Combine(root, "versions");
             var instanceRoot = Path.Combine(versionRoot, "fixture");
             Directory.CreateDirectory(instanceRoot);
@@ -75,11 +80,36 @@ public sealed class GameDisplaySettingsUiTests
             UiInteraction.Click(window, width);
             UiInteraction.Key(window, Key.Up, PhysicalKey.ArrowUp);
             Assert.Equal(1921, editor.DisplayWidth);
+            var shake = window.FindControl<Slider>("CameraShakeSlider")!;
+            shake.BringIntoView();
+            UiInteraction.Layout(window);
+            UiInteraction.Click(window, shake);
+            UiInteraction.Key(window, Key.Home, PhysicalKey.Home);
+            UiInteraction.Key(window, Key.Right, PhysicalKey.ArrowRight);
+            Assert.True(shake.IsFocused || shake.IsKeyboardFocusWithin);
+            var shakeValue = editor.ReducedCameraShake;
+            Assert.InRange(shakeValue, 0.001, 0.99);
             UiInteraction.Capture(window, $"display-{game}-{language}");
 
-            var save = window.FindControl<Button>("ConfigSaveButton")!;
-            save.BringIntoView();
+            // A new instance may have no advanced entries, so give the editor a real scroll range.
+            for (var i = 0; i < 4; i++)
+            {
+                editor.AddEntryCommand.Execute(null);
+                editor.Entries[^1].Key = $"DisplayTest{i}";
+            }
+            window.Width = window.MinWidth;
+            window.Height = window.MinHeight;
             UiInteraction.Layout(window);
+            var save = window.FindControl<Button>("ConfigSaveButton")!;
+            var reset = window.FindControl<Button>("ConfigResetButton")!;
+            var header = UiInteraction.Bounds(save, window);
+            Assert.Equal(header.Center.Y, UiInteraction.Bounds(reset, window).Center.Y);
+            Assert.True(header.Bottom < UiInteraction.Bounds(toggle, window).Top);
+            var editorScroll = window.FindControl<ScrollViewer>("ConfigEditorScroll")!;
+            editorScroll.ScrollToEnd();
+            UiInteraction.Layout(window);
+            Assert.True(editorScroll.Offset.Y > 0);
+            Assert.Equal(header, UiInteraction.Bounds(save, window));
             UiInteraction.Click(window, save);
             await UiInteraction.UntilAsync(() => !editor.IsDirty);
             var persisted = await GameDisplaySettingsStore.LoadAsync(editor.DisplaySettingsPath, game);
@@ -87,6 +117,13 @@ public sealed class GameDisplaySettingsUiTests
             Assert.Equal(1921, persisted.Width);
             Assert.Equal(GameWindowMode.Fullscreen, persisted.WindowMode);
             Assert.Equal(GameFrameRateMode.Limited, persisted.FrameRateMode);
+            var ini = await AppConfigService.LoadAsync(editor.ConfigPath);
+            Assert.Equal(shakeValue, AppConfigService.GetDouble(ini, "Accessibility",
+                game == GameId.HollowKnight ? "CameraShakeMultiplier" : "ReducedCameraShake", -1), 3);
+            Assert.Equal(game == GameId.HollowKnight
+                ? Path.Combine(instanceRoot, "hollow_knight_Data", "Config.ini")
+                : Path.Combine(versionRoot, ".crystalfly", "games", "silksong", "instances", "display-fixture", "local-low", "AppConfig.ini"),
+                editor.ConfigPath);
         }
         finally
         {

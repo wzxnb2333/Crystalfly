@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Net;
-using System.Net.Sockets;
 using Crystalfly.App.Services;
 using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
@@ -46,17 +44,8 @@ public sealed class SteamDownloadQueueExecutor(
             ? false
             : fallback.RequiresGameExit(item);
 
-    public bool IsTransient(Exception exception)
-    {
-        ArgumentNullException.ThrowIfNull(exception);
-        return exception is TimeoutException or TaskCanceledException or SocketException
-            || exception is HttpRequestException requestException
-                && (requestException.StatusCode is null
-                    or HttpStatusCode.RequestTimeout
-                    or HttpStatusCode.TooManyRequests
-                    || (int)requestException.StatusCode is >= 500 and <= 599)
-            || fallback.IsTransient(exception);
-    }
+    public bool IsTransient(Exception exception) =>
+        DownloadRetryPolicy.IsTransient(exception) || fallback.IsTransient(exception);
 
     public async Task TransferAsync(
         DownloadQueueGroup group,

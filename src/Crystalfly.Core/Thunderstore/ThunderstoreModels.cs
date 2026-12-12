@@ -74,6 +74,7 @@ public sealed record ThunderstoreResolvedPackage(ThunderstorePackage Package, Th
     string? PreviousVersion = null, bool Pinned = false)
 {
     public bool IsLocal { get; init; }
+    public bool KeepInstalled { get; init; }
     public bool? DesiredEnabled { get; init; }
     public bool? DesiredPinned { get; init; }
 }
@@ -81,6 +82,9 @@ public sealed record ThunderstoreInstallPlan(GameId GameId, string BuildId,
     IReadOnlyList<ThunderstoreResolvedPackage> Packages, IReadOnlyList<string> Warnings)
 {
     public IReadOnlyList<string> RequiredEnabled { get; init; } = [];
+    public bool IsDependencyRepair { get; init; }
+    [JsonIgnore] public IReadOnlyList<ThunderstoreResolvedPackage> PackagesToFetch =>
+        Packages.Where(item => !item.KeepInstalled).ToArray();
 }
 public sealed record ThunderstoreFileReceipt(string Path, string Sha256, bool IsConfiguration = false);
 public sealed record ThunderstoreInstalledPackage

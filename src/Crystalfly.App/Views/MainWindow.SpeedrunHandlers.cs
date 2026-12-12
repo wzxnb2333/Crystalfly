@@ -151,7 +151,7 @@ public partial class MainWindow
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = viewModel.Loc["LiveSplitFavoriteAdd"],
-            AllowMultiple = false,
+            AllowMultiple = true,
             FileTypeFilter =
             [
                 new FilePickerFileType(viewModel.Loc["LiveSplitFiles"])
@@ -160,15 +160,18 @@ public partial class MainWindow
                 }
             ]
         });
-        var path = files.FirstOrDefault()?.TryGetLocalPath();
-        if (string.IsNullOrWhiteSpace(path))
+        foreach (var file in files)
         {
-            return;
-        }
+            var path = file.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                continue;
+            }
 
-        if (!viewModel.TryAddLiveSplitFavorite(path))
-        {
-            viewModel.ErrorMessage = viewModel.Loc["LiveSplitFavoriteInvalid"];
+            if (!viewModel.TryAddLiveSplitFavorite(path))
+            {
+                viewModel.ErrorMessage = viewModel.Loc["LiveSplitFavoriteInvalid"];
+            }
         }
     }
 

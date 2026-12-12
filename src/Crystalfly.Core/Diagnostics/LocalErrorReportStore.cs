@@ -32,6 +32,17 @@ public sealed class LocalErrorReportStore(string directory)
         }
     }
 
+    public void MarkUploaded(Guid id)
+    {
+        lock (gate)
+        {
+            var report = Read(DateTimeOffset.UtcNow).FirstOrDefault(item => item.Id == id);
+            if (report is null || report.Uploaded) return;
+            AtomicJsonStore.WriteAsync(Path.Combine(directory, id.ToString("N") + ".json"),
+                report with { Uploaded = true }).GetAwaiter().GetResult();
+        }
+    }
+
     public IReadOnlyList<ErrorReport> Read(DateTimeOffset now)
     {
         lock (gate)

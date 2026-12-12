@@ -1,0 +1,36 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Crystalfly.App.ViewModels.Dialogs"
+             xmlns:u="https://irihi.tech/ursa"
+             x:Class="Crystalfly.App.Views.Dialogs.InstanceDeletionDialogView"
+             x:DataType="vm:InstanceDeletionDialogViewModel"
+             Width="520">
+    <UserControl.KeyBindings>
+        <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
+    </UserControl.KeyBindings>
+    <Grid Margin="16" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12" MaxHeight="480">
+        <TextBlock Classes="cfp-section-title" Margin="0,0,32,0" Text="{Binding Title}" TextWrapping="Wrap" />
+        <TextBlock Grid.Row="1" Text="{Binding Message}" TextWrapping="Wrap" />
+        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <TextBlock Classes="cfp-meta" Margin="0,0,12,0" Text="{Binding Target}" TextWrapping="Wrap" />
+        </ScrollViewer>
+        <Grid Grid.Row="3" ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <TextBlock Text="{Binding Prompt}" VerticalAlignment="Center" />
+            <TextBox Grid.Column="1" Classes="cfp-input" Text="{Binding Input, Mode=TwoWay}"
+                     u:FocusHelper.DialogFocusHint="True" AutomationProperties.Name="{Binding Prompt}">
+                <TextBox.KeyBindings>
+                    <KeyBinding Gesture="Enter" Command="{Binding EnterCommand}" />
+                </TextBox.KeyBindings>
+            </TextBox>
+        </Grid>
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Classes="cfp-secondary" Command="{Binding CancelCommand}" Content="{Binding CancelText}"
+                    MinWidth="96" AutomationProperties.Name="{Binding CancelText}" />
+            <Button Classes="cfp-secondary" IsVisible="{Binding IsSteam}"
+                    Command="{Binding UnregisterCommand}" Content="{Binding UnregisterText}"
+                    MinWidth="96" AutomationProperties.Name="{Binding UnregisterText}" />
+            <Button Classes="cfp-danger" Command="{Binding DeleteCommand}" Content="{Binding DeleteText}"
+                    MinWidth="96" AutomationProperties.Name="{Binding DeleteText}" />
+        </StackPanel>
+    </Grid>
+</UserControl>

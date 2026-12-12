@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using Crystalfly.Core.Catalog;
+using Crystalfly.Core.Configuration;
 using Crystalfly.Core.Models;
+using Crystalfly.Core.Networking;
 
 namespace Crystalfly.Core.Tests.Catalog;
 
@@ -65,15 +67,24 @@ public sealed class ModContentSourceTests : IDisposable
             Response("{\"body\":\"## Release\"}", "\"release-v1\""),
             new HttpResponseMessage(HttpStatusCode.NotModified),
             new HttpResponseMessage(HttpStatusCode.NotModified));
-        using var client = new HttpClient(handler);
+        var route = GitHubDownloadRoute.Direct;
+        using var client = new HttpClient(new GitHubDownloadRouteHandler(() => route, handler));
         var cacheRoot = Path.Combine(root, "etag-cache");
         var source = new ModContentSource(client, cacheRoot);
         var first = await source.LoadAsync(Manifest());
 
+        route = GitHubDownloadRoute.GhProxyOrg;
         var second = await source.LoadAsync(Manifest());
 
         Assert.Equal(ModContentLoadStatus.Remote, second.Status);
         Assert.Equal(first.Document!.ReadmeMarkdown, second.Document!.ReadmeMarkdown);
+        const string api = "https://api.github.com/repos/example/test/";
+        Assert.Equal(api + "readme", handler.Requests[0].Uri.AbsoluteUri);
+        Assert.Equal(api + "releases/latest", handler.Requests[1].Uri.AbsoluteUri);
+        Assert.Equal("https://gh-proxy.org/" + api + "readme", handler.Requests[2].Uri.AbsoluteUri);
+        Assert.Equal("https://gh-proxy.org/" + api + "releases/latest", handler.Requests[3].Uri.AbsoluteUri);
+        Assert.Equal("application/vnd.github.raw+json", handler.Requests[2].Accept);
+        Assert.Equal("application/vnd.github+json", handler.Requests[3].Accept);
         Assert.Equal("\"readme-v1\"", handler.Requests[2].IfNoneMatch);
         Assert.Equal("\"release-v1\"", handler.Requests[3].IfNoneMatch);
 
@@ -137,6 +148,7 @@ public sealed class ModContentSourceTests : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             Requests.Add(new RequestSnapshot(
                 request.RequestUri!,
+                request.Headers.Accept.ToString(),
                 request.Headers.IfNoneMatch.FirstOrDefault()?.ToString()));
             return Task.FromResult(responses.Dequeue());
         }
@@ -153,5 +165,5 @@ public sealed class ModContentSourceTests : IDisposable
         }
     }
 
-    private sealed record RequestSnapshot(Uri Uri, string? IfNoneMatch);
+    private sealed record RequestSnapshot(Uri Uri, string Accept, string? IfNoneMatch);
 }

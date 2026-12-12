@@ -5,15 +5,27 @@ using Crystalfly.Core.Serialization;
 
 namespace Crystalfly.Core.Instances;
 
+public enum InstanceCloneStage { Sharing, GameFiles, InstanceData, Registering }
+
+public readonly record struct InstanceCloneProgress(
+    InstanceCloneStage Stage, int Completed = 0, int Total = 0, string? FileName = null);
+
 public static class InstanceCloneService
 {
+    private sealed class ShareProgress(IProgress<InstanceCloneProgress> progress) : IProgress<(int Completed, int Total)>
+    {
+        public void Report((int Completed, int Total) value) =>
+            progress.Report(new(InstanceCloneStage.Sharing, value.Completed, value.Total));
+    }
+
     public static async Task<InstanceRecord> CloneAsync(
         string sourceRoot,
         string name,
         string instanceId,
         CancellationToken cancellationToken = default,
         bool shareContent = true,
-        bool customSpeedrun = false)
+        bool customSpeedrun = false,
+        IProgress<InstanceCloneProgress>? progress = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(instanceId);
 
@@ -59,8 +71,10 @@ public static class InstanceCloneService
         if (sourceRecord.GameId == GameId.Silksong && (Directory.Exists(clonedState) || File.Exists(clonedState)))
             throw new IOException("Clone save state already exists.");
         shareContent &= SharedGameContentStore.IsSupported(sourceRoot);
-        if (shareContent && !SharedGameContentStore.IsSteamDirectory(sourceRoot))
-            sourceRecord = await new SharedGameContentStore(versionRoot).OptimizeAsync(sourceRecord, cancellationToken);
+        var steamSource = SharedGameContentStore.IsSteamDirectory(sourceRoot);
+        if (shareContent && !steamSource)
+            sourceRecord = await new SharedGameContentStore(versionRoot).OptimizeAsync(sourceRecord, cancellationToken,
+                progress is null ? null : new ShareProgress(progress));
         var gamePublished = false;
         var metadataOwned = false;
         string? metadataHash = null;
@@ -68,10 +82,11 @@ public static class InstanceCloneService
         var stateOwned = false;
         try
         {
-            var sharedFiles = await CopyDirectoryAsync(sourceRoot, stagingRoot, cancellationToken, shareContent ? sourceRecord.GameId : null);
+            var sharedFiles = await CopyDirectoryAsync(sourceRoot, stagingRoot, cancellationToken,
+                progress, InstanceCloneStage.GameFiles, shareContent ? sourceRecord.GameId : null);
             if (copyGameState)
             {
-                await CopyDirectoryAsync(sourceState, stagingState, cancellationToken);
+                await CopyDirectoryAsync(sourceState, stagingState, cancellationToken, progress, InstanceCloneStage.InstanceData);
                 var snapshots = Path.Combine(stagingState, "snapshots");
                 if (Directory.Exists(snapshots))
                     foreach (var directory in Directory.EnumerateDirectories(snapshots))
@@ -110,6 +125,7 @@ public static class InstanceCloneService
                     LoadNormaliserSeconds = null,
                     SpeedrunLiveSplitPath = null
                 };
+            progress?.Report(new(InstanceCloneStage.Registering));
             await InstanceSidecar.SaveAtAsync(clone, stagingRoot, Path.Combine(stagingMetadata, "instance.json"), cancellationToken);
             metadataHash = await LocalLowDirectory.HashAsync(stagingMetadata, true, cancellationToken);
             if (copyGameState) stateHash = await LocalLowDirectory.HashAsync(stagingState, true, cancellationToken);
@@ -127,7 +143,9 @@ public static class InstanceCloneService
             }
             Directory.Move(stagingRoot, destinationRoot);
             gamePublished = true;
-            return shareContent && !clone.UsesSharedContent && !SharedGameContentStore.IsSteamDirectory(destinationRoot)
+            // Non-Steam sources were optimized before copying. Files rejected by the pool
+            // identity check must stay private, even when no other file was shared.
+            return shareContent && steamSource && !clone.UsesSharedContent && !SharedGameContentStore.IsSteamDirectory(destinationRoot)
                 ? await new SharedGameContentStore(versionRoot).OptimizeAsync(clone, cancellationToken)
                 : clone;
         }
@@ -153,6 +171,8 @@ public static class InstanceCloneService
         string sourceRoot,
         string destinationRoot,
         CancellationToken cancellationToken,
+        IProgress<InstanceCloneProgress>? progress,
+        InstanceCloneStage stage,
         GameId? sharedGame = null)
     {
         Directory.CreateDirectory(destinationRoot);
@@ -164,6 +184,7 @@ public static class InstanceCloneService
         }
 
         var sharedFiles = false;
+        var completed = 0;
         var marker = InstanceSidecar.GetMarkerPath(sourceRoot);
         var pool = sharedGame is { } id && OperatingSystem.IsWindows()
             ? new SharedGameContentStore(Directory.GetParent(sourceRoot)!.FullName).ReadPoolIdentities(cancellationToken, id)
@@ -178,12 +199,15 @@ public static class InstanceCloneService
                 continue;
             }
 
+            // Stream the existing enumeration without an extra traversal. Never surface save paths.
+            progress?.Report(new(stage, completed, FileName: stage == InstanceCloneStage.GameFiles ? Path.GetFileName(file) : null));
             var destination = Path.Combine(destinationRoot, Path.GetRelativePath(sourceRoot, file));
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             if (sharedGame is { } game && pool is not null && SharedGameContentStore.TryCloneFile(file, destination,
                     Path.GetRelativePath(sourceRoot, file), game, pool))
             {
                 sharedFiles = true;
+                completed++;
                 continue;
             }
             await using var input = new FileStream(
@@ -202,7 +226,9 @@ public static class InstanceCloneService
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
             await input.CopyToAsync(output, cancellationToken);
             await output.FlushAsync(cancellationToken);
+            completed++;
         }
+        if (completed > 0) progress?.Report(new(stage, completed));
         return sharedFiles;
     }
 
