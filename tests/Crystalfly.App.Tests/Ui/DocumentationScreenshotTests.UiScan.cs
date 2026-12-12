@@ -220,6 +220,7 @@ public sealed partial class DocumentationScreenshotTests
             AutomationProperties.GetName(button) == model.Loc["SpeedrunOpenReport"]
             || AutomationProperties.GetName(button) == model.Loc["SpeedrunCopyReportPath"]).ToArray();
         Assert.Equal(2, reportButtons.Length);
+        await UiInteraction.WaitForHitTargetsAsync(window, folder, delete, actions[0], actions[1], reportButtons[0], reportButtons[1]);
         Assert.Equal(ActionBounds(folder).Right, ActionBounds(actions[0]).Right);
         Assert.Equal(ActionBounds(delete).Right, ActionBounds(actions[1]).Right);
         Assert.Equal(ActionBounds(folder).Right, ActionBounds(reportButtons[0]).Right);
@@ -231,7 +232,7 @@ public sealed partial class DocumentationScreenshotTests
         Assert.Equal(model.Loc["SpeedrunLiveSplitChoose"], model.SpeedrunLiveSplitName);
         Assert.False(actions[1].IsVisible);
         model.SpeedrunReportPath = Path.Combine(original.RootPath, "verification.json");
-        UiInteraction.Layout(window);
+        await UiInteraction.WaitForHitTargetsAsync(window, delete, actions[0], reportButtons[1]);
         Assert.Equal(ActionBounds(delete).Right, ActionBounds(actions[0]).Right);
         Assert.Equal(ActionBounds(reportButtons[1]).Right, ActionBounds(actions[0]).Right);
         UiInteraction.Capture(window, "speedrun-livesplit-unbound");

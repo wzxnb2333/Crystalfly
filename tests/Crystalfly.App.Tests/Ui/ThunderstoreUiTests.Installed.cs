@@ -200,6 +200,9 @@ public sealed partial class ThunderstoreUiTests
             var tools = details.GetVisualDescendants().OfType<Button>()
                 .Where(button => Visible(button) && button.Classes.Contains("cfp-icon")).ToArray();
             Assert.Equal(6, tools.Length);
+            var enabledTools = tools.Where(tool => tool.IsEffectivelyEnabled).ToArray();
+            Assert.NotEmpty(enabledTools);
+            await UiInteraction.WaitForHitTargetsAsync(window, enabledTools);
             var viewport = UiInteraction.Bounds(details, window);
             var top = UiInteraction.Bounds(tools[0], window).Top;
             foreach (var tool in tools)

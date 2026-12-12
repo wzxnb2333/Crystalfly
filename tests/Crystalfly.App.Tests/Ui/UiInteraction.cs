@@ -20,10 +20,22 @@ internal static class UiInteraction
     public static Rect Bounds(Control control, Window window) =>
         new(control.TranslatePoint(default, window)!.Value, control.Bounds.Size);
 
+    private static bool Hits(Control control, Visual? hit) =>
+        hit == control || hit is not null && control.IsVisualAncestorOf(hit);
+
+    // Layout can already reflect a new selection while the renderer still hit-tests the previous frame.
+    public static Task WaitForHitTargetsAsync(Window window, params Control[] targets) =>
+        UntilAsync(() =>
+        {
+            Layout(window);
+            return targets.All(target => target.IsEffectivelyVisible && target.IsEffectivelyEnabled
+                && Hits(target, window.InputHitTest(Bounds(target, window).Center) as Visual));
+        });
+
     public static void Hit(Window window, Control control, Point point)
     {
         var hit = window.InputHitTest(point) as Visual;
-        Assert.True(hit == control || hit is not null && control.IsVisualAncestorOf(hit),
+        Assert.True(Hits(control, hit),
             $"At {point}, expected {control.GetType().Name} ({control.Name}), hit {hit}.");
     }
 
