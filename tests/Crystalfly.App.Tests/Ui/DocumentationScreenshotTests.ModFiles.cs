@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -122,6 +123,14 @@ public sealed partial class DocumentationScreenshotTests
             callbackException = args.Exception;
             args.Handled = true;
         }
+        // The picker returns before the import and the target instance refresh finish.
+        var importFinished = false;
+        void ObserveImport(object? sender, PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(MainViewModel.IsBusy) && !viewModel.IsBusy)
+                importFinished = true;
+        }
+        viewModel.PropertyChanged += ObserveImport;
         Dispatcher.UIThread.UnhandledException += CaptureException;
         try
         {
@@ -151,20 +160,23 @@ public sealed partial class DocumentationScreenshotTests
             {
                 picker.Response.SetResult(action == "cancel" ? null : file);
             }
-            for (var attempt = 0; attempt < 150; attempt++)
+            if (action is "select" or "invalid-package")
             {
-                await Task.Delay(10);
-                Dispatcher.UIThread.RunJobs();
-                if (attempt >= 20 && !viewModel.IsBusy
-                    && (action != "select" || callbackException is not null || viewModel.ErrorMessage is not null
-                        || await HasSubmittedAsync(originalManager, original) || await HasSubmittedAsync(currentManager, current)))
+                await UiInteraction.UntilAsync(() => importFinished || callbackException is not null);
+            }
+            else
+            {
+                // Cancelled and discarded picker results never enter the busy state.
+                for (var attempt = 0; attempt < 21; attempt++)
                 {
-                    break;
+                    await Task.Delay(10);
+                    Dispatcher.UIThread.RunJobs();
                 }
             }
         }
         finally
         {
+            viewModel.PropertyChanged -= ObserveImport;
             Dispatcher.UIThread.UnhandledException -= CaptureException;
         }
         Assert.Null(callbackException);
