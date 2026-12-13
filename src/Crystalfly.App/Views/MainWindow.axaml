@@ -3318,11 +3318,75 @@
                                                 <TextBlock Text="{Binding Loc[OnboardingReopen]}" />
                                             </StackPanel>
                                         </Button>
-                                        <Grid ColumnDefinitions="160,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[AboutContributors]}" /><TextBlock Grid.Column="1" Text="{Binding Loc[AboutContributorValue]}" TextWrapping="Wrap" /></Grid>
                                         <Grid ColumnDefinitions="160,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[ProjectRepository]}" VerticalAlignment="Center" /><Button Grid.Column="1" Classes="cfp-link" Tag="https://github.com/wzxnb2333/Crystalfly" Click="OpenExternalUrl" AutomationProperties.Name="{Binding Loc[ProjectRepository]}"><TextBlock Text="https://github.com/wzxnb2333/Crystalfly" TextWrapping="Wrap" /></Button></Grid>
                                         <Grid ColumnDefinitions="160,*" ColumnSpacing="12"><TextBlock Classes="cfp-row-title" Text="{Binding Loc[OpenSourceLicense]}" /><TextBlock Grid.Column="1" Text="{Binding Loc[LicenseName]}" TextWrapping="Wrap" /></Grid>
                                     </StackPanel>
                                 </Border>
+                                <StackPanel Spacing="8">
+                                    <TextBlock Classes="cfp-section-title" Text="{Binding Loc[AboutContributors]}" />
+                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                        <Grid.Styles>
+                                            <Style Selector="Button.cfp-community-link">
+                                                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                                                <Setter Property="VerticalAlignment" Value="Stretch" />
+                                                <Setter Property="Padding" Value="10" />
+                                                <Setter Property="CornerRadius" Value="11" />
+                                            </Style>
+                                            <Style Selector="Border.contributor-badge">
+                                                <Setter Property="Width" Value="22" />
+                                                <Setter Property="Height" Value="22" />
+                                                <Setter Property="CornerRadius" Value="11" />
+                                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                                <Setter Property="VerticalAlignment" Value="Bottom" />
+                                                <Setter Property="BorderThickness" Value="2" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource CfSurfaceBrush}" />
+                                                <Setter Property="Background" Value="{DynamicResource CfAccentBrush}" />
+                                            </Style>
+                                        </Grid.Styles>
+                                        <Border Classes="cfp-card" Padding="0">
+                                            <Button Classes="cfp-community-link" Tag="https://space.bilibili.com/661642714" Click="OpenExternalUrl"
+                                                    ToolTip.Tip="{Binding Loc[AboutAuthorProfile]}" AutomationProperties.Name="{Binding Loc[AboutAuthorProfile]}"
+                                                    AutomationProperties.HelpText="{Binding Loc[AboutProjectAuthor]}">
+                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                                    <Grid Width="52" Height="52">
+                                                        <Ellipse Margin="0,0,4,4">
+                                                            <Ellipse.Fill><ImageBrush Source="/Assets/contributors/661642714.jpg" Stretch="UniformToFill" /></Ellipse.Fill>
+                                                        </Ellipse>
+                                                        <Border Classes="contributor-badge">
+                                                            <LucideIcon Kind="CodeXml" Size="12" Foreground="{DynamicResource CfOnAccentBrush}" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Classes="cfp-section-title" Text="叫我撒汤" />
+                                                        <TextBlock Classes="cfp-meta" Text="{Binding Loc[AboutProjectAuthor]}" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <LucideIcon Grid.Column="2" Kind="ExternalLink" Size="16" VerticalAlignment="Center" Foreground="{DynamicResource CfMutedTextBrush}" />
+                                                </Grid>
+                                            </Button>
+                                        </Border>
+                                        <Border Grid.Column="1" Classes="cfp-card" Padding="0">
+                                            <Button Classes="cfp-community-link" Tag="https://space.bilibili.com/23560880" Click="OpenExternalUrl"
+                                                    ToolTip.Tip="{Binding Loc[AboutTesterProfile]}" AutomationProperties.Name="{Binding Loc[AboutTesterProfile]}"
+                                                    AutomationProperties.HelpText="{Binding Loc[AboutCoreTester]}">
+                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                                    <Grid Width="52" Height="52">
+                                                        <Ellipse Margin="0,0,4,4">
+                                                            <Ellipse.Fill><ImageBrush Source="/Assets/contributors/23560880.jpg" Stretch="UniformToFill" /></Ellipse.Fill>
+                                                        </Ellipse>
+                                                        <Border Classes="contributor-badge">
+                                                            <LucideIcon Kind="ShieldCheck" Size="12" Foreground="{DynamicResource CfOnAccentBrush}" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Classes="cfp-section-title" Text="千幽信岚" />
+                                                        <TextBlock Classes="cfp-meta" Text="{Binding Loc[AboutCoreTester]}" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <LucideIcon Grid.Column="2" Kind="ExternalLink" Size="16" VerticalAlignment="Center" Foreground="{DynamicResource CfMutedTextBrush}" />
+                                                </Grid>
+                                            </Button>
+                                        </Border>
+                                    </Grid>
+                                </StackPanel>
                                 <Border Classes="cfp-card">
                                     <StackPanel Spacing="8">
                                         <TextBlock Classes="cfp-section-title" Text="{Binding Loc[AboutDesignReferences]}" />

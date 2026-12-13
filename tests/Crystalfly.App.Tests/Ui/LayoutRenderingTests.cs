@@ -22,6 +22,56 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed class LayoutRenderingTests
 {
+    [AvaloniaTheory]
+    [InlineData(UiLanguage.SimplifiedChinese, 1100)]
+    [InlineData(UiLanguage.English, 880)]
+    public async Task About_contributor_cards_align_and_open_the_matching_profiles(UiLanguage language, int width)
+    {
+        using var temp = Crystalfly.App.Tests.ViewModels.TempDirectory.Create();
+        await using var model = new MainViewModel(temp.DirectoryPath) { CurrentPage = "Settings" };
+        model.Loc.Apply(language);
+        model.Settings.CurrentSettingsSection = "About";
+        var opened = new List<Uri>();
+        var window = new MainWindow
+        {
+            Width = width, Height = 580, LaunchExternalUri = opened.Add,
+            RequestedThemeVariant = language == UiLanguage.English ? ThemeVariant.Light : ThemeVariant.Dark
+        };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            UiInteraction.Layout(window);
+            Button Card(string name) => window.GetVisualDescendants().OfType<Button>().Single(button =>
+                button.IsEffectivelyVisible && button.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == name));
+
+            var author = Card("叫我撒汤");
+            var tester = Card("千幽信岚");
+            await UiInteraction.WaitForHitTargetsAsync(window, author, tester);
+            var left = UiInteraction.Bounds(author, window);
+            var right = UiInteraction.Bounds(tester, window);
+            Assert.Equal(left.Y, right.Y);
+            Assert.Equal(left.Height, right.Height);
+            Assert.InRange(Math.Abs(left.Width - right.Width), 0, 1);
+            Assert.True(left.Right < right.Left && right.Right <= window.ClientSize.Width);
+            Assert.Equal(model.Loc["AboutProjectAuthor"], AutomationProperties.GetHelpText(author));
+            Assert.Equal(model.Loc["AboutCoreTester"], AutomationProperties.GetHelpText(tester));
+            UiInteraction.Capture(window, $"about-contributors-{language}");
+
+            UiInteraction.Click(window, author, new Point(left.Left + 30, left.Center.Y));
+            Assert.Same(author, window.FocusManager!.GetFocusedElement());
+            UiInteraction.Key(window, Key.Tab, PhysicalKey.Tab);
+            Assert.Same(tester, window.FocusManager.GetFocusedElement());
+            UiInteraction.Key(window, Key.Enter, PhysicalKey.Enter);
+            Assert.Equal(["https://space.bilibili.com/661642714", "https://space.bilibili.com/23560880"],
+                opened.Select(uri => uri.AbsoluteUri));
+        }
+        finally
+        {
+            CloseImmediately(window);
+        }
+    }
+
     [AvaloniaFact]
     public async Task Application_update_dialog_fits_the_minimum_window()
     {

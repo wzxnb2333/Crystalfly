@@ -844,6 +844,9 @@ public partial class MainWindow : Window
         }
     }
 
+    internal Action<Uri> LaunchExternalUri { get; init; } = static uri =>
+        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+
     private void OpenExternalUrl(object? sender, RoutedEventArgs eventArgs)
     {
         if (sender is not Button { Tag: string value }
@@ -855,7 +858,7 @@ public partial class MainWindow : Window
 
         try
         {
-            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            LaunchExternalUri(uri);
         }
         catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
         {
