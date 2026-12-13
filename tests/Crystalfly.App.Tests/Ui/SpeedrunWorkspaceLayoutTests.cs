@@ -461,7 +461,9 @@ public sealed class SpeedrunWorkspaceLayoutTests
             var favoritesOrigin = favorites.TranslatePoint(default, window)!.Value;
             var railOrigin = rail.TranslatePoint(default, window)!.Value;
             Assert.Equal(16, workspaceOrigin.X - railOrigin.X - rail.Bounds.Width, 1);
-            Assert.Equal(16, favoritesOrigin.X - workspaceOrigin.X - workspace.Bounds.Width, 1);
+            var emptyCard = window.FindControl<Border>("SpeedrunEnvironmentEmptyState")!;
+            Assert.True(emptyCard.IsEffectivelyVisible);
+            Assert.Equal(16, favoritesOrigin.X - UiInteraction.Bounds(emptyCard, window).Right, 1);
             Assert.Equal(16, window.ClientSize.Width - favoritesOrigin.X - favorites.Bounds.Width, 1);
             Assert.Equal(workspaceOrigin.Y, favoritesOrigin.Y);
             Assert.Equal(environment.Bounds.Height, favorites.Bounds.Height);
@@ -568,6 +570,7 @@ public sealed class SpeedrunWorkspaceLayoutTests
             var favorites = window.FindControl<Border>("LiveSplitFavoritesPanel")!;
             Assert.Equal(summary.TranslatePoint(default, window)!.Value.Y,
                 favorites.TranslatePoint(default, window)!.Value.Y);
+            Assert.Equal(16, UiInteraction.Bounds(favorites, window).Left - UiInteraction.Bounds(summary, window).Right, 1);
             foreach (var action in summary.GetVisualDescendants().OfType<Button>().Where(action => action.IsEffectivelyVisible))
             {
                 var actionOrigin = action.TranslatePoint(default, summary)!.Value;

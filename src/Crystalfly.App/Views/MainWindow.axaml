@@ -1414,7 +1414,11 @@
                                     <StackPanel Spacing="12"
                                                 IsEnabled="{Binding IsSelectedInstanceRunning, Converter={x:Static converters:BoolConverters.Not}}">
                                         <StackPanel Spacing="8">
-                                            <TextBlock Classes="cfp-section-title" Text="{Binding Loc[Accessibility]}" />
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Classes="cfp-section-title" Text="{Binding Loc[Accessibility]}" />
+                                                <TextBlock Grid.Column="1" Classes="cfp-meta" Text="{Binding Loc[IntensityRange]}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
                                             <Grid ColumnDefinitions="192,*,48"
                                                   ColumnSpacing="12"
                                                   IsVisible="{Binding SupportsAccessibility}">
@@ -1885,7 +1889,8 @@
                             </Border>
                         </Grid>
                     </Border>
-                    <Grid Grid.Column="1" x:Name="SpeedrunEnvironmentWorkspace" Classes="cfp-subpage" ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="16"
+                    <!-- The scroll content reserves 12 for the scrollbar, leaving 4 for a 16-DIP card gap. -->
+                    <Grid Grid.Column="1" x:Name="SpeedrunEnvironmentWorkspace" Classes="cfp-subpage" ColumnDefinitions="*,Auto" ColumnSpacing="4" Margin="16"
                           IsVisible="{Binding IsSpeedrunEnvironmentTab}">
                     <ScrollViewer
                                       x:Name="SpeedrunWorkspace"

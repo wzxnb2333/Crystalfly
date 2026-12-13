@@ -84,11 +84,23 @@ public sealed class GameDisplaySettingsUiTests
             shake.BringIntoView();
             UiInteraction.Layout(window);
             UiInteraction.Click(window, shake);
+            UiInteraction.Key(window, Key.End, PhysicalKey.End);
+            Assert.Equal(1, editor.ReducedCameraShake);
             UiInteraction.Key(window, Key.Home, PhysicalKey.Home);
+            Assert.Equal(0, editor.ReducedCameraShake);
             UiInteraction.Key(window, Key.Right, PhysicalKey.ArrowRight);
             Assert.True(shake.IsFocused || shake.IsKeyboardFocusWithin);
             var shakeValue = editor.ReducedCameraShake;
             Assert.InRange(shakeValue, 0.001, 0.99);
+            var rumble = window.FindControl<Slider>("ControllerRumbleSlider")!;
+            rumble.BringIntoView();
+            UiInteraction.Layout(window);
+            UiInteraction.Click(window, rumble);
+            Assert.True(rumble.IsFocused || rumble.IsKeyboardFocusWithin);
+            UiInteraction.Key(window, Key.Home, PhysicalKey.Home);
+            Assert.Equal(0, editor.ReducedControllerRumble);
+            UiInteraction.Key(window, Key.End, PhysicalKey.End);
+            Assert.Equal(1, editor.ReducedControllerRumble);
             UiInteraction.Capture(window, $"display-{game}-{language}");
 
             // A new instance may have no advanced entries, so give the editor a real scroll range.
@@ -120,6 +132,8 @@ public sealed class GameDisplaySettingsUiTests
             var ini = await AppConfigService.LoadAsync(editor.ConfigPath);
             Assert.Equal(shakeValue, AppConfigService.GetDouble(ini, "Accessibility",
                 game == GameId.HollowKnight ? "CameraShakeMultiplier" : "ReducedCameraShake", -1), 3);
+            Assert.Equal(1, AppConfigService.GetDouble(ini, "Accessibility",
+                game == GameId.HollowKnight ? "ControllerRumbleMultiplier" : "ReducedControllerRumble", -1));
             Assert.Equal(game == GameId.HollowKnight
                 ? Path.Combine(instanceRoot, "hollow_knight_Data", "Config.ini")
                 : Path.Combine(versionRoot, ".crystalfly", "games", "silksong", "instances", "display-fixture", "local-low", "AppConfig.ini"),

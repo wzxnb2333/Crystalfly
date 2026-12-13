@@ -190,6 +190,8 @@ public sealed class LaunchLayoutAlignmentTests
         var toggle = Find<ToggleButton>(window, "LaunchCommunityToggle");
         var checks = Find<Border>(window, "LaunchInstanceCard");
         var workspace = Find<Grid>(window, "LaunchWorkspaceGrid");
+        model.CompleteOnboardingFromUiCommand.Execute(null);
+        UiInteraction.Layout(window);
 
         Assert.True(community.IsEffectivelyVisible);
         Assert.False(content.IsEffectivelyVisible);
@@ -218,6 +220,25 @@ public sealed class LaunchLayoutAlignmentTests
         Assert.True(community.IsEffectivelyVisible);
         Assert.True(content.IsEffectivelyVisible);
         Assert.True(Find<Button>(window, "LaunchIssuesButton").IsEffectivelyVisible);
+
+        var header = Find<Border>(window, "LaunchHeader");
+        foreach (var width in new[] { 1280, 900, 1240 })
+        {
+            window.Width = width;
+            UiInteraction.Layout(window);
+            UiInteraction.Capture(window, $"launch-community-only-{width}");
+            AssertClose(Origin(community, workspace).X, Origin(header, workspace).X);
+            AssertClose(community.Bounds.Width, header.Bounds.Width);
+            AssertClose(Origin(community, workspace).Y - Bottom(header, workspace), 12);
+            AssertClose(Origin(Find<StackPanel>(window, "HollowKnightCommunityGroup"), community).Y,
+                Origin(Find<StackPanel>(window, "SilksongCommunityGroup"), community).Y);
+        }
+
+        Navigate("Settings");
+        ClickSetting("ShowLaunchCheckCard");
+        Navigate("Launch");
+        Assert.True(checks.IsEffectivelyVisible);
+        AssertClose(Origin(community, workspace).X - Right(checks, workspace), 12);
 
         void Navigate(string page) => UiInteraction.Click(window, window.GetVisualDescendants().OfType<Button>()
             .Single(button => button.Classes.Contains("cfp-nav") && Equals(button.CommandParameter, page)));

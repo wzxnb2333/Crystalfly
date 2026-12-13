@@ -82,10 +82,13 @@ public partial class MainWindow : Window
         InstalledModGraphView.FloatingInspector = InstalledModGraphInspector;
         InstalledModGraphHost.SizeChanged += (_, args) =>
             UpdateGraphInspectorBounds(InstalledModGraphInspector, InstalledModGraphInspectorScroll, args.NewSize.Height);
-        CommunityRail.PropertyChanged += (_, args) =>
+        foreach (var card in new[] { LaunchOnboardingCard, LaunchInstanceCard, CommunityRail })
         {
-            if (args.Property == IsVisibleProperty) UpdateLaunchLayout(WorkspaceLayout.Bounds.Width);
-        };
+            card.PropertyChanged += (_, args) =>
+            {
+                if (args.Property == IsVisibleProperty) UpdateLaunchLayout(WorkspaceLayout.Bounds.Width);
+            };
+        }
         UpdateLaunchLayout(WorkspaceLayout.Bounds.Width);
         AddHandler(KeyDownEvent, OnGameSwitchKeyDown, RoutingStrategies.Tunnel);
         AddHandler(TextInputEvent, (_, e) =>
@@ -123,18 +126,18 @@ public partial class MainWindow : Window
 
     private void UpdateLaunchLayout(double workspaceWidth)
     {
-        var compact = workspaceWidth < 1180;
-        var showSideRail = !compact && CommunityRail.IsVisible;
+        var hasLaunchCards = LaunchOnboardingCard.IsVisible || LaunchInstanceCard.IsVisible;
+        var showSideRail = workspaceWidth >= 1180 && hasLaunchCards && CommunityRail.IsVisible;
         LaunchWorkspaceGrid.ColumnDefinitions[1].Width = new GridLength(showSideRail ? 272 : 0);
         LaunchWorkspaceGrid.ColumnSpacing = showSideRail ? 12 : 0;
-        Grid.SetColumn(CommunityRail, compact ? 0 : 1);
-        Grid.SetRow(CommunityRail, compact ? 2 : 1);
+        Grid.SetColumn(CommunityRail, showSideRail ? 1 : 0);
+        Grid.SetRow(CommunityRail, hasLaunchCards && !showSideRail ? 2 : 1);
 
-        KnownCommunityGroups.ColumnDefinitions[1].Width = compact ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        KnownCommunityGroups.ColumnSpacing = compact ? 12 : 0;
-        KnownCommunityGroups.RowSpacing = compact ? 0 : 12;
-        Grid.SetColumn(SilksongCommunityGroup, compact ? 1 : 0);
-        Grid.SetRow(SilksongCommunityGroup, compact ? 0 : 1);
+        KnownCommunityGroups.ColumnDefinitions[1].Width = showSideRail ? new GridLength(0) : GridLength.Star;
+        KnownCommunityGroups.ColumnSpacing = showSideRail ? 0 : 12;
+        KnownCommunityGroups.RowSpacing = showSideRail ? 12 : 0;
+        Grid.SetColumn(SilksongCommunityGroup, showSideRail ? 0 : 1);
+        Grid.SetRow(SilksongCommunityGroup, showSideRail ? 1 : 0);
     }
 
     private void OnWindowMaximizeClick(object? sender, RoutedEventArgs e) =>
