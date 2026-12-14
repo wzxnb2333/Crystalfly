@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Crystalfly.App.ViewModels.Dialogs"
-             xmlns:mv="using:MarkView.Avalonia"
+             xmlns:controls="using:Crystalfly.App.Views.Controls"
              xmlns:u="https://irihi.tech/ursa"
              x:Class="Crystalfly.App.Views.Dialogs.ApplicationUpdateDialogView"
              x:DataType="vm:ApplicationUpdateDialogViewModel"
@@ -19,12 +19,8 @@
             <TextBlock Grid.Column="1" Classes="cfp-meta" VerticalAlignment="Center"
                        Text="{Binding Version, StringFormat='v{0}'}" />
         </Grid>
-        <ScrollViewer Grid.Row="1"
-                      MinHeight="48"
-                      MaxHeight="320"
-                      VerticalScrollBarVisibility="Auto">
-            <mv:MarkdownViewer Markdown="{Binding NotesMarkdown}" />
-        </ScrollViewer>
+        <controls:ReleaseNotesViewer Grid.Row="1" MinHeight="48" MaxHeight="320"
+                                     Markdown="{Binding NotesMarkdown}" />
         <StackPanel Grid.Row="2" Spacing="12">
             <StackPanel Spacing="6" IsVisible="{Binding IsProgressVisible}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">

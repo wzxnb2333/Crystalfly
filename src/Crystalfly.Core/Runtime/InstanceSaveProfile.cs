@@ -10,25 +10,54 @@ namespace Crystalfly.Core.Runtime;
 
 internal static class InstanceSaveProfile
 {
-    public static string Prepare(string profilePath, string savePath, GameId gameId)
+    public static string Prepare(string profilePath, string savePath, GameId gameId) =>
+        Prepare(profilePath, savePath, gameId, ResolveTarget);
+
+    internal static string Prepare(string profilePath, string savePath, GameId gameId,
+        Func<DirectoryInfo, string?> resolveTarget)
     {
-        profilePath = Path.GetFullPath(profilePath);
-        savePath = Path.GetFullPath(savePath);
-        InstanceDirectory.RejectReparseAncestors(profilePath);
+        profilePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profilePath));
+        savePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(savePath));
         InstanceDirectory.RejectReparseAncestors(savePath);
         if (!Directory.Exists(savePath)) throw new DirectoryNotFoundException(savePath);
         _ = LocalLowDirectory.EnumerateRelativeFiles(savePath);
-        var parent = Path.Combine(profilePath, "AppData", "LocalLow", "Team Cherry");
-        InstanceDirectory.RejectReparseAncestors(parent);
-        Directory.CreateDirectory(parent);
-        Directory.CreateDirectory(Path.Combine(profilePath, "AppData", "Local"));
-        Directory.CreateDirectory(Path.Combine(profilePath, "AppData", "Roaming"));
-        var link = Path.Combine(parent, GameDefinition.Get(gameId).LocalLowDirectoryName);
-        EnsureMapping(link, savePath, CreateJunction);
-        return profilePath;
+        var gameFolder = GameDefinition.Get(gameId).LocalLowDirectoryName;
+        var original = PrepareFolders(profilePath);
+        try
+        {
+            EnsureMapping(original, savePath, CreateJunction, resolveTarget);
+            return profilePath;
+        }
+        catch (SaveMappingBlockedException error) when (error.Stage == SaveMappingStage.VerifyExisting
+            && string.Equals(new DirectoryInfo(original).LinkTarget, savePath, StringComparison.OrdinalIgnoreCase))
+        {
+            // An older junction can be readable but not traversable in this Windows session.
+            // Keep it intact. Only use a separate profile after Windows verifies its mapping
+            // to the exact same save directory. Never retry on a new or unknown target.
+            var alternate = profilePath + ".remap";
+            EnsureMapping(PrepareFolders(alternate), savePath, CreateJunction, resolveTarget);
+            return alternate;
+        }
+
+        string PrepareFolders(string profile)
+        {
+            var parent = Path.Combine(profile, "AppData", "LocalLow", "Team Cherry");
+            var local = Path.Combine(profile, "AppData", "Local");
+            var roaming = Path.Combine(profile, "AppData", "Roaming");
+            InstanceDirectory.RejectReparseAncestors(parent);
+            InstanceDirectory.RejectReparseAncestors(local);
+            InstanceDirectory.RejectReparseAncestors(roaming);
+            Directory.CreateDirectory(parent);
+            Directory.CreateDirectory(local);
+            Directory.CreateDirectory(roaming);
+            return Path.Combine(parent, gameFolder);
+        }
     }
 
-    internal static void EnsureMapping(string link, string savePath, Action<string, string> createJunction)
+    private static string? ResolveTarget(DirectoryInfo link) => link.ResolveLinkTarget(true)?.FullName;
+
+    internal static void EnsureMapping(string link, string savePath, Action<string, string> createJunction,
+        Func<DirectoryInfo, string?>? resolveTarget = null)
     {
         var stage = SaveMappingStage.Inspect;
         try
@@ -47,8 +76,8 @@ internal static class InstanceSaveProfile
             // Installing a junction doesn't establish that Windows will allow traversal.
             // Verify on the first launch too, before starting a process with this profile.
             var info = new DirectoryInfo(link);
-            if (info.LinkTarget is null || !string.Equals(info.ResolveLinkTarget(true)?.FullName,
-                    savePath, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(info.LinkTarget, savePath, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals((resolveTarget ?? ResolveTarget)(info), savePath, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("The instance save mapping points to a different directory.");
         }
         catch (Exception error) when (SaveMappingBlockedException.IsUntrustedMount(error))

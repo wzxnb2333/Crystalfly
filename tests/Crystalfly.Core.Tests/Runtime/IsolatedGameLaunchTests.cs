@@ -13,6 +13,17 @@ public sealed class IsolatedPlayerProcess { }
 public sealed class IsolatedGameLaunchTests
 {
     [Fact]
+    public void Legacy_unity_engine_must_be_beside_the_game_executable()
+    {
+        var root = Path.GetFullPath("运行补丁 1.4.3.2速通");
+        var game = Path.Combine(root, "hollow_knight.exe");
+        Assert.True(WindowsIsolatedGameLauncher.IsAdjacentUnityPlayer(game, Path.Combine(root, "unityplayer.DLL")));
+        Assert.False(WindowsIsolatedGameLauncher.IsAdjacentUnityPlayer(game, Path.Combine(root, "Mods", "UnityPlayer.dll")));
+        Assert.False(WindowsIsolatedGameLauncher.IsAdjacentUnityPlayer(game, Path.Combine(root + "2", "UnityPlayer.dll")));
+        Assert.False(WindowsIsolatedGameLauncher.IsAdjacentUnityPlayer(game, game));
+    }
+
+    [Fact]
     public void Dynamic_folder_lookup_is_redirected_but_other_exports_are_preserved()
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) return;

@@ -3287,9 +3287,7 @@
                                                        Text="{Binding AvailableApplicationUpdate.PublishedAt, StringFormat='{}{0:g}'}"
                                                        VerticalAlignment="Center" />
                                         </Grid>
-                                        <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
-                                            <mv:MarkdownViewer Markdown="{Binding AvailableApplicationReleaseNotesMarkdown}" />
-                                        </ScrollViewer>
+                                        <controls:ReleaseNotesViewer MaxHeight="260" Markdown="{Binding AvailableApplicationReleaseNotesMarkdown}" />
                                     </StackPanel>
                                 </Border>
                                 <Border Classes="cfp-card">
@@ -3298,9 +3296,7 @@
                                             <TextBlock Classes="cfp-section-title" Text="{Binding Loc[CurrentReleaseNotes]}" />
                                             <TextBlock Classes="cfp-meta" VerticalAlignment="Center" Text="{Binding ApplicationVersion, StringFormat='v{0}'}" />
                                         </StackPanel>
-                                        <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
-                                            <mv:MarkdownViewer Markdown="{Binding VisibleCurrentApplicationReleaseNotesMarkdown}" />
-                                        </ScrollViewer>
+                                        <controls:ReleaseNotesViewer MaxHeight="260" Markdown="{Binding VisibleCurrentApplicationReleaseNotesMarkdown}" />
                                     </StackPanel>
                                 </Border>
                                 <Border Classes="cfp-card">

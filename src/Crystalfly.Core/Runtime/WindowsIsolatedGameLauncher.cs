@@ -139,7 +139,10 @@ public static partial class WindowsIsolatedGameLauncher
         var player = process.MainModule ?? throw new NotSupportedException(MissingFolderImports);
         if (legacy)
         {
-            InstallLegacyHollowKnightFolders(process.Handle, player, modules, profile);
+            // HK 1.4.3.2 ships its 32-bit engine next to the executable. In 1.2.2.1
+            // it is built into the executable. Never select a mod's same-named DLL.
+            var engine = modules.FirstOrDefault(module => IsAdjacentUnityPlayer(player.FileName, module.FileName)) ?? player;
+            InstallLegacyHollowKnightFolders(process.Handle, engine, modules, profile);
             return;
         }
         var allocator = RemoteExport(modules, "ole32.dll", "CoTaskMemAlloc");
@@ -168,6 +171,10 @@ public static partial class WindowsIsolatedGameLauncher
         }
         if (!enginePatched) throw new NotSupportedException(MissingFolderImports);
     }
+
+    internal static bool IsAdjacentUnityPlayer(string executable, string module) =>
+        string.Equals(Path.Combine(Path.GetDirectoryName(executable)!, "UnityPlayer.dll"), module,
+            StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<(string Name, nint Slot)> FolderImports(nint handle, ProcessModule module, bool legacy)
     {

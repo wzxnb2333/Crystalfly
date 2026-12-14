@@ -5,8 +5,7 @@ namespace Crystalfly.Core.Runtime;
 
 public static partial class WindowsIsolatedGameLauncher
 {
-    // Hollow Knight 1.2.2.1 embeds the 32-bit Unity player in the executable.
-    // Use the player's resolved Win32 imports. The launcher's own exports are x64.
+    // Use the 32-bit engine's resolved Win32 imports. The launcher's own exports are x64.
     private static void InstallLegacyHollowKnightFolders(nint handle, ProcessModule player,
         ProcessModule[] modules, string profile)
     {
