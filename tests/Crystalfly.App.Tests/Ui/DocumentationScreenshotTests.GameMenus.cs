@@ -5,9 +5,11 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
+using Crystalfly.App.Appearance;
 using Crystalfly.App.ViewModels;
 using Crystalfly.App.Views;
 using Crystalfly.App.Views.Controls;
@@ -18,6 +20,111 @@ namespace Crystalfly.App.Tests.Ui;
 
 public sealed partial class DocumentationScreenshotTests
 {
+    [AvaloniaFact]
+    public async Task Theme_picker_distinguishes_the_two_steel_soul_entries_and_reaches_the_last_group()
+    {
+        await using var fixture = CreateFixtureWithSystemAnimations();
+        await fixture.PrepareAsync(ScreenshotState.Settings);
+        var model = fixture.ViewModel;
+        var window = fixture.Window;
+        SetPrivateField(model, "settings", new CrystalflySettings
+        {
+            OnboardingCompleted = true, GameDirectoryDiscoveryCompleted = true, OfflineMode = true
+        });
+        window.Width = 1100;
+        window.Height = 720;
+        window.Show();
+        window.DataContext = model;
+        var options = model.Settings.ThemeOptions;
+        Assert.Equal(Enum.GetValues<UiTheme>().Order(), options.Select(o => o.Value).Order());
+        Assert.Equal(options.Count, options.Select(o => o.Description).Distinct().Count());
+        var knight = options.Single(o => o.Value == UiTheme.SteelSoul);
+        var hornet = options.Single(o => o.Value == UiTheme.SilksongSteel);
+        Assert.Equal(knight.Name, hornet.Name);
+        Assert.True(knight.IsHollowKnight && hornet.IsSilksong);
+        model.Settings.SelectedTheme = knight;
+        await model.WaitForBackgroundAppearanceRefreshAsync();
+        var picker = window.FindControl<ComboBox>("ThemeSelector")!;
+        await UiInteraction.WaitForHitTargetsAsync(window, picker);
+        picker.Focus(NavigationMethod.Tab);
+        Assert.Same(picker, window.FocusManager!.GetFocusedElement());
+        UiInteraction.Click(window, picker);
+        Assert.True(picker.IsDropDownOpen, "A click should open the theme list.");
+        UiInteraction.Capture(window, "ThemeSelector-Open");
+        var focus = window.FocusManager.GetFocusedElement();
+        Assert.True(focus == picker || focus is ComboBoxItem { DataContext: ThemeOption }, $"Unexpected focus: {focus}");
+        UiInteraction.Key(window, Key.End, PhysicalKey.End);
+        UiInteraction.Key(window, Key.Up, PhysicalKey.ArrowUp);
+        UiInteraction.Key(window, Key.Enter, PhysicalKey.Enter);
+        await model.WaitForBackgroundAppearanceRefreshAsync();
+        Assert.False(picker.IsDropDownOpen);
+        Assert.Same(hornet, picker.SelectedItem);
+        Assert.Equal(UiTheme.SilksongSteel, model.Settings.ActiveGameMenu?.Style);
+        Assert.True(model.Settings.IsGameMenuUnavailable, "The isolated picker fixture has no Silksong artwork.");
+        var fallback = model.Settings.ActiveGameMenu;
+        model.Settings.RefreshGameMenu();
+        await model.WaitForBackgroundAppearanceRefreshAsync();
+        Assert.Same(fallback, model.Settings.ActiveGameMenu);
+        UiInteraction.Capture(window, "ThemeSelector");
+    }
+
+    [AvaloniaTheory]
+    [InlineData(GameId.HollowKnight, "CRYSTALFLY_HK_MENU_ROOT")]
+    [InlineData(GameId.Silksong, "CRYSTALFLY_SS_MENU_ROOT")]
+    public async Task Local_menu_styles_switch_independently_of_the_selected_game(GameId game, string variable)
+    {
+        await using var fixture = CreateFixtureWithSystemAnimations();
+        await fixture.PrepareAsync(ScreenshotState.Launch);
+        var model = fixture.ViewModel;
+        var window = fixture.Window;
+        var folder = Environment.GetEnvironmentVariable(variable);
+        var hasArt = !string.IsNullOrEmpty(folder);
+        SetPrivateField(model, "settings", new CrystalflySettings
+        {
+            SelectedGameId = GameId.HollowKnight, OnboardingCompleted = true,
+            OfflineMode = true, GameDirectoryDiscoveryCompleted = true,
+            GameDirectories = hasArt ? [new() { Path = folder!, GameId = game, DisplayName = game.ToString() }] : []
+        });
+        window.Width = 1100;
+        window.Height = 720;
+        window.Show();
+        window.DataContext = model;
+        var backdrop = window.FindControl<GameMenuBackdrop>("MenuBackdrop")!;
+        var output = Environment.GetEnvironmentVariable("CRYSTALFLY_UI_SCAN_DIR");
+        var digests = new HashSet<string>();
+        foreach (var style in GameMenuStyle.Additional.Where(s => s.Game == game))
+        {
+            var previous = backdrop.Scene;
+            model.Settings.SelectedTheme = model.Settings.ThemeOptions.Single(o => o.Value == style.Theme);
+            await model.WaitForBackgroundAppearanceRefreshAsync();
+            UiInteraction.Layout(window);
+            var scene = Assert.IsType<GameMenuScene>(backdrop.Scene);
+            Assert.True(previous is null || previous.IsDisposed);
+            Assert.Equal(style.Theme, scene.Style);
+            Assert.Equal(game, scene.Game);
+            Assert.True(hasArt == scene.HasArtwork, $"Unexpected artwork state for {style.Theme}");
+            Assert.Equal(!hasArt, model.Settings.IsGameMenuUnavailable);
+            Assert.True(backdrop.IsPlaybackRunning);
+            if (hasArt)
+            {
+                Assert.StartsWith(folder!, scene.CachePath, StringComparison.OrdinalIgnoreCase);
+                var first = BackdropDigest(backdrop);
+                await Task.Delay(100);
+                Assert.NotEqual(first, BackdropDigest(backdrop));
+            }
+            if (string.IsNullOrEmpty(output)) continue;
+            Directory.CreateDirectory(output);
+            UiInteraction.Capture(window, style.Theme.ToString());
+            var digest = SaveMenuPreview(scene, output, style.Theme);
+            Assert.True(digests.Add(digest), $"Duplicate scene for {style.Theme}");
+        }
+        model.Settings.SelectedMotionPreference = model.Settings.MotionOptions.Single(o => o.Value == UiMotionPreference.Reduced);
+        Assert.False(backdrop.IsPlaybackRunning);
+        var still = BackdropDigest(backdrop);
+        await Task.Delay(100);
+        Assert.Equal(still, BackdropDigest(backdrop));
+    }
+
     [AvaloniaFact]
     public async Task Sea_of_sorrow_uses_its_own_scene_and_switches_back_to_Hornet()
     {
@@ -68,12 +175,7 @@ public sealed partial class DocumentationScreenshotTests
         {
             Directory.CreateDirectory(output);
             UiInteraction.Capture(window, "SeaOfSorrow");
-            using var frame = new RenderTargetBitmap(new PixelSize(1920, 1080));
-            var preview = new GameMenuBackdrop { Scene = scene };
-            preview.Measure(new Size(1920, 1080));
-            preview.Arrange(new Rect(0, 0, 1920, 1080));
-            using (var context = frame.CreateDrawingContext()) preview.Render(context);
-            frame.Save(Path.Combine(output, "SeaOfSorrow-Backdrop.png"), new PngBitmapEncoderOptions());
+            SaveMenuPreview(scene, output, UiTheme.SeaOfSorrow);
         }
         model.Settings.SelectedMotionPreference = model.Settings.MotionOptions.Single(o => o.Value == UiMotionPreference.Off);
         Assert.False(backdrop.IsPlaybackRunning);
@@ -260,12 +362,22 @@ public sealed partial class DocumentationScreenshotTests
         finally { MainWindow.ClientAreaAnimationsOverride = previous; }
     }
 
-    private static string BackdropDigest(GameMenuBackdrop backdrop)
+    private static string SaveMenuPreview(GameMenuScene scene, string output, UiTheme theme)
+    {
+        var preview = new GameMenuBackdrop { Scene = scene };
+        preview.Measure(new Size(1920, 1080));
+        preview.Arrange(new Rect(0, 0, 1920, 1080));
+        return BackdropDigest(preview, Path.Combine(output, $"{theme}-Backdrop.png"));
+    }
+
+    private static string BackdropDigest(GameMenuBackdrop backdrop, string? outputFile = null)
     {
         using var frame = new RenderTargetBitmap(PixelSize.FromSize(backdrop.Bounds.Size, 1));
         using (var context = frame.CreateDrawingContext()) backdrop.Render(context);
         using var stream = new MemoryStream();
         frame.Save(stream, new PngBitmapEncoderOptions());
-        return Convert.ToHexString(SHA256.HashData(stream.GetBuffer().AsSpan(0, checked((int)stream.Length))));
+        var bytes = stream.GetBuffer().AsSpan(0, checked((int)stream.Length));
+        if (outputFile is not null) File.WriteAllBytes(outputFile, bytes);
+        return Convert.ToHexString(SHA256.HashData(bytes));
     }
 }

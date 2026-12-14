@@ -1208,7 +1208,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         set => Settings.SelectedLanguage = value;
     }
 
-    public SettingOption<UiTheme>? SelectedTheme
+    public ThemeOption? SelectedTheme
     {
         get => Settings.SelectedTheme;
         set => Settings.SelectedTheme = value;
@@ -2207,7 +2207,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                 discovered.Sort((left, right) => StringComparer.OrdinalIgnoreCase.Compare(left.Record.Name, right.Record.Name));
             }
             ApplyInstanceProjection(discovered, scanInspections);
-            Settings.RefreshGameMenu();
+            Settings.RefreshGameMenu(retryMissingArtwork: true);
             StatusMessage = Loc["StatusReady"];
             if (discoveryIssues.Count > 0)
             {

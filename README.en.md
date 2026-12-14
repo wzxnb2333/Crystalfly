@@ -139,9 +139,9 @@ Silksong has its own field dictionary and DAT import/export. Configuration editi
 
 ### Make it yours
 
-Choose system, light, dark, Amethyst, Hollow Knight, Silksong, or Sea of Sorrow. Amethyst features an illustrated mine inspired by Crystal Peak in Hollow Knight, where sunbeams cross the cavern, dust drifts through the light, and crystal tips glimmer. Hollow Knight and Silksong both ship with built-in title-menu scenes.
+In **Settings → General → Theme**, follow the system, choose light or dark, explore the Amethyst cavern, or pick a title scene from either game. Game icons identify each style. Switching games keeps your chosen theme.
 
-Sea of Sorrow reads the new menu artwork from a registered Silksong directory to display the needle, barnacle reef and swaying kelp. The deep-sea colors and drifting particles remain visible without compatible artwork. Your instance background takes precedence over the global background, and a custom accent overrides the theme color. Reduced or disabled motion shows a still frame.
+The default Hollow Knight and Silksong scenes are built in. Other styles, including Hidden Dreams, The Grimm Troupe, Citadel of Song and Sea of Sorrow, load menu artwork from a registered directory for the corresponding game. Colors and particles remain visible if compatible artwork is missing. Instance backgrounds take priority over global backgrounds, and both override the theme scene. A custom accent overrides the theme color. Reduced or disabled motion shows a still frame.
 
 The interface supports English and Simplified Chinese. Offline mode uses existing valid caches. GitHub downloads support route tests, smart selection, and fallback. App updates verify signed manifests and provide progress, cancellation, and retry.
 

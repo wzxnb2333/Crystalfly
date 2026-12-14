@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Crystalfly.App.Appearance;
 using Crystalfly.App.Theming;
 using Crystalfly.Core.Configuration;
 
@@ -34,13 +35,25 @@ public sealed class GameThemeResourcesTests
         Assert.Equal(expectedCustom, GameThemeResources.UsesCustomAccent(settings));
     }
 
+    [AvaloniaFact]
+    public void Local_menu_palettes_support_both_the_scene_colours_and_a_custom_accent()
+    {
+        foreach (var style in GameMenuStyle.Additional)
+        {
+            Assert.Equal(style.Accent, GameThemeResources.ResolveAccent(new CrystalflySettings { Theme = style.Theme }));
+            CheckPalette(style.Theme, style.Surface, null);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(UiTheme.HollowKnight, "#142232", "#EBF2F8")]
     [InlineData(UiTheme.Silksong, "#2C1820", "#F4EADC")]
     [InlineData(UiTheme.SeaOfSorrow, "#112633", "#F4F2ED")]
     [InlineData(UiTheme.Amethyst, "#211D35", "#F2EDF2")]
     public void Game_palette_has_readable_controls_and_popups_without_changing_standard_themes(
-        UiTheme theme, string surfaceHex, string textHex)
+        UiTheme theme, string surfaceHex, string textHex) => CheckPalette(theme, surfaceHex, textHex);
+
+    private static void CheckPalette(UiTheme theme, string surfaceHex, string? textHex)
     {
         var traditionalKeys = new[] { "CfSurfaceBrush", "CfTextBrush", "CfAccentBrush", "DialogBackground" };
         var originals = new[] { ThemeVariant.Light, ThemeVariant.Dark }
@@ -56,7 +69,7 @@ public sealed class GameThemeResourcesTests
             Assert.Same(ThemeVariant.Dark, variant.InheritVariant);
             var surface = ResourceColor("CfSurfaceBrush", variant);
             Assert.Equal(Color.Parse(surfaceHex), surface);
-            Assert.Equal(Color.Parse(textHex), ResourceColor("CfTextBrush", variant));
+            if (textHex is not null) Assert.Equal(Color.Parse(textHex), ResourceColor("CfTextBrush", variant));
             Assert.True(ContrastRatio(ResourceColor("CfTextBrush", variant), surface) >= 7);
             Assert.True(ContrastRatio(ResourceColor("CfMutedTextBrush", variant), surface) >= 4.5);
             Assert.True(ContrastRatio(ResourceColor("CfAccentTextBrush", variant), surface) >= 4.5);

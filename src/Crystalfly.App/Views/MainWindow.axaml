@@ -2927,8 +2927,21 @@
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Spacing="8">
                                             <TextBlock Classes="cfp-row-title" Text="{Binding Loc[Theme]}" />
-                                            <ComboBox Classes="cfp-input" HorizontalAlignment="Stretch" ItemsSource="{Binding Settings.ThemeOptions}" SelectedItem="{Binding Settings.SelectedTheme, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[Theme]}">
-                                                <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+                                            <ComboBox Name="ThemeSelector" Classes="cfp-input" HorizontalAlignment="Stretch" MaxDropDownHeight="360"
+                                                      ItemsSource="{Binding Settings.ThemeOptions}" SelectedItem="{Binding Settings.SelectedTheme, Mode=TwoWay}" AutomationProperties.Name="{Binding Loc[Theme]}">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:ThemeOption" x:CompileBindings="True">
+                                                        <Grid ColumnDefinitions="26,*" ColumnSpacing="8" ToolTip.Tip="{Binding Description}" AutomationProperties.Name="{Binding Description}">
+                                                            <Border Height="18" CornerRadius="4" Background="{Binding Swatch}">
+                                                                <Grid>
+                                                                    <Image IsVisible="{Binding IsHollowKnight}" Height="15" Source="{StaticResource KnightGameIcon}" />
+                                                                    <Image IsVisible="{Binding IsSilksong}" Height="15" Source="{StaticResource HornetGameIcon}" />
+                                                                </Grid>
+                                                            </Border>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
                                             </ComboBox>
                                             <TextBlock Classes="cfp-meta" TextWrapping="Wrap"
                                                        IsVisible="{Binding Settings.IsGameMenuUnavailable}"

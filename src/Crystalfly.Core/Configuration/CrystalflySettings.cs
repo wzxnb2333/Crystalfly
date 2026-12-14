@@ -18,7 +18,22 @@ public enum UiTheme
     HollowKnight,
     Silksong,
     Amethyst,
-    SeaOfSorrow
+    SeaOfSorrow,
+    HollowKnightClassic,
+    HiddenDreams,
+    GrimmTroupe,
+    Lifeblood,
+    Godmaster,
+    Infected,
+    Void,
+    SteelSoul,
+    EternalOrdeal,
+    SilksongSong,
+    SilksongCradle,
+    SilksongAbyss,
+    SilksongCursed,
+    SilksongSurface,
+    SilksongSteel
 }
 
 public enum UiMotionPreference

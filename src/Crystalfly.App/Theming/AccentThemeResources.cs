@@ -96,7 +96,7 @@ internal static class AccentThemeResources
         return direction;
     }
 
-    private static Color Blend(Color source, Color target, double amount) => Color.FromRgb(
+    internal static Color Blend(Color source, Color target, double amount) => Color.FromRgb(
         (byte)Math.Round(source.R + ((target.R - source.R) * amount)),
         (byte)Math.Round(source.G + ((target.G - source.G) * amount)),
         (byte)Math.Round(source.B + ((target.B - source.B) * amount)));

@@ -20,7 +20,7 @@ public sealed partial class SettingsViewModel
 
     public bool HasWindowBackground => HasActiveBackgroundImage || ActiveGameMenu is not null || ShowAmethystBackground;
 
-    internal void RefreshGameMenu()
+    internal void RefreshGameMenu(bool retryMissingArtwork = false)
     {
         var settings = dependencies.GetSettings();
         var theme = settings.Theme;
@@ -33,10 +33,9 @@ public sealed partial class SettingsViewModel
             return;
         }
 
-        // Hornet and Sea of Sorrow share a game ID, but have different art and animation.
         var roots = GameMenuArtwork.SearchRoots(settings, dependencies.GetSelectedInstance()?.Record);
         if (requestedGameMenu == theme && gameMenuRoots.SequenceEqual(roots, StringComparer.OrdinalIgnoreCase)
-            && (!gameMenuLoad.IsCompleted || ActiveGameMenu is { Foreground: not null })) return;
+            && (!gameMenuLoad.IsCompleted || ActiveGameMenu is { } current && (current.HasArtwork || !retryMissingArtwork))) return;
 
         gameMenuCancellation?.Cancel();
         if (requestedGameMenu != theme)
@@ -61,7 +60,7 @@ public sealed partial class SettingsViewModel
             loaded = await GameMenuArtwork.LoadAsync(theme, roots, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             ReplaceGameMenu(loaded);
-            IsGameMenuUnavailable = loaded.IsSeaOfSorrow && loaded.Foreground is null;
+            IsGameMenuUnavailable = !loaded.HasArtwork;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {

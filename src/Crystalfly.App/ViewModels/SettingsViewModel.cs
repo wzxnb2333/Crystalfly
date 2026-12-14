@@ -748,7 +748,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     public ObservableCollection<SettingOption<UiLanguage>> LanguageOptions { get; } = [];
 
-    public ObservableCollection<SettingOption<UiTheme>> ThemeOptions { get; } = [];
+    public ObservableCollection<ThemeOption> ThemeOptions { get; } = [];
 
     public ObservableCollection<SettingOption<UiMotionPreference>> MotionOptions { get; } = [];
 
@@ -784,7 +784,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowAmethystBackground))]
     [NotifyPropertyChangedFor(nameof(HasWindowBackground))]
-    public partial SettingOption<UiTheme>? SelectedTheme { get; set; }
+    public partial ThemeOption? SelectedTheme { get; set; }
 
     [ObservableProperty]
     public partial SettingOption<UiMotionPreference>? SelectedMotionPreference { get; set; }
@@ -1016,9 +1016,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
         ThemeOptions.Add(new(UiTheme.Light, dependencies.Loc()["Light"]));
         ThemeOptions.Add(new(UiTheme.Dark, dependencies.Loc()["Dark"]));
         ThemeOptions.Add(new(UiTheme.Amethyst, dependencies.Loc()["ThemeAmethyst"]));
-        ThemeOptions.Add(new(UiTheme.HollowKnight, dependencies.Loc()["ThemeHollowKnight"]));
-        ThemeOptions.Add(new(UiTheme.Silksong, dependencies.Loc()["ThemeSilksong"]));
-        ThemeOptions.Add(new(UiTheme.SeaOfSorrow, dependencies.Loc()["ThemeSeaOfSorrow"]));
+        foreach (var game in GameDefinition.All)
+        {
+            var name = dependencies.Loc()[$"Theme{game.Id}"];
+            ThemeOptions.Add(new(game.Id == GameId.HollowKnight ? UiTheme.HollowKnight : UiTheme.Silksong, name));
+            foreach (var style in GameMenuStyle.Additional.Where(style => style.Game == game.Id))
+                ThemeOptions.Add(new(style.Theme, dependencies.Loc()[$"Theme{style.Theme}"], name));
+        }
+        ThemeOptions.Add(new(UiTheme.SeaOfSorrow, dependencies.Loc()["ThemeSeaOfSorrow"], dependencies.Loc()["ThemeSilksong"]));
         MotionOptions.Clear();
         MotionOptions.Add(new(UiMotionPreference.FollowSystem, dependencies.Loc()["MotionFollowSystem"]));
         MotionOptions.Add(new(UiMotionPreference.Reduced, dependencies.Loc()["MotionReduced"]));
@@ -1157,7 +1162,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         dependencies.QueueSettingsSave();
     }
 
-    partial void OnSelectedThemeChanged(SettingOption<UiTheme>? value)
+    partial void OnSelectedThemeChanged(ThemeOption? value)
     {
         if (value is null || value.Value == dependencies.GetSettings().Theme)
         {

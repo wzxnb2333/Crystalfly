@@ -154,6 +154,12 @@ public sealed partial class GameMenuBackdrop : Control
             return;
         }
         if (scene is null) return;
+        if (scene.Style is not null)
+        {
+            if (scene.Game == GameId.Silksong) RenderSilksongStyle(context, scene, frame, bounds, time);
+            else RenderHollowKnightStyle(context, scene, frame, bounds, time);
+            return;
+        }
         if (scene.IsSeaOfSorrow)
         {
             context.DrawImage(scene.Background, bounds);

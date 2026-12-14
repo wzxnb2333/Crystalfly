@@ -12,20 +12,29 @@ internal static class GameMenuArtwork
     {
         UiTheme.HollowKnight => GameId.HollowKnight,
         UiTheme.Silksong or UiTheme.SeaOfSorrow => GameId.Silksong,
-        _ => null
+        _ => GameMenuStyle.Find(theme)?.Game
     };
 
     internal static string[] SearchRoots(CrystalflySettings settings, InstanceRecord? selected)
     {
-        if (settings.Theme != UiTheme.SeaOfSorrow) return [];
-        // Capture only registered locations on the UI thread. Resolve the atlas on the worker.
-        return new[]
+        if (settings.Theme is UiTheme.HollowKnight or UiTheme.Silksong || GameFor(settings.Theme) is not { } game)
+            return [];
+        // A global theme need not change when switching instances within a registered library.
+        var roots = new[]
         {
-            selected?.GameId == GameId.Silksong ? selected.RootPath : null,
-            settings.SelectedGameId == GameId.Silksong ? settings.VersionRoot : null,
-            settings.GameWorkspaces.FirstOrDefault(w => w.GameId == GameId.Silksong)?.VersionRoot
-        }.Concat(settings.GameDirectories.Where(d => d.GameId == GameId.Silksong).Select(d => d.Path))
-            .OfType<string>().Where(Path.IsPathFullyQualified).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            settings.SelectedGameId == game ? settings.VersionRoot : null,
+            settings.GameWorkspaces.FirstOrDefault(w => w.GameId == game)?.VersionRoot
+        }.Concat(settings.GameDirectories.Where(d => d.GameId == game).Select(d => d.Path))
+            .OfType<string>().Where(Path.IsPathFullyQualified).Select(Path.TrimEndingDirectorySeparator)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (selected?.GameId == game && Path.IsPathFullyQualified(selected.RootPath))
+        {
+            var path = Path.TrimEndingDirectorySeparator(selected.RootPath);
+            if (!roots.Contains(path, StringComparer.OrdinalIgnoreCase)
+                && !roots.Contains(Path.GetDirectoryName(path), StringComparer.OrdinalIgnoreCase))
+                roots.Insert(0, path);
+        }
+        return roots.ToArray();
     }
 
     internal static Task<GameMenuScene> LoadAsync(UiTheme theme, string[] roots, CancellationToken token) =>
@@ -34,6 +43,8 @@ internal static class GameMenuArtwork
             UiTheme.HollowKnight => GameMenuScene.LoadBundled(GameId.HollowKnight, HollowKnightBundledAssetDirectory, token),
             UiTheme.Silksong => GameMenuScene.LoadBundled(GameId.Silksong, SilksongBundledAssetDirectory, token),
             UiTheme.SeaOfSorrow => GameMenuScene.LoadSeaOfSorrow(roots, token),
+            _ when GameFor(theme) == GameId.HollowKnight => GameMenuScene.LoadHollowKnightStyle(theme, roots, token),
+            _ when GameFor(theme) == GameId.Silksong => GameMenuScene.LoadSilksongStyle(theme, roots, token),
             _ => throw new ArgumentOutOfRangeException(nameof(theme))
         }, token);
 

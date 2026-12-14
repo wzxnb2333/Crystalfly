@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Crystalfly.App.Appearance;
 using Crystalfly.Core.Configuration;
 
 namespace Crystalfly.App.Theming;
@@ -16,6 +17,9 @@ internal static class GameThemeResources
 
     public static ThemeVariant Amethyst { get; } = new(nameof(UiTheme.Amethyst), ThemeVariant.Dark);
 
+    private static readonly Dictionary<UiTheme, ThemeVariant> MenuVariants = GameMenuStyle.Additional
+        .ToDictionary(style => style.Theme, style => new ThemeVariant(style.Theme.ToString(), ThemeVariant.Dark));
+
     public static ThemeVariant ResolveVariant(UiTheme theme) => theme switch
     {
         UiTheme.Light => ThemeVariant.Light,
@@ -24,7 +28,7 @@ internal static class GameThemeResources
         UiTheme.Silksong => Silksong,
         UiTheme.SeaOfSorrow => SeaOfSorrow,
         UiTheme.Amethyst => Amethyst,
-        _ => ThemeVariant.Default
+        _ => MenuVariants.GetValueOrDefault(theme, ThemeVariant.Default)
     };
 
     public static bool UsesCustomAccent(CrystalflySettings settings) =>
@@ -39,12 +43,13 @@ internal static class GameThemeResources
             UiTheme.Silksong => "#DBC9AF",
             UiTheme.SeaOfSorrow => "#87D6D4",
             UiTheme.Amethyst => "#CC90D0",
-            _ => AccentColorPalette.DefaultColor
+            _ => GameMenuStyle.Find(settings.Theme)?.Accent ?? AccentColorPalette.DefaultColor
         };
 
     public static void Apply(UiTheme theme, string effectiveAccent)
     {
-        if (theme is not (UiTheme.HollowKnight or UiTheme.Silksong or UiTheme.SeaOfSorrow or UiTheme.Amethyst))
+        var menu = GameMenuStyle.Find(theme);
+        if (menu is null && theme is not (UiTheme.HollowKnight or UiTheme.Silksong or UiTheme.SeaOfSorrow or UiTheme.Amethyst))
         {
             AccentThemeResources.Apply(effectiveAccent);
             return;
@@ -56,7 +61,11 @@ internal static class GameThemeResources
         }
 
         var resources = new ResourceDictionary();
-        if (theme == UiTheme.HollowKnight)
+        if (menu is not null)
+        {
+            AddMenuBrushes(resources, menu);
+        }
+        else if (theme == UiTheme.HollowKnight)
         {
             AddBrushes(resources,
                 ("CfWindowBrush", "#080E18"),
@@ -205,6 +214,41 @@ internal static class GameThemeResources
         Alias(resources, "CfOnAccentBrush", "TextBoxSelectionForeground", "CheckBoxGlyphFill",
             "ButtonSolidForeground", "ButtonSolidPrimaryPressedForeground");
         application.Resources.ThemeDictionaries[ResolveVariant(theme)] = resources;
+    }
+
+    private static void AddMenuBrushes(ResourceDictionary resources, GameMenuStyle menu)
+    {
+        var window = Color.Parse(menu.Window);
+        var surface = Color.Parse(menu.Surface);
+        var hue = Color.Parse(menu.Accent);
+        Color Shade(double amount) => AccentThemeResources.Blend(window, surface, amount);
+        Color Tint(double amount) => AccentThemeResources.Blend(surface, hue, amount);
+        Color Pearl(double amount) => AccentThemeResources.Blend(hue, Colors.White, amount);
+        void Set(string key, Color color, byte alpha = 255) =>
+            resources[key] = new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
+
+        Set("CfWindowBrush", window);
+        Set("CfChromeBrush", Shade(.45));
+        Set("CfChromeTranslucentBrush", Shade(.45), 179);
+        Set("CfRailBrush", Shade(.36));
+        Set("CfRailTranslucentBrush", Shade(.36), 189);
+        Set("CfSurfaceBrush", surface);
+        Set("CfSurfaceTranslucentBrush", surface, 194);
+        Set("CfSurfaceHoverBrush", Tint(.10));
+        Set("CfSurfaceRaisedBrush", Tint(.055));
+        Set("CfSurfaceRaisedHoverBrush", Tint(.16));
+        Set("CfInputBrush", Shade(.48));
+        Set("CfBorderBrush", Tint(.46));
+        Set("CfCardBorderBrush", Tint(.31));
+        Set("CfDividerBrush", Tint(.20));
+        Set("CfEdgeBrush", Tint(.78));
+        Set("CfGraphCanvasBrush", Shade(.38));
+        Set("CfGraphNodeBorderBrush", Tint(.58));
+        Set("CfTextBrush", Pearl(.88));
+        Set("CfMutedTextBrush", AccentThemeResources.Blend(surface, Pearl(.65), .78));
+        Set("CfPrimaryActionBrush", Pearl(.46));
+        Set("CfPrimaryActionHoverBrush", Pearl(.75));
+        Set("CfOnPrimaryActionBrush", Shade(.55));
     }
 
     private static void AddBrushes(ResourceDictionary resources, params (string Key, string Color)[] brushes)

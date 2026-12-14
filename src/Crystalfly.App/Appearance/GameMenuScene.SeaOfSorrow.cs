@@ -1,7 +1,5 @@
-using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Crystalfly.Core.Instances;
 using Crystalfly.Core.Models;
 using SkiaSharp;
 
@@ -20,53 +18,28 @@ public sealed partial class GameMenuScene
 
     internal static GameMenuScene LoadSeaOfSorrow(string[] roots, CancellationToken token)
     {
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var root in roots)
+        foreach (var game in CandidateGameFolders(roots, GameId.Silksong, token))
         {
-            token.ThrowIfCancellationRequested();
+            var atlas = Path.Combine(game, GameDefinition.Silksong.DataDirectoryName, "StreamingAssets",
+                "aa", "StandaloneWindows64", "atlases_assets_assets", "sprites", "_atlases",
+                "menupatch.spriteatlas.bundle");
+            if (!File.Exists(atlas)) continue;
             try
             {
-                // An instance path, a Steam library and a managed parent are all valid roots.
-                foreach (var game in CandidateFolders(root))
+                if (new FileInfo(atlas).Length is <= 0 or > 16 * 1024 * 1024) continue;
+                var art = UnityArtworkReader.Read(atlas, BaySprites, token, includeTextures: false);
+                try
                 {
-                    token.ThrowIfCancellationRequested();
-                    if (!visited.Add(game)) continue;
-                    var atlas = Path.Combine(game, GameDefinition.Silksong.DataDirectoryName, "StreamingAssets",
-                        "aa", "StandaloneWindows64", "atlases_assets_assets", "sprites", "_atlases",
-                        "menupatch.spriteatlas.bundle");
-                    if (!File.Exists(atlas)) continue;
-                    try
-                    {
-                        if (new FileInfo(atlas).Length is <= 0 or > 16 * 1024 * 1024) continue;
-                        var art = UnityArtworkReader.Read(atlas, BaySprites, token, includeTextures: false);
-                        try
-                        {
-                            if (BaySprites.All(art.ContainsKey)) return ComposeBay(atlas, art, token);
-                        }
-                        finally { foreach (var sprite in art.Values) sprite.Dispose(); }
-                    }
-                    catch (Exception ex) when (GameMenuArtwork.IsArtworkFailure(ex))
-                    {
-                        // A damaged or older copy must not hide the next compatible instance.
-                    }
+                    if (BaySprites.All(art.ContainsKey)) return ComposeBay(atlas, art, token);
                 }
+                finally { foreach (var sprite in art.Values) sprite.Dispose(); }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+            catch (Exception ex) when (GameMenuArtwork.IsArtworkFailure(ex))
+            {
+                // A damaged or older copy must not hide the next compatible instance.
+            }
         }
         return ComposeBay(string.Empty, null, token);
-    }
-
-    private static IEnumerable<string> CandidateFolders(string root)
-    {
-        if (!Directory.Exists(root)) yield break;
-        InstanceDirectory.RejectReparseAncestors(root);
-        yield return root;
-        yield return Path.Combine(root, Path.GetFileNameWithoutExtension(GameDefinition.Silksong.ExecutableName));
-        if (File.Exists(Path.Combine(root, GameDefinition.Silksong.ExecutableName))) yield break;
-        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden
-            | FileAttributes.System, IgnoreInaccessible = true };
-        foreach (var child in Directory.EnumerateDirectories(root, "*", options))
-            if (File.Exists(Path.Combine(child, GameDefinition.Silksong.ExecutableName))) yield return child;
     }
 
     private static GameMenuScene ComposeBay(string atlas, IReadOnlyDictionary<string, SKBitmap>? art, CancellationToken token)
@@ -107,10 +80,6 @@ public sealed partial class GameMenuScene
             throw;
         }
     }
-
-    private static Bitmap ToBitmap(SKBitmap bitmap) =>
-        new(PixelFormat.Bgra8888, AlphaFormat.Premul, bitmap.GetPixels(),
-            new PixelSize(bitmap.Width, bitmap.Height), new Vector(96, 96), bitmap.RowBytes);
 
     private static Bitmap PaintBayWater(SKBitmap? distant)
     {
