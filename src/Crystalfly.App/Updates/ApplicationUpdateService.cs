@@ -282,21 +282,15 @@ public sealed class ApplicationUpdateService
             // The shared package client allows long downloads, but not 30 minutes of silence.
             var idleLimit = ReadIdleLimit(assetHttpClient);
             linkedCancellation.CancelAfter(idleLimit);
-            using var response = await assetHttpClient.GetAsync(
-                assetUri,
-                HttpCompletionOption.ResponseHeadersRead,
-                linkedCancellation.Token).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            using var source = await PackageDownload.OpenAsync(assetHttpClient, assetUri, asset.Size,
+                linkedCancellation.Token, timeProvider).ConfigureAwait(false);
 
-            if (response.Content.Headers.ContentLength is { } contentLength
+            if (source.ContentLength is { } contentLength
                 && contentLength != asset.Size)
             {
                 throw new InvalidDataException("The update asset size does not match the manifest.");
             }
 
-            linkedCancellation.CancelAfter(idleLimit);
-            await using Stream source = await response.Content.ReadAsStreamAsync(
-                linkedCancellation.Token).ConfigureAwait(false);
             linkedCancellation.CancelAfter(Timeout.InfiniteTimeSpan);
             await using var destination = new FileStream(
                 tempPath,
@@ -320,9 +314,7 @@ public sealed class ApplicationUpdateService
                 {
                     // The deadline is for lack of network progress, not the whole download.
                     linkedCancellation.CancelAfter(idleLimit);
-                    int bytesRead = await source.ReadAsync(
-                        buffer.AsMemory(0, CopyBufferSize),
-                        linkedCancellation.Token).ConfigureAwait(false);
+                    int bytesRead = await source.ReadAsync(buffer.AsMemory(0, CopyBufferSize)).ConfigureAwait(false);
                     linkedCancellation.CancelAfter(Timeout.InfiniteTimeSpan);
                     if (bytesRead == 0)
                     {

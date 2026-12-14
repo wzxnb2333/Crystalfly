@@ -94,6 +94,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         CancellationToken,
         Task<InstanceDeletionResult>>? instanceDeletionOverride;
     private readonly GitHubRouteLatencyService githubLatencyService;
+    private Task githubLatencyRefreshTask = Task.CompletedTask;
     private readonly GitHubRoutePreference githubRoutePreference;
     private readonly IProtocolRegistrationService protocolRegistrationService;
     private readonly bool autoRequestGameDirectoryDiscovery;
@@ -1380,10 +1381,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             settings.CustomCatalogs.Select(source => $"{source.Namespace}={source.Url}"));
         Settings.CustomModLinksUrl = settings.CustomModLinks?.Url ?? string.Empty;
         RebuildSettingOptions();
-        if (settings.GitHubDownloadRoute == GitHubDownloadRoute.Auto)
-        {
-            _ = Settings.TestGitHubLatencyCommand.ExecuteAsync(null);
-        }
+        githubLatencyRefreshTask = Settings.RunGitHubLatencyRefreshAsync(Task.Delay);
         RebuildCustomModLinksOptions();
         ModManagement.RebuildStatusOptions();
         RebuildMarketCatalog();
@@ -6382,6 +6380,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     InstallMarketModCommand.ExecutionTask ?? Task.CompletedTask,
                     AdoptExternalContentCommand.ExecutionTask ?? Task.CompletedTask,
                     TestGitHubLatencyCommand.ExecutionTask ?? Task.CompletedTask,
+                    githubLatencyRefreshTask,
                     pendingExternalProtocolCommand,
                     steamOfflineTransitionTask,
                     pendingDetailsLoad,

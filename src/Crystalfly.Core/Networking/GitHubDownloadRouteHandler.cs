@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Headers;
 using Crystalfly.Core.Configuration;
 
 namespace Crystalfly.Core.Networking;
@@ -54,6 +56,10 @@ public sealed class GitHubDownloadRouteHandler : DelegatingHandler
             return await base.SendAsync(request, cancellationToken);
 
         var automatic = selected == GitHubDownloadRoute.Auto;
+        request.Options.TryGetValue(PackageDownload.RequestKey, out var package);
+        var headerTimeout = AttemptTimeout;
+        if (automatic && package is not null)
+            headerTimeout ??= TimeSpan.FromSeconds(5);
         GitHubDownloadRoute[] candidates = automatic
             ? GetAutoRoutes().ToArray() : [selected, GitHubDownloadRoute.Direct];
         for (var i = 0; i < candidates.Length; i++)
@@ -61,9 +67,9 @@ public sealed class GitHubDownloadRouteHandler : DelegatingHandler
             cancellationToken.ThrowIfCancellationRequested();
             var candidate = candidates[i];
             var canRetry = i + 1 < candidates.Length;
-            using var attempt = canRetry && AttemptTimeout.HasValue
+            using var attempt = canRetry && headerTimeout.HasValue
                 ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
-            if (AttemptTimeout is { } timeout) attempt?.CancelAfter(timeout);
+            if (headerTimeout is { } timeout) attempt?.CancelAfter(timeout);
             using var outgoing = CloneWithUri(request, Rewrite(original, candidate));
             try
             {
@@ -78,6 +84,15 @@ public sealed class GitHubDownloadRouteHandler : DelegatingHandler
                 {
                     preferredAutoRoute = candidate;
                     routePreference?.SetPreferred(candidate);
+                    if (canRetry && package is not null && response.StatusCode == HttpStatusCode.OK
+                        && response.Content.Headers.ContentEncoding.Count == 0)
+                    {
+                        // Each download owns its remaining routes, even if a latency probe
+                        // changes the global preference while the file is in flight.
+                        var remaining = new Queue<GitHubDownloadRoute>(candidates.Skip(i + 1));
+                        package.Resume = (offset, size, token) =>
+                            ResumeAsync(request, remaining, offset, size, token);
+                    }
                 }
                 return response;
             }
@@ -86,6 +101,43 @@ public sealed class GitHubDownloadRouteHandler : DelegatingHandler
                 && !cancellationToken.IsCancellationRequested && ex is not OfflineTransitionException) { }
         }
         throw new HttpRequestException("All GitHub download routes failed.");
+    }
+
+    private async Task<HttpResponseMessage?> ResumeAsync(HttpRequestMessage request,
+        Queue<GitHubDownloadRoute> remaining, long offset, long size, CancellationToken token)
+    {
+        while (route() == GitHubDownloadRoute.Auto && remaining.TryDequeue(out var candidate))
+        {
+            token.ThrowIfCancellationRequested();
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+            attempt.CancelAfter(TimeSpan.FromSeconds(3));
+            using var outgoing = CloneWithUri(request, Rewrite(request.RequestUri!, candidate));
+            if (offset > 0)
+                outgoing.Headers.Range = new RangeHeaderValue(offset, null);
+            try
+            {
+                var response = await base.SendAsync(outgoing, attempt.Token).ConfigureAwait(false);
+                var headers = response.Content.Headers;
+                var range = headers.ContentRange;
+                var matches = offset == 0
+                    ? response.StatusCode == HttpStatusCode.OK
+                    : response.StatusCode == HttpStatusCode.PartialContent
+                        && range?.Unit == "bytes" && range.From == offset
+                        && range.To == size - 1 && range.Length == size;
+                if (matches && headers.ContentEncoding.Count == 0 && !IsMirrorErrorPage(request, response)
+                    && (headers.ContentLength is null || headers.ContentLength == size - offset))
+                {
+                    preferredAutoRoute = candidate;
+                    routePreference?.SetPreferred(candidate);
+                    return response;
+                }
+                response.Dispose();
+            }
+            catch (HttpRequestException ex) when (ex is not OfflineModeException) { }
+            catch (OperationCanceledException ex) when (attempt.IsCancellationRequested
+                && !token.IsCancellationRequested && ex is not OfflineTransitionException) { }
+        }
+        return null;
     }
 
     public static Uri Rewrite(Uri uri, GitHubDownloadRoute route)

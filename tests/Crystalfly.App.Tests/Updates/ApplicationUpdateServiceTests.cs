@@ -245,6 +245,121 @@ public sealed class ApplicationUpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Slow_update_resumes_at_the_first_unread_byte_and_verifies_the_whole_file()
+    {
+        byte[] content = [1, 2, 3, 4, 5, 6];
+        var asset = CreateAsset(content);
+        var time = new TestTimeProvider(DateTimeOffset.UnixEpoch);
+        var preference = new GitHubRoutePreference();
+        var hosts = new List<string>();
+        using var policy = new NetworkPolicy();
+        using var client = new HttpClient(new GitHubDownloadRouteHandler(() => GitHubDownloadRoute.Auto,
+            new StubHandler(request =>
+            {
+                hosts.Add(request.RequestUri!.Host);
+                if (hosts.Count == 1)
+                    return BinaryResponse(new SlowStream([1, 2, 0, 0, 0, 0], time));
+
+                Assert.Equal("bytes=2-", request.Headers.Range?.ToString());
+                if (hosts.Count == 2) return BinaryResponse(content); // ignored Range
+                var response = BinaryResponse(content[2..]);
+                response.StatusCode = HttpStatusCode.PartialContent;
+                response.Content.Headers.ContentRange = hosts.Count == 3
+                    ? new(1, 4, 6) // incorrect start
+                    : new(2, 5, 6);
+                return response;
+            }), preference));
+        var service = CreateService(client, policy, CreateManifest("0.6.1", asset), time);
+        var progress = new ProgressRecorder();
+
+        var path = await service.DownloadAssetAsync(asset, tempDirectory, progress);
+
+        Assert.Equal(content, await File.ReadAllBytesAsync(path));
+        Assert.Equal(["gh-proxy.org", "ghproxy.net", "ghfast.top", "gh-proxy.com"], hosts);
+        Assert.Equal(GitHubDownloadRoute.Mirror, preference.PreferredRoute);
+        Assert.True(progress.Values.Select(p => p.BytesReceived).SequenceEqual(
+            progress.Values.Select(p => p.BytesReceived).Order()));
+        Assert.Equal(content.Length, progress.Values[^1].BytesReceived);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Slow_update_does_not_continue_switching_after_offline_or_cancel(bool offline)
+    {
+        byte[] content = [1, 2, 3, 4];
+        var asset = CreateAsset(content);
+        var time = new TestTimeProvider(DateTimeOffset.UnixEpoch);
+        using var policy = new NetworkPolicy();
+        using var cancel = new CancellationTokenSource();
+        var handler = new StubHandler(request =>
+        {
+            if (request.Headers.Range is null) return BinaryResponse(new SlowStream(content, time));
+            if (offline) policy.SetOffline(true);
+            else cancel.Cancel();
+            throw new OperationCanceledException();
+        });
+        using var client = new HttpClient(new GitHubDownloadRouteHandler(() => GitHubDownloadRoute.Auto, policy, handler));
+        var service = CreateService(client, policy, CreateManifest("0.6.1", asset), time);
+        Task Download() => service.DownloadAssetAsync(asset, tempDirectory, cancel.Token);
+        if (offline) await Assert.ThrowsAsync<OfflineModeException>(Download);
+        else await Assert.ThrowsAnyAsync<OperationCanceledException>(Download);
+
+        Assert.Equal(2, handler.RequestCount);
+        Assert.Empty(Directory.EnumerateFiles(tempDirectory));
+    }
+
+    [Theory]
+    [InlineData(GitHubDownloadRoute.Auto, "", 5)]
+    [InlineData(GitHubDownloadRoute.Direct, "", 1)]
+    [InlineData(GitHubDownloadRoute.GhFastTop, "", 1)]
+    [InlineData(GitHubDownloadRoute.Auto, "?signature=private", 1)]
+    public async Task Slow_update_keeps_the_original_stream_if_resume_is_not_available(
+        GitHubDownloadRoute route, string query, int expectedRequests)
+    {
+        byte[] content = [1, 2, 3, 4, 5, 6];
+        var asset = CreateAsset(content);
+        asset = asset with { Url = asset.Url + query };
+        var time = new TestTimeProvider(DateTimeOffset.UnixEpoch);
+        using var policy = new NetworkPolicy();
+        var handler = new StubHandler(request =>
+        {
+            if (query.Length > 0) Assert.Equal("github.com", request.RequestUri!.Host);
+            return BinaryResponse(new SlowStream(content, time));
+        });
+        using var client = new HttpClient(new GitHubDownloadRouteHandler(() => route, handler));
+        var service = CreateService(client, policy, CreateManifest("0.6.1", asset), time);
+
+        var path = await service.DownloadAssetAsync(asset, tempDirectory);
+
+        Assert.Equal(content, await File.ReadAllBytesAsync(path));
+        Assert.Equal(expectedRequests, handler.RequestCount);
+    }
+
+    [Fact]
+    public async Task Slow_update_rejects_a_corrupt_resumed_tail_and_removes_the_temporary_file()
+    {
+        byte[] content = [1, 2, 3, 4];
+        var asset = CreateAsset(content);
+        var time = new TestTimeProvider(DateTimeOffset.UnixEpoch);
+        using var policy = new NetworkPolicy();
+        var handler = new StubHandler(request =>
+        {
+            if (request.Headers.Range is null) return BinaryResponse(new SlowStream(content, time));
+            var response = BinaryResponse(new byte[] { 9, 9 });
+            response.StatusCode = HttpStatusCode.PartialContent;
+            response.Content.Headers.ContentRange = new(2, 3, 4);
+            return response;
+        });
+        using var client = new HttpClient(new GitHubDownloadRouteHandler(() => GitHubDownloadRoute.Auto, handler));
+        var service = CreateService(client, policy, CreateManifest("0.6.1", asset), time);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.DownloadAssetAsync(asset, tempDirectory));
+        Assert.Equal(2, handler.RequestCount);
+        Assert.Empty(Directory.EnumerateFiles(tempDirectory));
+    }
+
+    [Fact]
     public async Task DownloadAssetAsync_reports_download_and_verification_progress()
     {
         byte[] content = [1, 2, 3, 4, 5];
@@ -502,8 +617,19 @@ public sealed class ApplicationUpdateServiceTests : IDisposable
     private sealed class TestTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
+        public override long GetTimestamp() => utcNow.Ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public void Advance(TimeSpan value) => utcNow += value;
+    }
+
+    private sealed class SlowStream(byte[] content, TestTimeProvider time) : MemoryStream(content)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            time.Advance(TimeSpan.FromSeconds(5));
+            return base.ReadAsync(buffer[..1], cancellationToken);
+        }
     }
 
     private sealed class CancelAfterFirstReadStream(

@@ -1176,6 +1176,47 @@ public sealed class MainViewModelStateTests : IDisposable
     }
 
     [Fact]
+    public async Task GitHub_latency_refresh_repeats_every_fifteen_minutes_only_in_online_auto_mode()
+    {
+        var probes = 0;
+        var ticks = 0;
+        var vm = new MainViewModel(applicationData.CreateDirectory("auto-route-refresh"),
+            githubLatencyTestOverride: _ =>
+            {
+                probes++;
+                return Task.FromResult(new GitHubRouteLatencyTestResult(
+                    new(GitHubDownloadRoute.Direct, GitHubRouteLatencyStatus.Success, TimeSpan.FromMilliseconds(42)),
+                    new(GitHubDownloadRoute.Mirror, GitHubRouteLatencyStatus.Timeout, null)));
+            });
+        SetPrivateField(vm, "settings", new CrystalflySettings { GitHubDownloadRoute = GitHubDownloadRoute.Auto });
+        var refresh = vm.Settings.RunGitHubLatencyRefreshAsync((interval, token) =>
+        {
+            Assert.Equal(TimeSpan.FromMinutes(15), interval);
+            switch (++ticks)
+            {
+                case 1:
+                    Assert.Equal(1, probes);
+                    break;
+                case 2:
+                    Assert.Equal(2, probes);
+                    vm.IsOfflineMode = true;
+                    break;
+                case 3:
+                    Assert.Equal(2, probes);
+                    SetPrivateField(vm, "settings", new CrystalflySettings { GitHubDownloadRoute = GitHubDownloadRoute.Direct });
+                    break;
+                default:
+                    return Task.Delay(Timeout.Infinite, token);
+            }
+            return Task.CompletedTask;
+        });
+        await vm.DisposeAsync();
+        await refresh.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(4, ticks);
+        Assert.Equal(2, probes);
+    }
+
+    [Fact]
     public async Task GitHub_latency_test_reports_both_routes_without_switching_selection()
     {
         var tested = false;

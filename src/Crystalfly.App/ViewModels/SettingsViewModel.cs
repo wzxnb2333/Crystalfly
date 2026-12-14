@@ -872,6 +872,23 @@ public sealed partial class SettingsViewModel : ViewModelBase
         CurrentSettingsSection = section;
     }
 
+    internal async Task RunGitHubLatencyRefreshAsync(Func<TimeSpan, CancellationToken, Task> delay)
+    {
+        var token = dependencies.LifetimeCancellation;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                if (dependencies.GetSettings() is { GitHubDownloadRoute: GitHubDownloadRoute.Auto, OfflineMode: false }
+                    && !IsTestingGitHubLatency)
+                    await TestGitHubLatencyCommand.ExecuteAsync(null);
+
+                await delay(TimeSpan.FromMinutes(15), token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
     [RelayCommand(IncludeCancelCommand = true)]
     private async Task TestGitHubLatencyAsync(CancellationToken cancellationToken)
     {
@@ -1195,7 +1212,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
         dependencies.SetSettings(dependencies.GetSettings() with { GitHubDownloadRoute = value.Value });
         dependencies.QueueSettingsSave();
-        if (value.Value == GitHubDownloadRoute.Auto && !IsTestingGitHubLatency)
+        if (value.Value == GitHubDownloadRoute.Auto && !dependencies.GetSettings().OfflineMode && !IsTestingGitHubLatency)
         {
             _ = TestGitHubLatencyCommand.ExecuteAsync(null);
         }

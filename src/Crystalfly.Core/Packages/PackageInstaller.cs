@@ -111,14 +111,10 @@ public static class PackageInstaller
                         await networkGate.WaitAsync(networkCancellation.Token);
                         networkGateTaken = true;
                     }
-                    using var response = await (httpClient ?? SharedHttpClient).GetAsync(
-                        packageUri,
-                        HttpCompletionOption.ResponseHeadersRead,
-                        networkCancellation.Token);
-                    response.EnsureSuccessStatusCode();
-                    downloadSize = ResolveRemoteSize(response.Content.Headers.ContentLength, expectedSize);
+                    using var source = await PackageDownload.OpenAsync(
+                        httpClient ?? SharedHttpClient, packageUri, expectedSize, networkCancellation.Token);
+                    downloadSize = ResolveRemoteSize(source.ContentLength, expectedSize);
                     string actualHash;
-                    await using (var source = await response.Content.ReadAsStreamAsync(networkCancellation.Token))
                     await using (var destination = new FileStream(
                         downloadPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920,
                         FileOptions.Asynchronous | FileOptions.SequentialScan))
@@ -233,14 +229,10 @@ public static class PackageInstaller
             {
                 try
                 {
-                    using var response = await (httpClient ?? SharedHttpClient).GetAsync(
-                        packageUri,
-                        HttpCompletionOption.ResponseHeadersRead,
-                        networkCancellation.Token);
-                    response.EnsureSuccessStatusCode();
-                    downloadSize = ResolveRemoteSize(response.Content.Headers.ContentLength, expectedSize);
+                    using var source = await PackageDownload.OpenAsync(
+                        httpClient ?? SharedHttpClient, packageUri, expectedSize, networkCancellation.Token);
+                    downloadSize = ResolveRemoteSize(source.ContentLength, expectedSize);
                     string actualHash;
-                    await using (var source = await response.Content.ReadAsStreamAsync(networkCancellation.Token))
                     await using (var destination = new FileStream(
                         packagePath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920,
                         FileOptions.Asynchronous | FileOptions.SequentialScan))
@@ -458,7 +450,7 @@ public static class PackageInstaller
     }
 
     private static async Task<string> CopyAndHashWithSizeLimitAsync(
-        Stream source,
+        PackageDownload source,
         Stream destination,
         long expectedSize,
         string stage,
@@ -470,7 +462,7 @@ public static class PackageInstaller
         var stopwatch = Stopwatch.StartNew();
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         int read;
-        while ((read = await source.ReadAsync(buffer, cancellationToken)) != 0)
+        while ((read = await source.ReadAsync(buffer)) != 0)
         {
             total += read;
             if (total > expectedSize)
