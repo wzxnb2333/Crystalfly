@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06T19:57:09.0000000+00:00",
-  "sourceRevision": "a129811b5711e19a8a36af13ddcd76554255ec9a",
+  "generatedAt": "2026-12-14T19:12:57.0000000+00:00",
+  "sourceRevision": "3702009c77b473999bbf9df0fa56b7ed3888c868",
   "entries": [
     {
       "id": "hkmod:AbsRad Configurable Attacks",
@@ -136,7 +136,7 @@
     {
       "id": "hkmod:Architect",
       "addedAt": "2025-06-17T15:45:52.0000000+00:00",
-      "updatedAt": "2026-12-06T10:54:08.0000000+00:00"
+      "updatedAt": "2026-12-08T11:33:09.0000000+00:00"
     },
     {
       "id": "hkmod:ArchitectLegacy",
@@ -152,6 +152,11 @@
       "id": "hkmod:AsciiCamera",
       "addedAt": "2021-09-08T06:14:21.0000000+00:00",
       "updatedAt": "2022-07-07T11:25:37.0000000+00:00"
+    },
+    {
+      "id": "hkmod:AspectRatioFixes",
+      "addedAt": "2026-12-11T10:49:34.0000000+00:00",
+      "updatedAt": "2026-12-11T10:49:34.0000000+00:00"
     },
     {
       "id": "hkmod:Aspid Queen",
@@ -476,7 +481,7 @@
     {
       "id": "hkmod:Charm Rebalanced",
       "addedAt": "2026-05-15T17:48:07.0000000+00:00",
-      "updatedAt": "2026-12-04T17:47:50.0000000+00:00"
+      "updatedAt": "2026-12-07T18:27:25.0000000+00:00"
     },
     {
       "id": "hkmod:CharmPatch",
@@ -527,6 +532,11 @@
       "id": "hkmod:CompanionCloth",
       "addedAt": "2021-12-16T20:36:57.0000000+00:00",
       "updatedAt": "2026-04-04T09:58:38.0000000+00:00"
+    },
+    {
+      "id": "hkmod:CompanionMod",
+      "addedAt": "2026-12-14T19:12:57.0000000+00:00",
+      "updatedAt": "2026-12-14T19:12:57.0000000+00:00"
     },
     {
       "id": "hkmod:CompassAlwaysOn",
@@ -1521,7 +1531,7 @@
     {
       "id": "hkmod:HKMP.Timer",
       "addedAt": "2026-09-15T20:34:33.0000000+00:00",
-      "updatedAt": "2026-11-28T02:36:13.0000000+00:00"
+      "updatedAt": "2026-12-08T11:30:46.0000000+00:00"
     },
     {
       "id": "hkmod:HKMP.VoiceChat",
@@ -1691,7 +1701,12 @@
     {
       "id": "hkmod:HollowKnightTAS",
       "addedAt": "2026-10-02T18:56:21.0000000+00:00",
-      "updatedAt": "2026-10-11T20:41:03.0000000+00:00"
+      "updatedAt": "2026-12-08T11:31:45.0000000+00:00"
+    },
+    {
+      "id": "hkmod:HollowPixelizer",
+      "addedAt": "2026-12-14T17:52:14.0000000+00:00",
+      "updatedAt": "2026-12-14T17:52:14.0000000+00:00"
     },
     {
       "id": "hkmod:HollowPoint",
@@ -2402,6 +2417,11 @@
       "id": "hkmod:OnlyBosses",
       "addedAt": "2025-08-03T18:26:49.0000000+00:00",
       "updatedAt": "2026-09-06T20:56:24.0000000+00:00"
+    },
+    {
+      "id": "hkmod:OpenCrossroads",
+      "addedAt": "2026-12-14T18:59:09.0000000+00:00",
+      "updatedAt": "2026-12-14T18:59:09.0000000+00:00"
     },
     {
       "id": "hkmod:OrbTracker",
