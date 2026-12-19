@@ -2119,16 +2119,43 @@
                     </Border>
                     </Grid>
                     <Grid x:Name="SpeedrunActivityWorkspace" Grid.Column="1" Classes="cfp-workspace cfp-speedrun-activity cfp-subpage" Margin="16" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12" IsVisible="{Binding IsSpeedrunActivityTab}">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                            <StackPanel Spacing="3" VerticalAlignment="Center">
-                                <TextBlock Classes="cfp-page-title" Text="{Binding Loc[SpeedrunActivityTitle]}" ToolTip.Tip="{Binding Loc[SpeedrunActivityHint]}" />
-                            </StackPanel>
-                            <Button Grid.Column="1"
+                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10" IsVisible="{Binding !Leaderboard.IsOpen}">
+                            <TextBlock Classes="cfp-page-title" VerticalAlignment="Center" Text="{Binding Loc[SpeedrunActivityTitle]}" ToolTip.Tip="{Binding Loc[SpeedrunActivityHint]}" />
+                            <TextBox x:Name="SpeedrunActivitySearchBox" Grid.Column="1" Classes="cfp-input" Width="232"
+                                     Text="{Binding SpeedrunActivitySearch, Mode=TwoWay}" PlaceholderText="{Binding Loc[SpeedrunActivitySearch]}" AutomationProperties.Name="{Binding Loc[SpeedrunActivitySearch]}">
+                                <TextBox.InnerRightContent>
+                                    <Button Classes="cfp-link" Width="26" HorizontalContentAlignment="Center" Focusable="False" Content="{LucideIconContent X, 13}"
+                                            Command="{Binding #SpeedrunActivitySearchBox.Clear}" IsVisible="{Binding SpeedrunActivitySearch, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                                            ToolTip.Tip="{Binding Loc[ClearInstanceSearch]}" AutomationProperties.Name="{Binding Loc[ClearInstanceSearch]}" />
+                                </TextBox.InnerRightContent>
+                            </TextBox>
+                            <Button x:Name="OpenSpeedrunLeaderboard" Grid.Column="2" Classes="cfp-secondary" Command="{Binding Leaderboard.OpenCommand}" AutomationProperties.Name="{Binding Loc[SpeedrunLeaderboardTitle]}">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <LucideIcon Kind="Trophy" Size="15" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Loc[SpeedrunLeaderboardTitle]}" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="3"
                                     Classes="cfp-icon"
                                     Command="{Binding RefreshSpeedrunActivityCommand}"
                                     ToolTip.Tip="{Binding Loc[SpeedrunRefresh]}"
                                     AutomationProperties.Name="{Binding Loc[SpeedrunRefresh]}"
                                     Content="{LucideIconContent RefreshCw, 16}" />
+                        </Grid>
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10" IsVisible="{Binding Leaderboard.IsOpen}">
+                            <Button x:Name="CloseSpeedrunLeaderboard" Classes="cfp-icon" Command="{Binding Leaderboard.CloseCommand}"
+                                    ToolTip.Tip="{Binding Loc[SpeedrunActivityTitle]}" AutomationProperties.Name="{Binding Loc[SpeedrunActivityTitle]}" Content="{LucideIconContent ArrowLeft, 16}" />
+                            <TextBlock Grid.Column="1" Classes="cfp-page-title" VerticalAlignment="Center" Text="{Binding Loc[SpeedrunLeaderboardTitle]}" />
+                            <TextBox x:Name="SpeedrunRunnerSearchBox" Grid.Column="2" Classes="cfp-input" Width="232"
+                                     Text="{Binding Leaderboard.RunnerSearch, Mode=TwoWay}" PlaceholderText="{Binding Loc[SpeedrunRunnerSearch]}" AutomationProperties.Name="{Binding Loc[SpeedrunRunnerSearch]}">
+                                <TextBox.InnerRightContent>
+                                    <Button Classes="cfp-link" Width="26" HorizontalContentAlignment="Center" Focusable="False" Content="{LucideIconContent X, 13}"
+                                            Command="{Binding #SpeedrunRunnerSearchBox.Clear}" IsVisible="{Binding Leaderboard.RunnerSearch, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                                            ToolTip.Tip="{Binding Loc[ClearInstanceSearch]}" AutomationProperties.Name="{Binding Loc[ClearInstanceSearch]}" />
+                                </TextBox.InnerRightContent>
+                            </TextBox>
+                            <Button x:Name="RefreshSpeedrunBoard" Grid.Column="3" Classes="cfp-icon" Command="{Binding RefreshSpeedrunBoardCommand}" IsEnabled="{Binding !Leaderboard.ShowProgress}"
+                                    ToolTip.Tip="{Binding Loc[Refresh]}" AutomationProperties.Name="{Binding Loc[Refresh]}" Content="{LucideIconContent RefreshCw, 16}" />
                         </Grid>
                         <Border Grid.Row="1" Padding="4" CornerRadius="12"
                                 Background="{DynamicResource CfSurfaceBrush}" BorderBrush="{DynamicResource CfBorderBrush}" BorderThickness="1">
@@ -2140,7 +2167,7 @@
                                 <Button Grid.Column="4" Classes="cfp-local-nav" HorizontalContentAlignment="Center" Classes.active="{Binding IsSpeedrunActivityFilterSilksongExtensions}" Command="{Binding SelectSpeedrunActivityFilterCommand}" CommandParameter="SilksongExtensions" Content="{Binding Loc[SpeedrunBoardSilksongExtensions]}" />
                             </Grid>
                         </Border>
-                        <ScrollViewer x:Name="SpeedrunActivityList" Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer x:Name="SpeedrunActivityList" Grid.Row="2" IsVisible="{Binding !Leaderboard.IsOpen}" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                             <ItemsControl Margin="0,0,12,0" ItemsSource="{Binding VisibleSpeedrunActivities}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -2150,7 +2177,7 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:SpeedrunActivityItemViewModel" x:CompileBindings="True">
                                         <Border Classes="cfp-speedrun-activity-row" Classes.wr="{Binding IsWorldRecord}" Margin="0,0,0,6" Padding="12,9">
-                                            <Grid ColumnDefinitions="Auto,*,Auto,36" ColumnSpacing="10">
+                                            <Grid ColumnDefinitions="Auto,*,Auto,36,36" ColumnSpacing="10">
                                                 <Grid Width="50" Height="44" VerticalAlignment="Center" AutomationProperties.Name="{Binding KindText}">
                                                     <Image Classes="cfp-speedrun-game-logo" Classes.silksong="{Binding IsSilksongGame}"
                                                            Width="40" Height="40" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" />
@@ -2162,32 +2189,99 @@
                                                 </Grid>
                                                 <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock Classes="cfp-row-title" Text="{Binding Run.PlayerName}" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Classes="cfp-meta" Text="{Binding BoardName}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Classes="cfp-meta" Text="{Binding BoardName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding BoardName}" />
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="2" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Center">
                                                     <TextBlock Classes="cfp-tabular" Text="{Binding Run.DisplayTime}" HorizontalAlignment="Right" />
                                                     <TextBlock Classes="cfp-meta cfp-tabular" Text="{Binding DisplayVerifiedAt}" HorizontalAlignment="Right" />
                                                 </StackPanel>
-                                                <Button Grid.Column="3" Classes="cfp-icon" Tag="{Binding Run.RunUrl}" Click="OpenSpeedrunRun" IsVisible="{Binding Run.RunUrl, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunOpenRun]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunOpenRun]}" Content="{LucideIconContent ExternalLink, 14}" />
+                                                <Button Grid.Column="3" Classes="cfp-icon" Command="{Binding #Root.((vm:MainViewModel)DataContext).Leaderboard.OpenCommand}" CommandParameter="{Binding Entry.Board}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunViewBoard]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunViewBoard]}" Content="{LucideIconContent Trophy, 15}" />
+                                                <Button Grid.Column="4" Classes="cfp-icon" Tag="{Binding Run.RunUrl}" Click="OpenSpeedrunRun" IsVisible="{Binding Run.RunUrl, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunOpenRun]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunOpenRun]}" Content="{LucideIconContent ExternalLink, 14}" />
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </ScrollViewer>
-                        <StackPanel Grid.Row="2" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    MaxWidth="340" IsVisible="{Binding ShowSpeedrunActivityEmptyState}">
-                            <LucideIcon Kind="Trophy" Size="32" Foreground="{DynamicResource CfMutedTextBrush}" HorizontalAlignment="Center" />
-                            <TextBlock Classes="cfp-meta" Text="{Binding Loc[SpeedrunActivityEmpty]}" TextWrapping="Wrap" TextAlignment="Center" />
-                        </StackPanel>
-                        <Grid x:Name="SpeedrunActivityFooter" Grid.Row="3" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <Grid Grid.Row="2" IsVisible="{Binding !Leaderboard.IsOpen}" IsHitTestVisible="False">
+                            <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        MaxWidth="340" IsVisible="{Binding ShowSpeedrunActivityEmptyState}">
+                                <LucideIcon Kind="Trophy" Size="32" Foreground="{DynamicResource CfMutedTextBrush}" HorizontalAlignment="Center" />
+                                <TextBlock Classes="cfp-meta" Text="{Binding SpeedrunActivityEmptyText}" TextWrapping="Wrap" TextAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid x:Name="SpeedrunActivityFooter" Grid.Row="3" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" IsVisible="{Binding !Leaderboard.IsOpen}">
                             <ProgressBar Width="72" MinWidth="0" MaxWidth="72" Height="3" HorizontalAlignment="Left" IsIndeterminate="True" IsVisible="{Binding IsSpeedrunActivityLoading}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1" Classes="cfp-meta cfp-state-motion" Text="{Binding SpeedrunActivityStatus}" VerticalAlignment="Center" IsVisible="{Binding !ShowSpeedrunActivityEmptyState}" />
                             <TextBlock Grid.Column="2" Classes="cfp-meta" Text="{Binding SpeedrunActivityUpdatedAt}" VerticalAlignment="Center" />
                         </Grid>
-                        <Border Grid.Row="4" Classes="cfp-error cfp-state-motion" IsVisible="{Binding HasSpeedrunActivityError}">
-                            <TextBlock Classes="cfp-meta" Text="{Binding SpeedrunActivityError}" TextWrapping="Wrap" />
-                        </Border>
+                        <Grid Grid.Row="4" IsVisible="{Binding !Leaderboard.IsOpen}">
+                            <Border Classes="cfp-error cfp-state-motion" IsVisible="{Binding HasSpeedrunActivityError}">
+                                <TextBlock Classes="cfp-meta" Text="{Binding SpeedrunActivityError}" TextWrapping="Wrap" />
+                            </Border>
+                        </Grid>
+                        <Grid x:Name="SpeedrunLeaderboardPanel" Grid.Row="2" Grid.RowSpan="3" IsVisible="{Binding Leaderboard.IsOpen}"
+                              ColumnDefinitions="266,*" RowDefinitions="Auto,*,Auto" RowSpacing="10" ColumnSpacing="16">
+                            <TextBox x:Name="SpeedrunBoardSearchBox" Classes="cfp-input" Text="{Binding Leaderboard.BoardSearch, Mode=TwoWay}"
+                                     PlaceholderText="{Binding Loc[SpeedrunBoardSearch]}" AutomationProperties.Name="{Binding Loc[SpeedrunBoardSearch]}">
+                                <TextBox.InnerRightContent>
+                                    <Button Classes="cfp-link" Width="26" HorizontalContentAlignment="Center" Focusable="False" Content="{LucideIconContent X, 13}"
+                                            Command="{Binding #SpeedrunBoardSearchBox.Clear}" IsVisible="{Binding Leaderboard.BoardSearch, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                                            ToolTip.Tip="{Binding Loc[ClearInstanceSearch]}" AutomationProperties.Name="{Binding Loc[ClearInstanceSearch]}" />
+                                </TextBox.InnerRightContent>
+                            </TextBox>
+                            <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                                <TextBlock Classes="cfp-section-title" Text="{Binding Leaderboard.SelectedBoard.FullName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Leaderboard.SelectedBoard.FullName}" />
+                                <TextBlock Grid.Column="1" Classes="cfp-meta" Text="{Binding Leaderboard.ResultCount}" VerticalAlignment="Center" />
+                            </Grid>
+                            <Border Grid.Row="1" Classes="cfp-list-frame">
+                                <ListBox x:Name="SpeedrunBoardList" Classes="cfp-list" ItemsSource="{Binding Leaderboard.Boards}" SelectedItem="{Binding Leaderboard.SelectedBoard, Mode=TwoWay}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="{Binding Loc[SpeedrunBoardSearch]}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SpeedrunBoardOption" x:CompileBindings="True">
+                                            <StackPanel Spacing="2" ToolTip.Tip="{Binding FullName}">
+                                                <TextBlock Classes="cfp-row-title" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Classes="cfp-meta" Text="{Binding Variant}" TextTrimming="CharacterEllipsis" IsVisible="{Binding Variant, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Border>
+                            <ScrollViewer x:Name="SpeedrunStandingsList" Grid.Row="1" Grid.Column="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl Margin="0,0,12,0" ItemsSource="{Binding Leaderboard.Standings}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SpeedrunStanding" x:CompileBindings="True">
+                                            <Border Classes="cfp-speedrun-activity-row" Classes.wr="{Binding IsWorldRecord}" Margin="0,0,0,5" Padding="10,6">
+                                                <Grid ColumnDefinitions="52,*,Auto,36" ColumnSpacing="10">
+                                                    <Grid Height="40" VerticalAlignment="Center" AutomationProperties.Name="{Binding RankBadge}">
+                                                        <Image Classes="cfp-speedrun-game-logo" Classes.silksong="{Binding IsSilksongGame}" Width="36" Height="36" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                        <Border Classes="cfp-rank-badge" Classes.gold="{Binding IsWorldRecord}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                                MinWidth="26" MinHeight="17" BorderThickness="1" CornerRadius="5" Padding="4,1">
+                                                            <TextBlock Text="{Binding RankBadge}" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <TextBlock Grid.Column="1" Classes="cfp-row-title" Text="{Binding Run.PlayerName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Run.PlayerName}" VerticalAlignment="Center" />
+                                                    <StackPanel Grid.Column="2" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                        <TextBlock Classes="cfp-tabular" Text="{Binding Run.DisplayTime}" HorizontalAlignment="Right" />
+                                                        <TextBlock Classes="cfp-meta cfp-tabular" Text="{Binding DisplayVerifiedAt}" HorizontalAlignment="Right" />
+                                                    </StackPanel>
+                                                    <Button Grid.Column="3" Classes="cfp-icon" Tag="{Binding Run.RunUrl}" Click="OpenSpeedrunRun" IsVisible="{Binding Run.RunUrl, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" ToolTip.Tip="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunOpenRun]}" AutomationProperties.Name="{Binding #Root.((vm:MainViewModel)DataContext).Loc[SpeedrunOpenRun]}" Content="{LucideIconContent ExternalLink, 14}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Classes="cfp-meta" Text="{Binding Leaderboard.EmptyText}" TextWrapping="Wrap" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Grid Grid.Row="2" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" MinHeight="28">
+                                <ProgressBar Width="72" MinWidth="0" Height="3" IsIndeterminate="True" IsVisible="{Binding Leaderboard.ShowProgress}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Classes="cfp-meta" Text="{Binding Leaderboard.Status}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2" Classes="cfp-meta" Text="{Binding Leaderboard.UpdatedAt}" VerticalAlignment="Center" />
+                            </Grid>
+                        </Grid>
                     </Grid>
                     </Grid>
                 </Grid>

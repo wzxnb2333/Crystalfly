@@ -398,6 +398,154 @@ public sealed class SpeedrunWorkspaceLayoutTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Leaderboard_entry_can_switch_sources_and_find_original_rank_while_activity_is_still_loading()
+    {
+        using var directory = ViewModels.TempDirectory.Create();
+        using var policy = new NetworkPolicy();
+        using var handler = new StandingsHandler();
+        using var http = new HttpClient(handler);
+        var client = new SpeedrunComClient(http, Path.Combine(directory.DirectoryPath, "boards"), policy);
+        var board = new SpeedrunBoardDescriptor(SpeedrunGame.Silksong, "any", "Any%", null, null, []);
+        var run = new SpeedrunPodiumEntry("run", 2, "Alice", "PT30S", 30, null, null);
+        var hk = board with { Game = SpeedrunGame.HollowKnight };
+        var cached = run with { RunId = "cached", PlayerName = "Cached" };
+        await AtomicJsonStore.WriteAsync(Path.Combine(directory.DirectoryPath, "speedrun-activity.json"),
+            new SpeedrunActivityDocument
+            {
+                Boards = new Dictionary<string, SpeedrunBoardBaseline> { [hk.Key] = new(hk, DateTimeOffset.UtcNow, [cached]) },
+                Activities = [new("run", SpeedrunActivityKind.SecondPlace, board, run, DateTimeOffset.UtcNow)]
+            });
+        await using var model = new MainViewModel(directory.DirectoryPath, speedrunComClientOverride: client);
+        model.Settings.SelectedMotionPreference = new(UiMotionPreference.Off, "");
+        var window = new MainWindow { Width = 900, Height = 640 };
+        window.Show();
+        window.DataContext = model;
+        try
+        {
+            var query = model.Leaderboard;
+            await OpenStandingsAsync(window);
+            await UiInteraction.UntilAsync(() => handler.FirstRequest.IsCompleted && query.Boards.Count == 8);
+            Assert.True(model.IsSpeedrunActivityLoading);
+            var filters = window.FindControl<Grid>("SpeedrunBoardFilters")!;
+            var extension = filters.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.CommandParameter, "SilksongExtensions"));
+            UiInteraction.Click(window, extension);
+            await UiInteraction.UntilAsync(() => !query.IsLoading && query.Standings.Count == 4);
+            Assert.True((await handler.FirstRequest).IsCancellationRequested);
+            Assert.True(query.Standings.All(x => x.IsSilksongGame));
+            Assert.Equal("WR", query.Standings[0].RankBadge);
+            Assert.Equal(2, query.Boards.Count);
+            var list = window.FindControl<ListBox>("SpeedrunBoardList")!;
+            UiInteraction.Layout(window);
+            var level = list.GetVisualDescendants().OfType<ListBoxItem>()
+                .Single(item => item.DataContext is SpeedrunBoardOption { Board.LevelId: "city" });
+            UiInteraction.Click(window, level);
+            await UiInteraction.UntilAsync(() => !query.IsLoading && query.Standings.LastOrDefault()?.Run.PlayerName == "Blue");
+            TypeSearch(window, "SpeedrunBoardSearchBox", "city NMG");
+            Assert.Equal("city", Assert.Single(query.Boards).Board.LevelId);
+            Assert.Equal(query.SelectedBoard, list.SelectedItem);
+            TypeSearch(window, "SpeedrunRunnerSearchBox", "blu");
+            Assert.Equal("#4", Assert.Single(query.Standings).RankBadge);
+            Assert.Equal("1 / 4", query.ResultCount);
+            var results = window.FindControl<ScrollViewer>("SpeedrunStandingsList")!;
+            var external = results.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Tag, "https://www.speedrun.com/runs/4"));
+            UiInteraction.Hit(window, external, UiInteraction.Bounds(external, window).Center);
+            UiInteraction.Capture(window, "Leaderboard-filtered");
+            window.KeyTextInput("zz");
+            UiInteraction.Layout(window);
+            Assert.Empty(query.Standings);
+            Assert.Equal(model.Loc["SpeedrunRunnerNoMatch"], query.EmptyText);
+            UiInteraction.Click(window, (Button)window.FindControl<TextBox>("SpeedrunRunnerSearchBox")!.InnerRightContent!);
+            Assert.Equal(4, query.Standings.Count);
+            UiInteraction.Click(window, window.FindControl<Button>("CloseSpeedrunLeaderboard")!);
+            Assert.False(results.IsEffectivelyVisible);
+            UiInteraction.Click(window, filters.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.CommandParameter, "All")));
+            TypeSearch(window, "SpeedrunActivitySearchBox", "ali");
+            Assert.Equal("Alice", Assert.Single(model.VisibleSpeedrunActivities).Run.PlayerName);
+            var jump = window.FindControl<ScrollViewer>("SpeedrunActivityList")!.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.CommandParameter is SpeedrunBoardDescriptor);
+            UiInteraction.Click(window, jump);
+            await UiInteraction.UntilAsync(() => !query.IsLoading && query.Standings.Count == 4);
+            Assert.True(results.IsEffectivelyVisible);
+            Assert.Equal(board.Key, query.SelectedBoard!.Board.Key);
+            Assert.Empty(query.RunnerSearch);
+            Assert.Empty(query.BoardSearch);
+            Assert.Equal("ali", model.SpeedrunActivitySearch);
+
+            policy.SetOffline(true);
+            UiInteraction.Click(window, filters.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.CommandParameter, "HollowKnight")));
+            await UiInteraction.UntilAsync(() => !query.IsLoading);
+            Assert.Equal("Cached", Assert.Single(query.Standings).Run.PlayerName);
+            Assert.Equal(model.Loc["SpeedrunPodiumOnly"], query.Status);
+            UiInteraction.Click(window, extension);
+            await UiInteraction.UntilAsync(() => !query.IsLoading);
+            Assert.Equal(4, query.Standings.Count);
+            Assert.Equal(model.Loc["SpeedrunActivityCached"], query.Status);
+        }
+        finally { CloseImmediately(window); }
+    }
+
+    private static async Task OpenStandingsAsync(MainWindow window)
+    {
+        foreach (var (style, parameter) in new[] { ("cfp-nav", "Speedrun"), ("cfp-speedrun-tab-segment", "Activity") })
+        {
+            var tab = window.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Classes.Contains(style) && Equals(b.CommandParameter, parameter));
+            await UiInteraction.WaitForHitTargetsAsync(window, tab);
+            UiInteraction.Click(window, tab);
+        }
+        var open = window.FindControl<Button>("OpenSpeedrunLeaderboard")!;
+        await UiInteraction.WaitForHitTargetsAsync(window, open);
+        UiInteraction.Click(window, open);
+        Assert.True(window.FindControl<Grid>("SpeedrunLeaderboardPanel")!.IsEffectivelyVisible);
+    }
+
+    private static void TypeSearch(MainWindow window, string name, string text)
+    {
+        var input = window.FindControl<TextBox>(name)!;
+        UiInteraction.Click(window, input);
+        Assert.True(input.IsFocused);
+        window.KeyTextInput(text);
+        UiInteraction.Layout(window);
+        Assert.Equal(text, input.Text);
+    }
+
+    private sealed class StandingsHandler : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource<CancellationToken> first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<CancellationToken> FirstRequest => first.Task;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var uri = request.RequestUri!;
+            if (uri.AbsolutePath.EndsWith("/categories", StringComparison.Ordinal))
+                return Json("""
+                    {"data":[{"id":"any","name":"Any%","type":"per-game"},
+                    {"id":"stage","name":"Stage","type":"per-level","variables":{"data":[
+                      {"id":"rules","name":"Rules","is-subcategory":true,"values":{"values":{"nmg":{"label":"NMG"}}}}
+                    ]}}]}
+                    """);
+            if (uri.AbsolutePath.EndsWith("/levels", StringComparison.Ordinal))
+                return Json("""{"data":[{"id":"city","name":"City"}]}""");
+            if (uri.Query.Contains("top=3", StringComparison.Ordinal) || first.TrySetResult(cancellationToken))
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            var player = uri.AbsolutePath.Contains("/level/city/stage", StringComparison.Ordinal) ? "Blue" : "Green";
+            var runs = Enumerable.Range(1, 4).Select(i => new
+            {
+                place = i, run = new {
+                    id = i.ToString(), status = new { }, times = new { primary = $"PT{i}S", primary_t = i },
+                    players = new[] { new { name = i == 4 ? player : $"Runner {i}" } },
+                    weblink = $"https://www.speedrun.com/runs/{i}"
+                }
+            });
+            return Json(System.Text.Json.JsonSerializer.Serialize(new { data = new { runs } }));
+        }
+
+        private static HttpResponseMessage Json(string text) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(text) };
+    }
+
     private sealed class PausedBoardHandler : HttpMessageHandler
     {
         public TaskCompletionSource<(bool OnUi, CancellationToken Token)> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

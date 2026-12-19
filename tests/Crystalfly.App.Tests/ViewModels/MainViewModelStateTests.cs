@@ -5161,10 +5161,9 @@ public sealed class MainViewModelStateTests : IDisposable
         try
         {
             _ = viewModel.StartSpeedrunActivityRefreshLoop();
-            await Task.Delay(500);
+            await WaitUntilAsync(() => handler.Attempts >= 2 && viewModel.HasSpeedrunActivityError);
 
-            // A non-recoverable load error is surfaced, and the loop keeps
-            // refreshing instead of stopping after the first failure.
+            // Each attempt here is a new refresh, not two parallel requests in one refresh.
             Assert.False(string.IsNullOrWhiteSpace(viewModel.SpeedrunActivityError));
             Assert.True(
                 handler.Attempts >= 2,
@@ -5485,7 +5484,8 @@ public sealed class MainViewModelStateTests : IDisposable
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
-            Interlocked.Increment(ref attempts);
+            if (request.RequestUri!.AbsolutePath.EndsWith("/76rqmld8/categories", StringComparison.Ordinal))
+                Interlocked.Increment(ref attempts);
             // A failure that SpeedrunComClient does not treat as recoverable, so the
             // load task faults and must be contained by the background refresh loop.
             return Task.FromException<HttpResponseMessage>(

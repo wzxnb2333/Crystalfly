@@ -138,6 +138,40 @@ public sealed class SpeedrunComClientTests : IDisposable
     }
 
     [Fact]
+    public async Task Full_board_preserves_level_variant_ties_and_rank_without_reusing_podium_cache()
+    {
+        var paths = new List<string>();
+        using var client = CreateClient((request, _) =>
+        {
+            paths.Add(request.RequestUri!.PathAndQuery);
+            return Task.FromResult(JsonResponse(request.RequestUri.Query.Contains("top=3", StringComparison.Ordinal)
+                ? """{"data":{"runs":[]}}"""
+                : """
+                {"data":{"runs":[
+                  {"place":1,"run":{"id":"a","times":{"primary":"PT10S","primary_t":10},"status":{},"players":[{"name":"A"}]}},
+                  {"place":1,"run":{"id":"b","times":{"primary":"PT10S","primary_t":10},"status":{},"players":[{"name":"B"}]}},
+                  {"place":123,"run":{"id":"c","times":{"primary":"PT50S","primary_t":50},"status":{},"players":[{"id":"runner"}]}}
+                ],"players":{"data":[{"id":"runner","names":{"international":"Last"}}]}}}
+                """));
+        });
+        using var policy = new NetworkPolicy();
+        var speedrun = new SpeedrunComClient(client, cacheRoot, policy);
+        var board = new SpeedrunBoardDescriptor(SpeedrunGame.SilksongExtensions,
+            "boss", "Boss", "level", "Level", [new("rules", "Rules", "nmg", "NMG")]);
+
+        await speedrun.GetPodiumAsync(board);
+        var full = await speedrun.GetLeaderboardAsync(board);
+        Assert.Equal([1, 1, 123], full.Data!.Entries.Select(entry => entry.Place));
+        Assert.Equal("Last", full.Data.Entries[^1].PlayerName);
+        Assert.Equal("/api/v1/leaderboards/yd4r2x51/level/level/boss?embed=players&var-rules=nmg", paths[1]);
+        policy.SetOffline(true);
+        Assert.Empty((await speedrun.GetPodiumAsync(board)).Data!.Entries);
+        Assert.Equal(3, (await speedrun.GetLeaderboardAsync(board, forceRefresh: true)).Data!.Entries.Count);
+        Assert.Equal(SpeedrunDataStatus.Offline, (await speedrun.GetLeaderboardAsync(board with { Subcategories = [] })).Status);
+        Assert.Equal(2, paths.Count);
+    }
+
+    [Fact]
     public async Task Fresh_cache_avoids_second_request_and_offline_never_requests()
     {
         var requests = 0;

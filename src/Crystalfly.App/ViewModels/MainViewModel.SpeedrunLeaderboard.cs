@@ -27,6 +27,7 @@ public partial class MainViewModel
     private static readonly TimeSpan SpeedrunActivityCacheLifetime = TimeSpan.FromMinutes(15);
     private static TimeSpan SpeedrunActivityRefreshInterval = TimeSpan.FromMinutes(15);
 
+    public SpeedrunLeaderboardViewModel Leaderboard { get; }
     public ObservableCollection<SpeedrunActivityItemViewModel> SpeedrunActivities { get; } = new BatchObservableCollection<SpeedrunActivityItemViewModel>();
     public ObservableCollection<SpeedrunActivityItemViewModel> VisibleSpeedrunActivities { get; } = new BatchObservableCollection<SpeedrunActivityItemViewModel>();
     public ObservableCollection<LiveSplitFavoriteItemViewModel> LiveSplitFavorites { get; } = [];
@@ -110,8 +111,14 @@ public partial class MainViewModel
     public bool IsSpeedrunActivityFilterSilksong => SpeedrunActivityFilter == "Silksong";
     public bool IsSpeedrunActivityFilterSilksongExtensions => SpeedrunActivityFilter == "SilksongExtensions";
     public bool HasSpeedrunActivities => VisibleSpeedrunActivities.Count > 0;
-    public bool ShowSpeedrunActivityEmptyState => !IsSpeedrunActivityLoading && !HasSpeedrunActivities;
+    public bool ShowSpeedrunActivityEmptyState => !HasSpeedrunActivities;
     public bool HasSpeedrunActivityError => !string.IsNullOrWhiteSpace(SpeedrunActivityError);
+    public string SpeedrunActivityEmptyText => Loc[!string.IsNullOrWhiteSpace(SpeedrunActivitySearch)
+        ? "SpeedrunActivityNoMatch" : IsSpeedrunActivityLoading ? "SpeedrunActivityFirstCheck" : "SpeedrunActivityEmpty"];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SpeedrunActivityEmptyText))]
+    public partial string SpeedrunActivitySearch { get; set; } = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSpeedrunEnvironmentTab))]
@@ -127,7 +134,7 @@ public partial class MainViewModel
     public partial string SpeedrunActivityFilter { get; set; } = "All";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSpeedrunActivityEmptyState))]
+    [NotifyPropertyChangedFor(nameof(SpeedrunActivityEmptyText))]
     public partial bool IsSpeedrunActivityLoading { get; set; }
 
     [ObservableProperty]
@@ -159,7 +166,20 @@ public partial class MainViewModel
         }
     }
 
-    partial void OnSpeedrunActivityFilterChanged(string value) => ApplySpeedrunActivityFilter();
+    partial void OnSpeedrunActivityFilterChanged(string value)
+    {
+        ApplySpeedrunActivityFilter();
+        Leaderboard.SetFilter(ActivityGame);
+    }
+
+    partial void OnSpeedrunActivitySearchChanged(string value) => ApplySpeedrunActivityFilter();
+
+    [RelayCommand]
+    private void RefreshSpeedrunBoard()
+    {
+        if (Leaderboard.SelectedBoard is not null) Leaderboard.Refresh();
+        else if (!Leaderboard.IsCatalogLoading) _ = BeginSpeedrunActivityLoad(forceRefresh: true);
+    }
 
     [RelayCommand]
     private Task RefreshSpeedrunActivityAsync() => BeginSpeedrunActivityLoad(forceRefresh: true);
@@ -228,7 +248,7 @@ public partial class MainViewModel
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
-                    SpeedrunActivityError = Loc.ErrorMessageFor(exception);
+                    SpeedrunActivityError = speedrunActivityErrorOverride = Loc.ErrorMessageFor(exception);
                 }
             }
         }
@@ -250,12 +270,17 @@ public partial class MainViewModel
             replacement.Token);
         CancellationToken cancellationToken = linked.Token;
         IsSpeedrunActivityLoading = true;
+        Leaderboard.IsCatalogLoading = true;
         speedrunActivityLoadStarted = true;
         speedrunActivityShowLoading = showLoading;
         speedrunActivityStatusCleared = !showLoading;
         speedrunActivityUnavailable = false;
-        speedrunActivityErrorOverride = null;
-        speedrunActivityFailureCount = 0;
+        // A background retry shouldn't clear a failure until new results have arrived.
+        if (showLoading)
+        {
+            speedrunActivityErrorOverride = null;
+            speedrunActivityFailureCount = 0;
+        }
         UpdateSpeedrunActivityTexts();
 
         try
@@ -271,6 +296,7 @@ public partial class MainViewModel
             {
                 return;
             }
+            Leaderboard.SetBaselines(document.Boards);
             if (SpeedrunActivities.Count == 0 && document.Activities.Count > 0)
             {
                 ShowSpeedrunActivityEntries(document.Activities);
@@ -280,8 +306,15 @@ public partial class MainViewModel
                 speedrunActivityStatusCleared = false;
                 UpdateSpeedrunActivityTexts();
             }
+            // Publish the catalog in filter order before the much longer podium scan.
+            var catalogs = await Task.Run(() => Task.WhenAll(SpeedrunLeaderboardViewModel.Games.Select(
+                game => speedrunComClient.GetBoardsAsync(game, forceRefresh, cancellationToken))), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsCurrentSpeedrunActivityLoad(generation)) return;
+            Leaderboard.SetCatalogs(catalogs);
+            Leaderboard.IsCatalogLoading = false;
             var refresh = await Task.Run(
-                () => RefreshSpeedrunBoardsAsync(document, forceRefresh, cancellationToken), cancellationToken);
+                () => RefreshSpeedrunBoardsAsync(document, catalogs, forceRefresh, cancellationToken), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (!IsCurrentSpeedrunActivityLoad(generation))
             {
@@ -295,6 +328,7 @@ public partial class MainViewModel
             speedrunActivityUnavailable = false;
             speedrunActivityErrorOverride = null;
             UpdateSpeedrunActivityTexts();
+            Leaderboard.SetBaselines(refresh.Detection.Document.Boards);
             ShowSpeedrunActivityEntries(refresh.Detection.Document.Activities);
             speedrunActivityLastLoadedAt = speedrunComClient.UtcNow;
 
@@ -322,6 +356,7 @@ public partial class MainViewModel
         {
             if (IsCurrentSpeedrunActivityLoad(generation))
             {
+                Leaderboard.IsCatalogLoading = false;
                 IsSpeedrunActivityLoading = false;
                 OnPropertyChanged(nameof(ShowSpeedrunActivityEmptyState));
             }
@@ -333,16 +368,17 @@ public partial class MainViewModel
         int FailureCount, DateTimeOffset? FetchedAt);
 
     private async Task<SpeedrunBoardRefresh> RefreshSpeedrunBoardsAsync(
-        SpeedrunActivityDocument document, bool forceRefresh, CancellationToken cancellationToken)
+        SpeedrunActivityDocument document,
+        IReadOnlyList<SpeedrunDataResult<IReadOnlyList<SpeedrunBoardDescriptor>>> catalogs,
+        bool forceRefresh, CancellationToken cancellationToken)
     {
         var successful = new List<SpeedrunBoardSnapshot>();
         var statuses = new List<SpeedrunDataStatus>();
         int failureCount = 0;
         DateTimeOffset? fetchedAt = null;
         var options = new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = cancellationToken };
-        foreach (SpeedrunGame game in Enum.GetValues<SpeedrunGame>())
+        foreach (var boards in catalogs)
         {
-            var boards = await speedrunComClient.GetBoardsAsync(game, forceRefresh, cancellationToken);
             statuses.Add(boards.Status);
             fetchedAt = Latest(fetchedAt, boards.FetchedAt);
             if (boards.Data is null)
@@ -357,8 +393,9 @@ public partial class MainViewModel
                 {
                     statuses.Add(podium.Status);
                     fetchedAt = Latest(fetchedAt, podium.FetchedAt);
-                    if (podium.Data is { } snapshot) successful.Add(snapshot);
-                    else failureCount++;
+                    if (podium.Data is null || podium.IsStale) failureCount++;
+                    else if (podium.Status == SpeedrunDataStatus.Remote || !document.Boards.ContainsKey(board.Key))
+                        successful.Add(podium.Data);
                 }
             });
         }
@@ -380,6 +417,8 @@ public partial class MainViewModel
     // last board load.
     internal void RefreshSpeedrunActivityLocalization()
     {
+        Leaderboard.RefreshLanguage();
+        OnPropertyChanged(nameof(SpeedrunActivityEmptyText));
         if (!speedrunActivityLoadStarted)
         {
             return;
@@ -465,17 +504,23 @@ public partial class MainViewModel
         return $"{Loc[game == SpeedrunGame.HollowKnight ? "SpeedrunGameHollowKnight" : "SpeedrunGameSilksong"]}{extension} · {activity.Board.DisplayName}";
     }
 
+    private SpeedrunGame? ActivityGame => SpeedrunActivityFilter switch
+    {
+        "All" => null,
+        "HollowKnightExtensions" => SpeedrunGame.HollowKnightExtensions,
+        "Silksong" => SpeedrunGame.Silksong,
+        "SilksongExtensions" => SpeedrunGame.SilksongExtensions,
+        _ => SpeedrunGame.HollowKnight
+    };
+
     private void ApplySpeedrunActivityFilter()
     {
-        SpeedrunGame? game = SpeedrunActivityFilter switch
-        {
-            "All" => null,
-            "HollowKnightExtensions" => SpeedrunGame.HollowKnightExtensions,
-            "Silksong" => SpeedrunGame.Silksong,
-            "SilksongExtensions" => SpeedrunGame.SilksongExtensions,
-            _ => SpeedrunGame.HollowKnight
-        };
-        Replace(VisibleSpeedrunActivities, SpeedrunActivities.Where(item => game is null || item.Entry.Board.Game == game));
+        var game = ActivityGame;
+        var search = SpeedrunActivitySearch?.Trim() ?? string.Empty;
+        Replace(VisibleSpeedrunActivities, SpeedrunActivities.Where(item =>
+            (game is null || item.Entry.Board.Game == game) &&
+            (item.Run.PlayerName.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || item.BoardName.Contains(search, StringComparison.OrdinalIgnoreCase))));
         OnPropertyChanged(nameof(HasSpeedrunActivities));
         OnPropertyChanged(nameof(ShowSpeedrunActivityEmptyState));
     }

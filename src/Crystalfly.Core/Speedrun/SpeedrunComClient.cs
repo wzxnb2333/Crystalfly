@@ -15,7 +15,8 @@ public sealed class SpeedrunComClient(
 {
     private const int CacheSchemaVersion = 2;
     private const int MaximumCategories = 500;
-    private const int MaximumRuns = 100;
+    private const int MaximumPodiumRuns = 100;
+    private const int MaximumLeaderboardRuns = 20_000;
     private static readonly Uri ApiRoot = new("https://www.speedrun.com/api/v1/");
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(15);
     private readonly HttpClient httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
@@ -100,7 +101,19 @@ public sealed class SpeedrunComClient(
     public Task<SpeedrunDataResult<SpeedrunBoardSnapshot>> GetPodiumAsync(
         SpeedrunBoardDescriptor board,
         bool forceRefresh = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GetStandingsAsync(board, podiumOnly: true, forceRefresh, cancellationToken, null);
+
+    public Task<SpeedrunDataResult<SpeedrunBoardSnapshot>> GetLeaderboardAsync(
+        SpeedrunBoardDescriptor board,
+        bool forceRefresh = false,
+        CancellationToken cancellationToken = default,
+        IProgress<SpeedrunDataResult<SpeedrunBoardSnapshot>>? cachedPreview = null) =>
+        GetStandingsAsync(board, podiumOnly: false, forceRefresh, cancellationToken, cachedPreview);
+
+    private Task<SpeedrunDataResult<SpeedrunBoardSnapshot>> GetStandingsAsync(
+        SpeedrunBoardDescriptor board, bool podiumOnly, bool forceRefresh, CancellationToken cancellationToken,
+        IProgress<SpeedrunDataResult<SpeedrunBoardSnapshot>>? cachedPreview)
     {
         ArgumentNullException.ThrowIfNull(board);
         string gameId = SpeedrunGameCatalog.GetId(board.Game);
@@ -110,12 +123,16 @@ public sealed class SpeedrunComClient(
         string variables = string.Concat(board.Subcategories
             .OrderBy(item => item.VariableId, StringComparer.Ordinal)
             .Select(item => $"&var-{Uri.EscapeDataString(item.VariableId)}={Uri.EscapeDataString(item.ValueId)}"));
+        // The activity detector must never read the full ranking as a podium, or vice versa.
+        string resource = podiumOnly ? "podium" : "leaderboard";
+        string query = podiumOnly ? "top=3&embed=players" : "embed=players";
         return LoadAsync(
-            CacheKey(board.Game, $"podium-{Hash(board.Key)}"),
-            new Uri(ApiRoot, $"{path}?top=3&embed=players{variables}"),
-            element => ParsePodium(element, board),
+            CacheKey(board.Game, $"{resource}-{Hash(board.Key)}"),
+            new Uri(ApiRoot, $"{path}?{query}{variables}"),
+            element => ParseStandings(element, board, podiumOnly),
             forceRefresh,
-            cancellationToken);
+            cancellationToken,
+            cachedPreview);
     }
 
     private async Task<SpeedrunDataResult<T>> LoadAsync<T>(
@@ -123,7 +140,8 @@ public sealed class SpeedrunComClient(
         Uri requestUri,
         Func<JsonElement, T> parse,
         bool forceRefresh,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<SpeedrunDataResult<T>>? cachedPreview = null)
         where T : class
     {
         CachedDocument<T>? cached = await ReadCacheAsync<T>(cacheKey, cancellationToken);
@@ -144,6 +162,9 @@ public sealed class SpeedrunComClient(
                 ? new SpeedrunDataResult<T>(SpeedrunDataStatus.Offline, null, false, null, "Offline mode.")
                 : new SpeedrunDataResult<T>(SpeedrunDataStatus.Cached, cached.Data, isStale, cached.FetchedAt, "Offline mode.");
         }
+
+        if (cached is not null)
+            cachedPreview?.Report(new(SpeedrunDataStatus.Cached, cached.Data, isStale, cached.FetchedAt, null));
 
         try
         {
@@ -201,7 +222,15 @@ public sealed class SpeedrunComClient(
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using JsonDocument document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-        return parse(document.RootElement);
+        try
+        {
+            return parse(document.RootElement);
+        }
+        catch (InvalidOperationException exception)
+        {
+            // JsonElement also throws for a present field with the wrong JSON type.
+            throw new JsonException("Speedrun.com returned unexpected data.", exception);
+        }
     }
 
     private async Task<CachedDocument<T>?> ReadCacheAsync<T>(
@@ -283,13 +312,13 @@ public sealed class SpeedrunComClient(
             .ToArray();
     }
 
-    private static SpeedrunBoardSnapshot ParsePodium(JsonElement root, SpeedrunBoardDescriptor board)
+    private static SpeedrunBoardSnapshot ParseStandings(JsonElement root, SpeedrunBoardDescriptor board, bool podiumOnly)
     {
         JsonElement data = GetData(root);
         JsonElement runs = RequiredArray(data, "runs", "leaderboard");
-        if (runs.GetArrayLength() > MaximumRuns)
+        if (runs.GetArrayLength() > (podiumOnly ? MaximumPodiumRuns : MaximumLeaderboardRuns))
         {
-            throw new JsonException("Speedrun.com podium response is too large.");
+            throw new JsonException("Speedrun.com leaderboard response is too large.");
         }
         IReadOnlyDictionary<string, string> players = ParsePlayers(data);
         var entries = new List<SpeedrunPodiumEntry>(runs.GetArrayLength());
@@ -298,19 +327,19 @@ public sealed class SpeedrunComClient(
         {
             int place = item.TryGetProperty("place", out JsonElement placeElement)
                 && placeElement.TryGetInt32(out int parsedPlace)
-                && parsedPlace is >= 1 and <= 3
+                && parsedPlace >= 1 && parsedPlace <= (podiumOnly ? 3 : MaximumLeaderboardRuns)
                     ? parsedPlace
-                    : throw new JsonException("Speedrun.com podium place is invalid.");
-            JsonElement run = RequiredObject(item, "run", "podium");
+                    : throw new JsonException("Speedrun.com leaderboard place is invalid.");
+            JsonElement run = RequiredObject(item, "run", "leaderboard");
             string id = RequiredString(run, "id", "run");
             if (!ids.Add(id))
             {
-                throw new JsonException("Speedrun.com podium contains duplicate runs.");
+                throw new JsonException("Speedrun.com leaderboard contains duplicate runs.");
             }
             JsonElement times = RequiredObject(run, "times", "run");
             double seconds = times.TryGetProperty("primary_t", out JsonElement secondsElement)
                 && secondsElement.TryGetDouble(out double parsedSeconds)
-                && parsedSeconds >= 0
+                && double.IsFinite(parsedSeconds) && parsedSeconds >= 0
                     ? parsedSeconds
                     : throw new JsonException("Speedrun.com run time is invalid.");
             entries.Add(new(

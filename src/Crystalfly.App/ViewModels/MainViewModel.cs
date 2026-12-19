@@ -262,6 +262,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             null,
             githubRoutePreference);
         Loc = new LocalizationViewModel();
+        Leaderboard = new SpeedrunLeaderboardViewModel(speedrunComClient, Loc, lifetimeCancellation.Token);
         inspectionProgress.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(LoadingProgress.Detail) && IsInstanceInspectionPending)
@@ -6388,6 +6389,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
                     externalContentAdoptionTask,
                     pendingContentLoad,
                     AwaitBestEffortShutdownTaskAsync(pendingSpeedrunLeaderboardLoad, lifetimeCancellation.Token),
+                    AwaitBestEffortShutdownTaskAsync(Leaderboard.PendingLoad, lifetimeCancellation.Token),
                     AwaitBestEffortShutdownTaskAsync(pendingSpeedrunActivityRefreshLoop, lifetimeCancellation.Token),
                     AwaitBestEffortShutdownTaskAsync(updateCleanupTask, lifetimeCancellation.Token),
                     catalogRefreshTask,
